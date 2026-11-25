@@ -15,8 +15,8 @@ import type { Snapshot } from "../core/review/report.ts";
 import type { SimState } from "./useSimProof";
 
 /**
- * What the sim proof view needs: the Changes page's review (two versions), or one version alone
- * (Robot → Simulation, `before` unset), where every run is judged only on its own checks.
+ * What the sim proof view needs: the Review page's review (two versions), or one version alone
+ * (Robot → Simulate, `before` unset), where every run is judged only on its own checks.
  */
 export interface SimSource {
   sim: Omit<SimState, "start" | "revs" | "set"> & { start: () => Promise<void> };

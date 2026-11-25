@@ -76,7 +76,7 @@ export function ValuesBrowser({ settings, editable, editSetting }: { settings: S
     const info = editInfo(s, index);
     if ("reason" in info) return <span className="mx-spec-edit-gap" />;
     return (
-      <button type="button" className="mx-spec-edit" title="Edit in the robot code" aria-label={`Edit ${s.subsystem} ${s.label}`} onClick={() => editSetting({ setting: s, index })}>
+      <button type="button" className="mx-spec-edit" title="Edit in the robot code" aria-label={`Edit ${s.subsystem} ${s.label}${index === undefined ? "" : ` ${s.elementNotes?.[index] ?? index + 1}`}`} onClick={() => editSetting({ setting: s, index })}>
         <Pencil size={12} />
       </button>
     );

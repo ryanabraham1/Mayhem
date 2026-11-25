@@ -47,28 +47,26 @@ test("keeps pose controls compact and provides generated visual constraints", as
     name: "Inspector",
     exact: true,
   });
-  await expect(inspector.getByRole("spinbutton")).toHaveCount(4);
+  await expect(inspector.getByRole("spinbutton")).toHaveCount(5);
   await expect(page.getByLabel("Failure watchdog")).toBeHidden();
   await expect(page.getByLabel("Concurrent callbacks")).toBeHidden();
   await inspector
-    .getByRole("button", { name: "Advanced", exact: true })
+    .getByRole("button", { name: "More settings", exact: true })
     .click();
   await expect(page.getByLabel("Failure watchdog")).toBeVisible();
   await page
     .getByRole("button", { name: "Select goal Pose 2", exact: true })
     .click();
   await expect(
-    inspector.getByRole("button", { name: "Pose", exact: true }),
-  ).toHaveAttribute("aria-pressed", "true");
+    inspector.getByRole("button", { name: "More settings", exact: true }),
+  ).toHaveAttribute("aria-expanded", "false");
   await page.screenshot({ path: info.outputPath("simplified-pose.png") });
   await page.getByRole("button", { name: "Close inspector", exact: true }).click();
   await expect(inspector).toBeHidden();
   await page.getByRole("button", { name: "Show inspector", exact: true }).click();
   await expect(inspector).toBeVisible();
-  await page
-    .getByRole("button", { name: "Whole path", exact: true })
-    .first()
-    .click();
+  await page.getByRole("button", { name: "More auto actions" }).click();
+  await page.getByRole("menuitem", { name: "Whole path limits" }).click();
   await expect(
     page.getByRole("group", { name: "Path constraint map" }),
   ).toBeVisible();
@@ -138,10 +136,8 @@ test("keeps pose controls compact and provides generated visual constraints", as
     .getByRole("button", { name: "Apply range limits", exact: true })
     .click();
   await page.reload();
-  await page
-    .getByRole("button", { name: "Whole path", exact: true })
-    .first()
-    .click();
+  await page.getByRole("button", { name: "More auto actions" }).click();
+  await page.getByRole("menuitem", { name: "Whole path limits" }).click();
   await expect(
     page.getByRole("button", { name: "Speed limit 1: Pose 1", exact: true }),
   ).toContainText("1.8 m/s");

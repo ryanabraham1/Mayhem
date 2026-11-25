@@ -4,8 +4,11 @@ test("focuses one leg, ghosts the rest and fans out stacked goals", async ({ pag
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto("/");
-  await page.getByRole("button", { name: "Autonomous", exact: true }).click();
+  await page.getByRole("button", { name: "Autos", exact: true }).click();
   const legs = page.getByRole("toolbar", { name: "Route legs" });
+  await expect(legs).toHaveCount(0);
+  await page.getByRole("button", { name: "More auto actions" }).click();
+  await page.getByRole("menuitem", { name: "Show legs" }).click();
   await expect(legs).toBeVisible();
   const chips = legs.getByRole("button");
   expect(await chips.count()).toBeGreaterThan(2);

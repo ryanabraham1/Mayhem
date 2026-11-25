@@ -12,12 +12,11 @@ test("replays an auto before and after in 3D", async ({ page }) => {
   const git = (...args: string[]) => execFileSync("git", ["-C", repo!, ...args]).toString().trim();
   await desktop(page, repo!);
   await page.goto("/");
-  await page.getByRole("button", { name: "Changes", exact: true }).click();
+  await page.getByRole("button", { name: "Review", exact: true }).click();
   await page.getByRole("button", { name: /Choose robot code folder|robot-demo/ }).first().click();
   await pickVersion(page, "Before", git("rev-parse", "mayhem/suite-integration"));
   await pickVersion(page, "After", git("rev-parse", "HEAD"));
-  await page.getByRole("group", { name: "Review sections" }).getByRole("button", { name: /^Sim proof/ }).click();
-  await page.getByRole("button", { name: "Run sim proof" }).click();
+  await page.getByRole("button", { name: "Run in sim" }).click();
   await expect(page.getByRole("button", { name: "Run again" })).toBeVisible({ timeout: 800_000 });
   await page.getByRole("button", { name: /^Outpost Trench Sweep\b(?! x2)/ }).click();
   await page.getByRole("group", { name: "Replay view" }).getByRole("button", { name: "3D" }).click();

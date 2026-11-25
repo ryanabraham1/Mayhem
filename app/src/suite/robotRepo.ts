@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { desktop, invoke } from "./native";
 
-/** The robot code folder (a git repo) the Changes and Tasks pages work on, shared by every page. */
+/** The robot code folder (a git repo) the pages work on, shared by every page. */
 const REPO_KEY = "mayhem.review.repo";
 const AUTHOR_KEY = "mayhem.review.author";
 const EVENT = "mayhem-robot-repo";
@@ -47,7 +47,7 @@ export interface BuildStamp {
 }
 const STAMP_KEY = "mayhem.robot.stamp";
 /**
- * What the robot was running the last time anyone checked (Robot → On the robot now), kept so
+ * What the robot was running the last time anyone checked (Code on the robot), kept so
  * other pages can say whether a change has reached the robot without a connection.
  */
 export function useRobotStamp() {
@@ -94,12 +94,12 @@ export function useRepoProject(repo: string): string | undefined {
 }
 
 const COMPARE_KEY = "mayhem.review.compare";
-/** Asks the Changes page to compare these two revisions next time it opens. */
+/** Asks the Review page to compare these two revisions next time it opens. */
 export function requestCompare(before: string, after: string) {
   try {
     sessionStorage.setItem(COMPARE_KEY, JSON.stringify({ before, after }));
   } catch {
-    /* the Changes page then keeps its own choice */
+    /* the Review page then keeps its own choice */
   }
 }
 export function takeCompareRequest(): { before: string; after: string } | undefined {

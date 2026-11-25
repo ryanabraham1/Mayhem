@@ -14,12 +14,12 @@ import {
   FolderOpen,
   FolderSearch,
   Map as MapIcon,
+  MoreHorizontal,
   Pause,
   Play,
   RefreshCw,
   RotateCcw,
   Search,
-  Stethoscope,
   Trash2,
   UploadCloud,
   Waves,
@@ -31,7 +31,7 @@ import { desktop, invoke } from "../native";
 import { download, type StoredLog } from "../storage";
 import { useLogLibrary } from "../logLibrary";
 import { loadSyncConfig, type LogSync, type TeamLog } from "../logSync";
-import { copyText, openContextMenu } from "../ContextMenu";
+import { copyText, openContextMenu, openMenuBelow, type MenuItem } from "../ContextMenu";
 import {
   Badge,
   Button,
@@ -46,7 +46,8 @@ import {
 } from "../ui";
 import { FindingTimeline, SignalChart } from "./SignalChart";
 
-type Tab = "health" | "power" | "signals" | "field";
+/** What the report's graph area shows; the findings and the rest of the report stay below it. */
+type Tab = "power" | "field" | "signals";
 const numeric = ["double", "float", "int64", "number"];
 
 export function LogActions({
@@ -268,10 +269,11 @@ export function LogsPage({ notify, openRobot, season }: { notify: (m: string) =>
   const lib = useLogLibrary();
   const [query, setQuery] = useState("");
   const [showArchived, setShowArchived] = useState(false);
-  const [tab, setTab] = useState<Tab>("health");
+  const [tab, setTab] = useState<Tab>("power");
   const [cursor, setCursor] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [channelName, setChannelName] = useState("");
+  const [allDraws, setAllDraws] = useState(false);
   const [channelQuery, setChannelQuery] = useState("");
   const current = lib.current;
   const recording = current?.recording;
@@ -281,6 +283,7 @@ export function LogsPage({ notify, openRobot, season }: { notify: (m: string) =>
   useEffect(() => {
     setCursor(0);
     setPlaying(false);
+    setTab("power");
     setChannelName(current?.analysis.mapping.voltage ?? current?.recording.channels[0]?.name ?? "");
   }, [current?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
@@ -329,11 +332,63 @@ export function LogsPage({ notify, openRobot, season }: { notify: (m: string) =>
     setPlaying(false);
     setCursor(t);
     if (finding) {
-      setChannelName(finding.channel);
-      setTab("signals");
+      // The power graph already shows battery and total-current findings; anything else gets its own signal.
+      const onPowerGraph = [voltage?.name, totalCurrent?.name, analysis?.mapping.brownout].includes(finding.channel);
+      if (!onPowerGraph) setChannelName(finding.channel);
+      setTab(onPowerGraph ? "power" : "signals");
     }
   };
   const sync = lib.sync;
+
+  const logMenu = (l: StoredLog): MenuItem[] => [
+    l.id !== current?.id && { label: "Open report", icon: FileChartColumn, onSelect: () => void lib.open(l) },
+    {
+      label: "Open in AdvantageScope",
+      icon: ExternalLink,
+      disabled: !desktop || !l.nativePath,
+      onSelect: () => openInViewer(l, notify),
+    },
+    {
+      label: l.upload === "uploaded" ? "Uploaded" : l.upload === "queued" ? "Upload queued" : "Upload to team storage",
+      icon: l.upload === "uploaded" ? Check : UploadCloud,
+      disabled: !desktop || !l.nativePath || l.upload === "uploaded" || l.upload === "queued",
+      onSelect: () => queueUpload(l, lib.updateLog, notify),
+    },
+    {
+      label: "Export original",
+      icon: ArrowDownToLine,
+      onSelect: async () => {
+        try {
+          download(l.name, await lib.bytesOf(l), "application/octet-stream");
+        } catch (err) {
+          notify(String(err));
+        }
+      },
+    },
+    l.id === current?.id && !!analysis && {
+      label: "Export report",
+      icon: FileChartColumn,
+      onSelect: () => download(`${l.name}.analysis.json`, JSON.stringify(analysis, null, 2)),
+    },
+    "separator",
+    { label: "Copy name", icon: ClipboardCopy, onSelect: () => void copyText(l.name) },
+    desktop && l.nativePath && { label: revealLabel, icon: FolderSearch, onSelect: () => revealInFolder(l, notify) },
+    l.nativePath && { label: "Copy file path", onSelect: () => void copyText(l.nativePath!) },
+    "separator",
+    {
+      label: l.archived ? "Restore" : "Archive",
+      icon: l.archived ? RotateCcw : Archive,
+      onSelect: () => void lib.archive(l, !l.archived),
+    },
+    {
+      label: "Delete…",
+      icon: Trash2,
+      danger: true,
+      onSelect: () => {
+        if (confirmDelete([l])) void lib.remove([l]);
+      },
+    },
+  ];
 
   const importButton = desktop ? (
     <Button variant="primary" icon={FolderOpen} disabled={lib.busy} onClick={() => void lib.importNative()}>
@@ -361,7 +416,6 @@ export function LogsPage({ notify, openRobot, season }: { notify: (m: string) =>
     <div className="mx-logs">
       <PageHeader
         title="Logs"
-        subtitle="Every recording is checked for red flags and power problems as soon as it arrives."
         actions={
           <>
             <button className="mx-sync-pill" onClick={openRobot}>
@@ -394,56 +448,7 @@ export function LogsPage({ notify, openRobot, season }: { notify: (m: string) =>
                 active={l.id === current?.id}
                 busy={lib.busy}
                 open={() => void lib.open(l)}
-                menu={(e) =>
-                  openContextMenu(
-                    e,
-                    [
-                      l.id !== current?.id && { label: "Open report", icon: FileChartColumn, onSelect: () => void lib.open(l) },
-                      {
-                        label: "Open in AdvantageScope",
-                        icon: ExternalLink,
-                        disabled: !desktop || !l.nativePath,
-                        onSelect: () => openInViewer(l, notify),
-                      },
-                      {
-                        label: l.upload === "uploaded" ? "Uploaded" : l.upload === "queued" ? "Upload queued" : "Upload to team storage",
-                        icon: l.upload === "uploaded" ? Check : UploadCloud,
-                        disabled: !desktop || !l.nativePath || l.upload === "uploaded" || l.upload === "queued",
-                        onSelect: () => queueUpload(l, lib.updateLog, notify),
-                      },
-                      {
-                        label: "Export original",
-                        icon: ArrowDownToLine,
-                        onSelect: async () => {
-                          try {
-                            download(l.name, await lib.bytesOf(l), "application/octet-stream");
-                          } catch (err) {
-                            notify(String(err));
-                          }
-                        },
-                      },
-                      "separator",
-                      { label: "Copy name", icon: ClipboardCopy, onSelect: () => void copyText(l.name) },
-                      desktop && l.nativePath && { label: revealLabel, icon: FolderSearch, onSelect: () => revealInFolder(l, notify) },
-                      l.nativePath && { label: "Copy file path", onSelect: () => void copyText(l.nativePath!) },
-                      "separator",
-                      {
-                        label: l.archived ? "Restore" : "Archive",
-                        icon: l.archived ? RotateCcw : Archive,
-                        onSelect: () => void lib.archive(l, !l.archived),
-                      },
-                      {
-                        label: "Delete…",
-                        icon: Trash2,
-                        danger: true,
-                        onSelect: () => {
-                          if (confirmDelete([l])) void lib.remove([l]);
-                        },
-                      },
-                    ],
-                    l.name.replace(/\.wpilog$/i, ""),
-                  )
-                }
+                menu={(e) => openContextMenu(e, logMenu(l), l.name.replace(/\.wpilog$/i, ""))}
               />
             ))}
             {!visible.length && (
@@ -499,39 +504,7 @@ export function LogsPage({ notify, openRobot, season }: { notify: (m: string) =>
                 </div>
                 <div className="mx-page-actions">
                   {log && <LogActions log={log} update={lib.updateLog} notify={notify} />}
-                  <IconButton
-                    label="Export original"
-                    icon={ArrowDownToLine}
-                    onClick={async () => {
-                      try {
-                        if (log) download(log.name, await lib.bytesOf(log), "application/octet-stream");
-                      } catch (e) {
-                        notify(String(e));
-                      }
-                    }}
-                  />
-                  <IconButton
-                    label="Export report"
-                    icon={FileChartColumn}
-                    onClick={() => download(`${recording.name}.analysis.json`, JSON.stringify(analysis, null, 2))}
-                  />
-                  {log && (
-                    <IconButton
-                      label={`${log.archived ? "Restore" : "Archive"} ${log.name}`}
-                      icon={log.archived ? RotateCcw : Archive}
-                      onClick={() => void lib.archive(log, !log.archived)}
-                    />
-                  )}
-                  {log && (
-                    <IconButton
-                      label={`Delete ${log.name}`}
-                      title="Delete from this computer"
-                      icon={Trash2}
-                      onClick={() => {
-                        if (confirmDelete([log])) void lib.remove([log]);
-                      }}
-                    />
-                  )}
+                  {log && <IconButton label={`More actions for ${log.name}`} icon={MoreHorizontal} onClick={(e) => openMenuBelow(e, logMenu(log))} />}
                 </div>
               </header>
 
@@ -570,19 +543,94 @@ export function LogsPage({ notify, openRobot, season }: { notify: (m: string) =>
               <FindingTimeline findings={analysis.findings} duration={recording.duration} cursor={cursor} seek={seek} />
 
               <Segmented<Tab>
-                label="Report section"
+                label="Graph"
                 value={tab}
                 onChange={setTab}
                 options={[
-                  { value: "health", label: "Health", icon: Stethoscope },
                   { value: "power", label: "Power", icon: BatteryCharging },
-                  { value: "signals", label: "Signals", icon: Waves },
                   { value: "field", label: "Field", icon: MapIcon },
+                  { value: "signals", label: "Any signal", icon: Waves },
                 ]}
               />
 
-              {tab === "health" && (
+              {tab === "power" && (
                 <div className="mx-report-body">
+                  <div className="mx-stats">
+                    <Stat
+                      label="Lowest battery"
+                      value={analysis.power.minVoltage?.toFixed(2) ?? "—"}
+                      unit="V"
+                      tone={analysis.power.minVoltage === undefined ? undefined : analysis.power.minVoltage < 7 ? "bad" : analysis.power.minVoltage < 9 ? "warn" : "good"}
+                    />
+                    <Stat label={analysis.power.currentSource === "estimated" ? "Estimated peak draw" : "Peak total draw"} value={analysis.power.peakCurrent?.toFixed(0) ?? "—"} unit="A" />
+                    <Stat label={analysis.power.currentSource === "estimated" ? "Estimated average power" : "Average power"} value={analysis.power.averagePower?.toFixed(0) ?? "—"} unit="W" />
+                    <Stat label={analysis.power.currentSource === "estimated" ? "Estimated energy used" : "Energy used"} value={analysis.power.energyWh?.toFixed(2) ?? "—"} unit="Wh" />
+                  </div>
+                  {voltage ? (
+                    <SignalChart
+                      label="Battery voltage graph"
+                      channel={voltage}
+                      overlay={totalCurrent}
+                      duration={recording.duration}
+                      cursor={cursor}
+                      seek={seek}
+                      unit="V"
+                      threshold={{ value: 6.8, label: "brownout 6.8 V" }}
+                      findings={analysis.findings.filter((f) => f.channel === voltage.name || f.channel === analysis.mapping.brownout)}
+                    />
+                  ) : (
+                    <p className="mx-help">Map a battery voltage signal below to graph voltage sag.</p>
+                  )}
+                  {analysis.power.currentSource === "estimated" && <p className="mx-help">Estimated from {analysis.power.currentChannels?.length} logged supply/branch current signals. Unlogged loads are omitted; duplicate device sources must be excluded in the mapping.</p>}
+                </div>
+              )}
+
+              {tab === "field" && (
+                <div className="mx-report-body">
+                  <PoseReplay recording={recording} time={cursor} season={season} />
+                </div>
+              )}
+
+              {tab === "signals" && (
+                <div className="mx-report-body mx-signals">
+                  <div className="mx-signal-picker">
+                    <label className="mx-search">
+                      <Search size={14} />
+                      <input placeholder="Find a signal" aria-label="Find a signal" value={channelQuery} onChange={(e) => setChannelQuery(e.target.value)} />
+                    </label>
+                    <div className="mx-signal-list">
+                      {channels
+                        .filter((c) => c.name.toLowerCase().includes(channelQuery.trim().toLowerCase()))
+                        .slice(0, 400)
+                        .map((c) => (
+                          <button key={c.name} className={c.name === channelName ? "is-active" : ""} onClick={() => setChannelName(c.name)}>
+                            <span>{c.name}</span>
+                            <small>{c.type}</small>
+                          </button>
+                        ))}
+                    </div>
+                  </div>
+                  <div className="mx-signal-view">
+                    <select aria-label="Graph signal" className="mx-visually-hidden" value={channelName} onChange={(e) => setChannelName(e.target.value)}>
+                      {channels.map((c) => (
+                        <option key={c.name}>{c.name}</option>
+                      ))}
+                    </select>
+                    <h3 className="mx-subhead">{channelName || "Choose a signal"}</h3>
+                    <SignalChart
+                      channel={channel}
+                      duration={recording.duration}
+                      cursor={cursor}
+                      seek={seek}
+                      findings={analysis.findings.filter((f) => f.channel === channelName)}
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="mx-report-columns">
+                <section className="mx-report-body" aria-label="What went wrong">
+                  <h3>What went wrong</h3>
                   {analysis.findings.length ? (
                     <div className="mx-findings">
                       {findingGroups.map((group) => {
@@ -624,57 +672,22 @@ export function LogsPage({ notify, openRobot, season }: { notify: (m: string) =>
                       <CheckCircle2 size={16} /> No rule triggered. Check what the log could and couldn't cover below.
                     </p>
                   )}
-                  <h3 className="mx-subhead">Coverage and limits</h3>
-                  <ul className="mx-coverage">
-                    {[...recording.warnings, ...analysis.coverage].map((w, i) => (
-                      <li key={i}>{w}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              {tab === "power" && (
-                <div className="mx-report-body">
-                  <div className="mx-stats">
-                    <Stat
-                      label="Lowest battery"
-                      value={analysis.power.minVoltage?.toFixed(2) ?? "—"}
-                      unit="V"
-                      tone={analysis.power.minVoltage === undefined ? undefined : analysis.power.minVoltage < 7 ? "bad" : analysis.power.minVoltage < 9 ? "warn" : "good"}
-                    />
-                    <Stat label={analysis.power.currentSource === "estimated" ? "Estimated peak draw" : "Peak total draw"} value={analysis.power.peakCurrent?.toFixed(0) ?? "—"} unit="A" />
-                    <Stat label={analysis.power.currentSource === "estimated" ? "Estimated average power" : "Average power"} value={analysis.power.averagePower?.toFixed(0) ?? "—"} unit="W" />
-                    <Stat label={analysis.power.currentSource === "estimated" ? "Estimated energy used" : "Energy used"} value={analysis.power.energyWh?.toFixed(2) ?? "—"} unit="Wh" />
-                  </div>
-                  {voltage ? (
-                    <SignalChart
-                      label="Battery voltage graph"
-                      channel={voltage}
-                      overlay={totalCurrent}
-                      duration={recording.duration}
-                      cursor={cursor}
-                      seek={seek}
-                      unit="V"
-                      threshold={{ value: 6.8, label: "brownout 6.8 V" }}
-                      findings={analysis.findings.filter((f) => f.channel === voltage.name || f.channel === analysis.mapping.brownout)}
-                    />
-                  ) : (
-                    <p className="mx-help">Map a battery voltage signal below to graph voltage sag.</p>
-                  )}
-                  {analysis.power.currentSource === "estimated" && <p className="mx-help">Estimated from {analysis.power.currentChannels?.length} logged supply/branch current signals. Unlogged loads are omitted; duplicate device sources must be excluded in the mapping.</p>}
-                  <h3 className="mx-subhead">Biggest current draws</h3>
+                </section>
+                <section className="mx-report-body" aria-label="Biggest current draws">
+                  <h3>Biggest current draws</h3>
                   {breakdown.length ? (
                     <div className="mx-bars">
-                      {breakdown.map((b) => (
+                      {(allDraws ? breakdown : breakdown.slice(0, 5)).map((b) => (
                         <button
                           key={b.channel}
                           className="mx-bar"
+                          title={b.channel}
                           onClick={() => {
                             setChannelName(b.channel);
                             setTab("signals");
                           }}
                         >
-                          <span className="mx-bar-name">{b.channel}</span>
+                          <span className="mx-bar-name">{shortSignalName(b.channel)}</span>
                           <span className="mx-bar-track">
                             <i style={{ width: `${(b.mAh / (breakdown[0].mAh || 1)) * 100}%` }} />
                           </span>
@@ -689,7 +702,16 @@ export function LogsPage({ notify, openRobot, season }: { notify: (m: string) =>
                       channels) to see which mechanisms drain the battery.
                     </p>
                   )}
-                  <h3 className="mx-subhead">Signal mapping</h3>
+                  {breakdown.length > 5 && (
+                    <button type="button" className="mx-link" onClick={() => setAllDraws(!allDraws)}>
+                      {allDraws ? "Show the top 5" : `All ${breakdown.length} signals`}
+                    </button>
+                  )}
+                </section>
+              </div>
+              <details className="mx-more">
+                <summary>Signal mapping</summary>
+                <div className="mx-report-body">
                   <p className="mx-help">Automatic detection uses signal names. Define an explicit mapping to override it; numbers alone do not identify electrical current.</p>
                   <details>
                     <summary>Agent / custom signal mapping</summary>
@@ -728,50 +750,15 @@ export function LogsPage({ notify, openRobot, season }: { notify: (m: string) =>
                     ))}
                   </div>
                 </div>
-              )}
-
-              {tab === "signals" && (
-                <div className="mx-report-body mx-signals">
-                  <div className="mx-signal-picker">
-                    <label className="mx-search">
-                      <Search size={14} />
-                      <input placeholder="Find a signal" aria-label="Find a signal" value={channelQuery} onChange={(e) => setChannelQuery(e.target.value)} />
-                    </label>
-                    <div className="mx-signal-list">
-                      {channels
-                        .filter((c) => c.name.toLowerCase().includes(channelQuery.trim().toLowerCase()))
-                        .slice(0, 400)
-                        .map((c) => (
-                          <button key={c.name} className={c.name === channelName ? "is-active" : ""} onClick={() => setChannelName(c.name)}>
-                            <span>{c.name}</span>
-                            <small>{c.type}</small>
-                          </button>
-                        ))}
-                    </div>
-                  </div>
-                  <div className="mx-signal-view">
-                    <select aria-label="Graph signal" className="mx-visually-hidden" value={channelName} onChange={(e) => setChannelName(e.target.value)}>
-                      {channels.map((c) => (
-                        <option key={c.name}>{c.name}</option>
-                      ))}
-                    </select>
-                    <h3 className="mx-subhead">{channelName || "Choose a signal"}</h3>
-                    <SignalChart
-                      channel={channel}
-                      duration={recording.duration}
-                      cursor={cursor}
-                      seek={seek}
-                      findings={analysis.findings.filter((f) => f.channel === channelName)}
-                    />
-                  </div>
-                </div>
-              )}
-
-              {tab === "field" && (
-                <div className="mx-report-body">
-                  <PoseReplay recording={recording} time={cursor} season={season} />
-                </div>
-              )}
+              </details>
+              <details className="mx-more">
+                <summary>Coverage and limits</summary>
+                  <ul className="mx-coverage">
+                    {[...recording.warnings, ...analysis.coverage].map((w, i) => (
+                      <li key={i}>{w}</li>
+                    ))}
+                  </ul>
+              </details>
             </>
           )}
         </section>

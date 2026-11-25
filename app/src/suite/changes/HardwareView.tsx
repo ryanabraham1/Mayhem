@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Pencil, TriangleAlert } from "lucide-react";
-import { DEVICE_FIELDS, type Device, type DeviceChange } from "../core/review/hardware.ts";
+import { DEVICE_FIELDS, duplicateIds, type Device, type DeviceChange } from "../core/review/hardware.ts";
 import type { ReviewReport } from "../core/review/report.ts";
 import { Badge, EmptyState } from "../ui";
 import { Cpu } from "lucide-react";
@@ -75,6 +75,12 @@ export function RobotDiagram({
   );
 }
 
+/** CAN IDs this change makes two devices share; ones that were already shared are not its doing. */
+export function newDuplicates(report: ReviewReport) {
+  const before = new Set(duplicateIds(report.hardware.before).map((d) => `${d.kind}${d.canId}`));
+  return report.duplicates.filter((d) => !before.has(`${d.kind}${d.canId}`));
+}
+
 export function HardwareView({
   report,
   review,
@@ -86,7 +92,10 @@ export function HardwareView({
 }) {
   const changes = useMemo(() => new Map(report.devices.map((c) => [c.key, c])), [report.devices]);
   const removed = report.devices.filter((c) => c.kind === "removed").map((c) => c.before!);
-  const devices = [...report.hardware.after, ...removed];
+  // Only what changed, and devices whose CAN IDs now clash; Robot → Values has every device.
+  const duplicates = newDuplicates(report);
+  const clashing = new Set(duplicates.flatMap((d) => d.devices));
+  const devices = [...report.hardware.after.filter((d) => changes.has(d.key) || clashing.has(d.key)), ...removed];
   const firstChanged = report.devices[0];
   const [selected, setSelected] = useState(() => {
     const d = firstChanged?.after ?? firstChanged?.before ?? devices[0];
@@ -94,10 +103,7 @@ export function HardwareView({
   });
   if (!devices.length)
     return (
-      <EmptyState icon={Cpu} title="No devices found">
-        No CAN ID constants were found in <code>src/main/include</code>. Device names come from constants such as{" "}
-        <code>kLeftMotorId</code>.
-      </EmptyState>
+      <EmptyState icon={Cpu} title="No hardware changed" />
     );
   const shown = devices.filter((d) => (moduleOf(d) ? `Drivetrain · ${moduleOf(d)}` : d.subsystem) === selected);
   const fields = DEVICE_FIELDS.filter((f) => shown.some((d) => d.fields[f] !== undefined || changes.get(d.key)?.fields.some((c) => c.field === f)));
@@ -105,11 +111,11 @@ export function HardwareView({
 
   return (
     <div className="mx-hw">
-      {report.duplicates.length > 0 && (
+      {duplicates.length > 0 && (
         <div className="mx-callout is-bad" role="alert">
           <TriangleAlert size={16} />
           <span>
-            {report.duplicates.map((d) => `CAN ID ${d.canId} is shared by ${d.devices.join(" and ")}`).join(". ")}. Devices of the same
+            {duplicates.map((d) => `CAN ID ${d.canId} is shared by ${d.devices.join(" and ")}`).join(". ")}. Devices of the same
             type need different IDs on the same CAN bus.
           </span>
         </div>

@@ -9,10 +9,16 @@ test("long pose-chain autos show as a few cards that fit the window, and expand 
   const project = JSON.parse(text);
   await page.goto("/");
   await page.locator("#mx-project-import").setInputFiles({ name: "robot.mayhem.json", mimeType: "application/json", buffer: Buffer.from(text) });
-  await page.getByRole("button", { name: "State machines", exact: true }).click();
-  const rail = page.getByRole("navigation", { name: "Machines" });
+  await page.getByRole("button", { name: "Autos", exact: true }).click();
+  const show = async (name: string) => {
+    const back = page.getByRole("button", { name: "Back to the field" });
+    if (await back.isVisible()) await back.click();
+    await page.getByRole("complementary", { name: "Autonomous routines" }).getByRole("button", { name, exact: true }).click();
+    await page.getByRole("button", { name: "More auto actions" }).click();
+    await page.getByRole("menuitem", { name: "Show as state machine" }).click();
+  };
   for (const routine of project.routines) {
-    await rail.getByRole("button", { name: new RegExp(routine.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")) }).first().click();
+    await show(routine.name);
     const cards = page.locator(".mx-graph .mx-state");
     await expect(cards.first()).toBeVisible();
     // Pass-through points collapse: far fewer cards than steps.

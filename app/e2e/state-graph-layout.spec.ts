@@ -37,7 +37,7 @@ async function expectLegible(page: Page, name: string) {
   expect(problems, name).toEqual([]);
 }
 async function importMachine(page: Page, machine: unknown) {
-  await page.locator("label", { hasText: "Import machine" }).locator("input[type=file]").setInputFiles({
+  await page.getByLabel("Import machine").setInputFiles({
     name: "machine.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(machine)),
   });
 }
@@ -46,6 +46,7 @@ test("robot state machines lay out with no overlapping or hidden edge labels", a
   page.on("pageerror", (error) => { throw error; });
   const fixtures = JSON.parse(await readFile(new URL("../tests/fixtures/robot-machines.json", import.meta.url), "utf8"));
   await page.goto("/");
+  await page.getByRole("button", { name: "Robot", exact: true }).click();
   await page.getByRole("button", { name: "State machines", exact: true }).click();
 
   // The old ShotCycle: unnamed transitions, back edges, a "from any state" target.
@@ -86,6 +87,7 @@ test("condition chips wrap inside their cards in a narrow inspector, for every s
     .then((text) => JSON.parse(text).extensions.machines)
     .catch(async () => JSON.parse(await readFile(new URL("../tests/fixtures/robot-machines.json", import.meta.url), "utf8")).latest);
   await page.goto("/");
+  await page.getByRole("button", { name: "Robot", exact: true }).click();
   await page.getByRole("button", { name: "State machines", exact: true }).click();
   await page.setViewportSize({ width: 960, height: 900 });
   const overflow = () =>
@@ -105,7 +107,7 @@ test("condition chips wrap inside their cards in a narrow inspector, for every s
       return out;
     });
   for (const machine of machines) {
-    await page.locator("label", { hasText: "Import machine" }).locator("input[type=file]").setInputFiles({
+    await page.getByLabel("Import machine").setInputFiles({
       name: "machine.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(machine)),
     });
     await expect(page.locator(".mx-inspector h2")).toBeVisible();
@@ -128,6 +130,7 @@ test.describe("on a laptop-sized window, with no saved layout", () => {
     const fixtures = JSON.parse(await readFile(new URL("../tests/fixtures/robot-machines.json", import.meta.url), "utf8"));
     const machine = fixtures.latest.find((m: { id: string }) => m.id === "Superstructure");
     await page.goto("/");
+    await page.getByRole("button", { name: "Robot", exact: true }).click();
     await page.getByRole("button", { name: "State machines", exact: true }).click();
     await importMachine(page, machine);
     await expect(page.locator(".mx-inspector")).toHaveCount(0);

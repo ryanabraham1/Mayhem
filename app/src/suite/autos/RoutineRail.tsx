@@ -1,7 +1,7 @@
-import { useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowDown,
-  ArrowUp,
+  ArrowLeft,
+  ArrowRight,
   Code2,
   Copy,
   FolderOpen,
@@ -15,7 +15,11 @@ import {
   Zap,
 } from "lucide-react";
 import { openContextMenu } from "../ContextMenu";
-import { autoStepLabel, type AutoNode } from "../core/model.ts";
+import { autoStepLabel, type AutoNode, type AutoRoutine, type SuiteProject } from "../core/model.ts";
+import { isIntermediate, simulate } from "../core/runtime";
+import { routeSegments } from "../core/routes.ts";
+import { FieldArt } from "../FieldArt";
+import { seasonOf } from "../core/seasons.ts";
 import type { SuiteState } from "../useSuiteProject";
 import { IconButton } from "../ui";
 
@@ -35,26 +39,65 @@ function stepDetail(node: AutoNode) {
   return autoStepLabel(node);
 }
 
-export function RoutineRail({
+/** A routine's path on a small field. */
+function MiniField({ project, routine }: { project: SuiteProject; routine: AutoRoutine }) {
+  const { width, height } = project.field;
+  const seasonField = seasonOf(project.field).field;
+  const start = routine.start ?? project.robot.start;
+  const segments = routeSegments(project, routine);
+  const goals = routine.nodes.filter((n) => n.kind === "pose" && n.goal).map((n) => n.goal!);
+  return (
+    <svg className="mx-mini-field" viewBox={`-0.2 -0.2 ${width + 0.4} ${height + 0.4}`} aria-hidden="true">
+      <g transform={`translate(0 ${height}) scale(${width / seasonField.length} ${-height / seasonField.width})`}>
+        <FieldArt field={seasonField} />
+      </g>
+      {segments.map((s, i) => (
+        <path
+          key={i}
+          d={`M${s.from.x},${height - s.from.y} L${s.to.x},${height - s.to.y}`}
+          stroke="var(--mx-path)"
+          strokeWidth=".12"
+          strokeLinecap="round"
+          fill="none"
+        />
+      ))}
+      {goals.map((g, i) => (
+        <circle key={i} cx={g.x} cy={height - g.y} r=".2" fill="var(--mx-halo)" stroke="var(--mx-path)" strokeWidth=".08" />
+      ))}
+      <circle cx={start.x} cy={height - start.y} r=".26" fill="var(--mx-start)" />
+    </svg>
+  );
+}
+
+/** Every routine, with its path drawn, to open, rename, duplicate or delete. */
+export function RoutineList({
   s,
-  inspect,
   create,
 }: {
   s: SuiteState;
-  inspect: (id: string) => void;
   create: () => void;
 }) {
   const { project, routine } = s;
+  // Each routine's run time against the auto period, as the preview drives it.
+  const times = useMemo(() => {
+    const signals = Object.fromEntries(project.signals.map((signal) => [signal.key, signal.initial]));
+    return new Map(
+      project.routines.map((r) => {
+        const run = simulate(project, r, signals, { mode: "path", maxSeconds: 30 });
+        return [r.id, run.status === "completed" ? run.frame.time : undefined] as const;
+      }),
+    );
+  }, [project]);
+  const limit = seasonOf(project.field).autoSeconds;
   const [renaming, setRenaming] = useState<string | null>(null);
   const [menu, setMenu] = useState<string | null>(null);
-  const [dragOver, setDragOver] = useState<number | null>(null);
   // Menu actions run after a re-render (right-click selects first), so read the latest state.
   const live = useRef(s);
   live.current = s;
   return (
-    <aside className="mx-rail" aria-label="Autonomous routines">
+    <aside className="mx-rail mx-autos-rail" aria-label="Autonomous routines">
       <div className="mx-rail-head">
-        <h2>Routines</h2>
+        <h2>Autos</h2>
         <IconButton label="Create routine" icon={Plus} onClick={create} />
       </div>
       <div className="mx-routines">
@@ -111,11 +154,15 @@ export function RoutineRail({
                   onClick={() => s.selectRoutine(r.id)}
                   onDoubleClick={() => setRenaming(r.id)}
                 >
-                  {r.name}
+                  <MiniField project={project} routine={r} />
+                  <span>{r.name}</span>
                 </button>
               )}
-              <span className="mx-routine-count">
-                {r.nodes.filter((n) => n.kind !== "finish").length}
+              <span
+                className={`mx-routine-count ${(times.get(r.id) ?? Infinity) > limit ? "is-over" : ""}`}
+                title={`${r.nodes.filter((n) => n.kind !== "finish").length} steps`}
+              >
+                {times.get(r.id)?.toFixed(1).concat(" s") ?? "doesn't finish"}
               </span>
               <IconButton
                 label={`More actions for ${r.name}`}
@@ -151,12 +198,30 @@ export function RoutineRail({
           );
         })}
       </div>
+    </aside>
+  );
+}
 
-      <div className="mx-rail-head is-steps">
-        <h2>Steps</h2>
-        <span className="mx-rail-sub">{routine.name}</span>
-      </div>
-      <ol className="mx-steps">
+/** The routine's steps in order, left to right, above the preview's timeline. */
+export function StepStrip({ s, inspect }: { s: SuiteState; inspect: (id: string) => void }) {
+  const { project, routine } = s;
+  const [dragOver, setDragOver] = useState<number | null>(null);
+  // Menu actions run after a re-render (right-click selects first), so read the latest state.
+  const live = useRef(s);
+  live.current = s;
+  const strip = useRef<HTMLOListElement>(null);
+  useEffect(() => {
+    // Only the strip scrolls: scrollIntoView would move the whole page on a narrow window.
+    const list = strip.current;
+    const box = list?.querySelector(".mx-step.is-selected")?.getBoundingClientRect();
+    if (!list || !box) return;
+    const view = list.getBoundingClientRect();
+    if (box.left < view.left) list.scrollLeft -= view.left - box.left;
+    else if (box.right > view.right) list.scrollLeft += box.right - view.right;
+  }, [s.selected]);
+  return (
+    <div className="mx-step-strip">
+      <ol className="mx-steps is-strip" ref={strip} aria-label="Steps">
         <li>
           <button
             aria-label="Starting pose"
@@ -191,6 +256,8 @@ export function RoutineRail({
         </li>
         {routine.nodes.map((n, i) => {
           const running = s.frame.node === n.id && s.frame.time > 0;
+          // Drive-through points are small until one is picked, so a long path still fits.
+          const passing = n.kind === "pose" && n.id !== s.selected && isIntermediate(routine, n);
           // A step produced by a step group: which use, of which group.
           const use = n.fromGroup && routine.uses?.find((u) => u.id === n.fromGroup!.use);
           const group = use && project.groups?.find((g) => g.id === use.group);
@@ -213,7 +280,8 @@ export function RoutineRail({
             >
               <button
                 aria-label={`${i + 1} ${n.name}`}
-                className={`mx-step is-${n.kind === "pose" && n.goal?.headingMode === "free" ? "translation" : n.kind} ${n.id === s.selected ? "is-selected" : ""} ${running ? "is-running" : ""}`}
+                className={`mx-step is-${n.kind === "pose" && n.goal?.headingMode === "free" ? "translation" : n.kind} ${n.id === s.selected ? "is-selected" : ""} ${running ? "is-running" : ""} ${passing ? "is-passing" : ""}`}
+                title={passing ? n.name : undefined}
                 onClick={() => inspect(n.id)}
                 onContextMenu={(e) => {
                   inspect(n.id);
@@ -244,19 +312,19 @@ export function RoutineRail({
                       },
                       "separator",
                       n.kind !== "finish" && {
-                        label: "Move up",
-                        icon: ArrowUp,
+                        label: "Move earlier",
+                        icon: ArrowLeft,
                         disabled: i === 0,
                         onSelect: () => live.current.reorder(n.id, i - 1),
                       },
                       n.kind !== "finish" && {
-                        label: "Move down",
-                        icon: ArrowDown,
+                        label: "Move later",
+                        icon: ArrowRight,
                         disabled: i >= last,
                         onSelect: () => live.current.reorder(n.id, i + 1),
                       },
                       n.kind !== "finish" && {
-                        label: "Move to top",
+                        label: "Move to the start",
                         disabled: i === 0,
                         onSelect: () => live.current.reorder(n.id, 0),
                       },
@@ -300,17 +368,17 @@ export function RoutineRail({
                   </small>
                 </span>
               </button>
-              {n.kind !== "finish" && (
+              {n.kind !== "finish" && n.id === s.selected && (
                 <span className="mx-step-move">
                   <IconButton
-                    label={`Move ${n.name} up`}
-                    icon={ArrowUp}
+                    label={`Move ${n.name} earlier`}
+                    icon={ArrowLeft}
                     disabled={i === 0}
                     onClick={() => s.reorder(n.id, i - 1)}
                   />
                   <IconButton
-                    label={`Move ${n.name} down`}
-                    icon={ArrowDown}
+                    label={`Move ${n.name} later`}
+                    icon={ArrowRight}
                     disabled={i >= routine.nodes.length - 2}
                     onClick={() => s.reorder(n.id, i + 1)}
                   />
@@ -320,11 +388,9 @@ export function RoutineRail({
           );
         })}
       </ol>
-      <div className="mx-rail-add">
-        <button onClick={() => s.addActionStep("action")}>
-          <Zap size={14} /> Add action after selected
-        </button>
-      </div>
-    </aside>
+      <button type="button" className="mx-step-add" title="Add action after selected" onClick={() => s.addActionStep("action")}>
+        <Zap size={14} /> Add action
+      </button>
+    </div>
   );
 }

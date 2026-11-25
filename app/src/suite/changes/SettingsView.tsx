@@ -2,10 +2,8 @@ import { useState } from "react";
 import { SlidersHorizontal } from "lucide-react";
 import type { ReviewReport } from "../core/review/report.ts";
 import type { SettingChange } from "../core/review/settings.ts";
-import { EmptyState, Segmented } from "../ui";
-import type { EditTarget } from "./EditSetting";
-import type { Review } from "./useReview";
-import { sections, shortLabel, SpecSection, ValuesBrowser, where } from "./ValuesBrowser";
+import { EmptyState } from "../ui";
+import { sections, shortLabel, SpecSection, where } from "./ValuesBrowser";
 
 function ChangeValue({ c }: { c: SettingChange }) {
   if (c.rows?.length)
@@ -28,37 +26,20 @@ function ChangeValue({ c }: { c: SettingChange }) {
   );
 }
 
-export function SettingsView({ report, review, editSetting }: { report: ReviewReport; review: Review; editSetting: (t: EditTarget) => void }) {
-  const [mode, setMode] = useState<"changes" | "all">(report.settings.some((c) => c.category !== "simulation") ? "changes" : "all");
-  const [showSim, setShowSim] = useState(false);
+export function SettingsView({ report }: { report: ReviewReport }) {
+  const simOnly = report.settings.filter((c) => c.category === "simulation");
+  const [showSim, setShowSim] = useState(simOnly.length === report.settings.length);
   const changes = report.settings.filter((c) => showSim || c.category !== "simulation");
-  const which = (
-    <Segmented
-      label="Which values"
-      value={mode}
-      onChange={setMode}
-      options={[
-        { value: "changes", label: `Changed (${changes.length})` },
-        { value: "all", label: "All values" },
-      ]}
-    />
-  );
-  if (mode === "all")
-    return (
-      <div className="mx-settings-view">
-        <div className="mx-toolbar">{which}</div>
-        <ValuesBrowser settings={review.settingsAfter} editable={review.editable} editSetting={editSetting} />
-      </div>
-    );
   const list = sections(changes);
   return (
     <div className="mx-settings-view">
-      <div className="mx-toolbar">
-        {which}
-        <label className="mx-check">
-          <input type="checkbox" checked={showSim} onChange={(e) => setShowSim(e.target.checked)} /> Simulation-only values
-        </label>
-      </div>
+      {simOnly.length > 0 && simOnly.length < report.settings.length && (
+        <div className="mx-toolbar">
+          <label className="mx-check">
+            <input type="checkbox" checked={showSim} onChange={(e) => setShowSim(e.target.checked)} /> Simulation-only values ({simOnly.length})
+          </label>
+        </div>
+      )}
       {!changes.length && (
         <EmptyState icon={SlidersHorizontal} title="No values changed">
           Constants and motor settings are the same in both versions.

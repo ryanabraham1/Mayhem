@@ -30,7 +30,7 @@ runner.Attach(autoLog, mayhem_generated::autonomous::manifest, clock);  // the a
 
 ## Power and health
 
-Battery voltage and brownout channels are recognized by name wherever they are (for example `/RealOutputs/SystemStats/BatteryVoltage`). If Mayhem picks the wrong signals, set them in **Logs → Power → Signal mapping**. Currents estimated from motor data are labeled **estimated**; total battery current is only reported when a measured signal is mapped.
+Battery voltage and brownout channels are recognized by name wherever they are (for example `/RealOutputs/SystemStats/BatteryVoltage`). If Mayhem picks the wrong signals, set them in **Logs → Signal mapping**. Currents estimated from motor data are labeled **estimated**; total battery current is only reported when a measured signal is mapped.
 
 Your own pass/fail rules go in the project under `extensions.logRules`:
 
@@ -62,4 +62,4 @@ Every log then names the code it ran, and **Put main back on the robot** can reb
 
 ## Log files
 
-Mayhem collects from `/U/wpilogs` (USB storage) or `/home/lvuser/wpilogs`; set the folder in **Robot → Log collection**. Keep the original `.wpilog` files: AdvantageScope opens them unchanged, whatever Mayhem's own decoder supports.
+Mayhem collects from `/U/wpilogs` (USB storage) or `/home/lvuser/wpilogs`; set the folder under **Settings → Log collection**. Keep the original `.wpilog` files: AdvantageScope opens them unchanged, whatever Mayhem's own decoder supports.

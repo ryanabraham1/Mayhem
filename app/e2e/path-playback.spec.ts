@@ -6,7 +6,7 @@ test("animates between fixed samples, pauses, scrubs and resumes without jumping
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto("/");
-  await page.getByRole("button", { name: "Autonomous", exact: true }).click();
+  await page.getByRole("button", { name: "Autos", exact: true }).click();
   await page
     .getByRole("button", { name: "Play simulation", exact: true })
     .click();

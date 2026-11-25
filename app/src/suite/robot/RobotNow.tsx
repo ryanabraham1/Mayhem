@@ -20,7 +20,7 @@ export function RobotNow({ openChanges }: { openChanges: () => void }) {
   const lib = useLogLibrary();
   const [repo] = useRobotRepo();
   const [stamp, setStampState] = useState<Stamp>();
-  // Remembered for the Tasks page: whether an accepted change has reached the robot.
+  // Remembered for the Review page: whether an accepted change has reached the robot.
   const [, rememberStamp] = useRobotStamp();
   const setStamp = useCallback(
     (next: Stamp) => {
@@ -149,7 +149,7 @@ export function RobotNow({ openChanges }: { openChanges: () => void }) {
             </div>
           )}
           {!repo ? (
-            <p className="mx-help">Choose the robot code folder (Changes or Tasks) to compare it with main.</p>
+            <p className="mx-help">Choose the robot code folder on Review to compare it with main.</p>
           ) : !main ? (
             <p className="mx-help">The robot repo has no main branch to compare with.</p>
           ) : main.sha !== stamp.sha ? (

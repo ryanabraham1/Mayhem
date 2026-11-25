@@ -6,7 +6,10 @@ import { Badge, EmptyState, type Tone } from "../ui";
 
 const TONE: Record<string, Tone> = { added: "good", removed: "bad", changed: "warn" };
 
-/** Every driver input of every machine, with the transitions it takes part in (before and after). */
+/** Whether any driver input does something different. */
+export const controlsChanged = (report: ReviewReport) => report.machines.some((m) => buttonMap(m).length > 0);
+
+/** A machine's driver inputs that changed, with the transitions that changed (before and after). */
 function buttonMap(m: MachineDiff) {
   if (!m.merged) return [];
   const names = new Map(m.merged.inputs.map((i) => [i.key, i.name]));
@@ -21,7 +24,7 @@ function buttonMap(m: MachineDiff) {
     .filter((i) => i.category === "operator")
     .map((input) => {
       const inputChange = m.inputs.find((c) => c.key === input.key);
-      const uses = m.merged!.transitions
+      const allUses = m.merged!.transitions
         .filter((t) => JSON.stringify(t.condition).includes(`"key":"${input.key}"`))
         .map((t) => {
           const mark = m.marks.edges[t.id];
@@ -33,22 +36,21 @@ function buttonMap(m: MachineDiff) {
             before: mark === "changed" && change?.before ? plain(change.before) : undefined,
           };
         });
-      return { input, inputChange, uses, changed: !!inputChange || uses.some((u) => u.mark) };
-    });
+      // A renamed, added or removed input concerns everything it does; otherwise only what changed.
+      const uses = inputChange ? allUses : allUses.filter((u) => u.mark);
+      return { input, inputChange, uses };
+    })
+    .filter((r) => r.inputChange || r.uses.length);
 }
 
 export function ControlsView({ report }: { report: ReviewReport }) {
   const maps = report.machines.map((m) => ({ m, rows: buttonMap(m) })).filter((x) => x.rows.length);
-  const changed = maps.some((x) => x.rows.some((r) => r.changed));
   if (!maps.length)
     return (
-      <EmptyState icon={Gamepad2} title="No driver inputs declared">
-        Driver buttons appear here when a machine in <code>tools/mayhem/machines.json</code> lists them as <code>operator</code> inputs.
-      </EmptyState>
+      <EmptyState icon={Gamepad2} title="No driver controls changed" />
     );
   return (
     <div className="mx-controls-view">
-      {changed ? (
         <div className="mx-callout is-bad mx-loud" role="alert">
           <ShieldAlert size={18} />
           <span>
@@ -56,9 +58,6 @@ export function ControlsView({ report }: { report: ReviewReport }) {
             highlighted row with the drive team before this goes on the robot.
           </span>
         </div>
-      ) : (
-        <p className="mx-help">No driver-control changes in the state machines.</p>
-      )}
       {maps.map(({ m, rows }) => (
         <section key={m.id} className="mx-panel is-flush">
           <header className="mx-panel-head">
@@ -72,8 +71,8 @@ export function ControlsView({ report }: { report: ReviewReport }) {
               </tr>
             </thead>
             <tbody>
-              {rows.map(({ input, inputChange, uses, changed }) => (
-                <tr key={input.key} className={changed ? "is-changed" : ""}>
+              {rows.map(({ input, inputChange, uses }) => (
+                <tr key={input.key} className="is-changed">
                   <th scope="row">
                     {input.name}
                     {inputChange && <Badge tone={TONE[inputChange.kind]}>{inputChange.kind}</Badge>}

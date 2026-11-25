@@ -4,7 +4,7 @@ test("draws a route freehand and turns it into pass-throughs and a pose", async 
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto("/");
-  await page.getByRole("button", { name: "Autonomous", exact: true }).click();
+  await page.getByRole("button", { name: "Autos", exact: true }).click();
   const field = page.getByLabel("Autonomous field editor");
   const goals = field.locator(".mx-goal");
   const before = await goals.count();

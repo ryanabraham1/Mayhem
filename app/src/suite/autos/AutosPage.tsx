@@ -1,14 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowDownToLine,
   CircleCheck,
   CircleDot,
+  Gauge,
+  GitBranch,
   Keyboard,
+  MoreHorizontal,
   MousePointer2,
   Navigation,
   PanelRight,
-  Pause,
   PenLine,
-  Play,
   Redo2,
   Route,
   TriangleAlert,
@@ -19,12 +21,15 @@ import { routineLegs } from "../core/legs.ts";
 import { resolveConstraints } from "../core/model.ts";
 import { type PlaceTool, type SuiteState } from "../useSuiteProject";
 import { seasonOf } from "../core/seasons.ts";
-import { Badge, Button, IconButton, PageHeader, Segmented } from "../ui";
+import { openMenuBelow } from "../ContextMenu";
+import { cppExportState, downloadCpp } from "../cppExport";
+import { StatesPage } from "../states/StatesPage";
+import { Badge, IconButton, Segmented } from "../ui";
 import { AutoInspector } from "./AutoInspector";
 import { LegStrip } from "./LegStrip";
 import { PreviewBar } from "./PreviewBar";
 import { PathConstraints } from "./PathConstraints";
-import { RoutineRail } from "./RoutineRail";
+import { RoutineList, StepStrip } from "./RoutineRail";
 import { ShortcutSheet } from "./ShortcutSheet";
 
 const tools = [
@@ -74,6 +79,14 @@ export function AutosPage({ s }: { s: SuiteState }) {
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [inspectorTab, setInspectorTab] = useState<"step" | "path">("step");
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [issuesOpen, setIssuesOpen] = useState(false);
+  const [legsOpen, setLegsOpen] = useState(false);
+  // The routine drawn as a state machine, instead of on the field.
+  const [asGraph, setAsGraph] = useState(false);
+  const [, refreshExport] = useState(0);
+  const create = () => {
+    if (s.createRoutine()) setTool("pose");
+  };
   const inspect = (id: string) => {
     s.setSelected(id);
     setInspectorOpen(true);
@@ -181,106 +194,110 @@ export function AutosPage({ s }: { s: SuiteState }) {
       }),
     );
   }, [legs, speedPath, maxSpeed]);
-  const steps = s.routine.nodes.filter((n) => n.kind !== "finish").length;
-  const errors = s.issues.filter((i) => i.severity === "error").length;
+  const errors = s.issues.filter((i) => i.severity === "error");
+  const warnings = s.issues.filter((i) => i.severity === "warning");
   const runTime = s.forecast.status === "completed" ? s.forecast.frame.time : undefined;
   const AUTO_PERIOD_SECONDS = seasonOf(s.project.field).autoSeconds;
   const fits = runTime !== undefined && runTime <= AUTO_PERIOD_SECONDS;
 
+  const exportStale = cppExportState(s.project) === "stale";
+
+  if (asGraph) return <StatesPage key={s.routine.id} s={s} routine title={s.routine.name} openAutos={() => setAsGraph(false)} />;
   return (
     <div className="mx-autos">
       {shortcutsOpen && <ShortcutSheet close={() => setShortcutsOpen(false)} />}
-      <PageHeader
-        title={s.routine.name}
-        subtitle={
-          <>
-            {steps} {steps === 1 ? "step" : "steps"}
-            {runTime !== undefined ? (
-              <>
-                {" · "}
-                <b className="mx-runtime">{runTime.toFixed(1)} s</b> of the {AUTO_PERIOD_SECONDS} s auto period
-              </>
-            ) : (
-              " · doesn't finish with the current inputs"
-            )}
-          </>
-        }
-        actions={
-          <>
-            {!inspectorOpen && (
-              <IconButton
-                label="Show inspector"
-                icon={PanelRight}
-                onClick={() => setInspectorOpen(true)}
-              />
-            )}
-            <IconButton
-              label="Undo last change"
-              title="Undo (⌘Z)"
-              icon={Undo2}
-              disabled={!s.canUndo}
-              onClick={s.undo}
-            />
-            <IconButton
-              label="Redo last change"
-              title="Redo (⇧⌘Z)"
-              icon={Redo2}
-              disabled={!s.canRedo}
-              onClick={s.redo}
-            />
-            <Button
-              variant="primary"
-              icon={s.playing ? Pause : Play}
-              onClick={s.togglePlay}
+      <header className="mx-page-head mx-autos-head">
+        <div className="mx-page-title">
+          <h1>{s.routine.name}</h1>
+        </div>
+        <div className="mx-autos-status">
+          {runTime === undefined ? (
+            <Badge tone="warn">Doesn't finish</Badge>
+          ) : (
+            <span title="Planned time with ideal driving. In Path preview, time spent on actions such as shooting isn't counted.">
+              <Badge tone={fits ? "good" : "warn"}>
+                {fits && <CircleCheck size={13} />}
+                <b className="mx-runtime">{runTime.toFixed(1)}</b>
+                {` of ${AUTO_PERIOD_SECONDS} s`}
+              </Badge>
+            </span>
+          )}
+          {(errors.length > 0 || warnings.length > 0) && (
+            <span className="mx-issue-root">
+              <button
+                type="button"
+                className={`mx-badge is-${errors.length ? "bad" : "warn"}`}
+                aria-expanded={issuesOpen}
+                onClick={() => setIssuesOpen((o) => !o)}
+              >
+                <TriangleAlert size={13} />
+                {errors.length
+                  ? `${errors.length} ${errors.length === 1 ? "error" : "errors"}`
+                  : `${warnings.length} ${warnings.length === 1 ? "warning" : "warnings"}`}
+              </button>
+              {issuesOpen && (
+                <ul className="mx-issues mx-issue-pop" aria-label="Problems">
+                  {[...errors, ...warnings].map((i, n) => (
+                    <li key={n} className={`is-${i.severity}`}>
+                      <TriangleAlert size={14} />
+                      {i.message}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </span>
+          )}
+          {exportStale && (
+            <button
+              type="button"
+              className="mx-badge is-warn"
+              title="Routines changed since the last C++ export"
+              onClick={() => {
+                downloadCpp(s.project);
+                refreshExport((n) => n + 1);
+              }}
             >
-              {s.playing ? "Pause" : "Preview"}
-            </Button>
-          </>
-        }
-      />
+              <ArrowDownToLine size={13} />
+              Export C++
+            </button>
+          )}
+        </div>
+        <div className="mx-page-actions">
+          <IconButton label="Undo last change" title="Undo (⌘Z)" icon={Undo2} disabled={!s.canUndo} onClick={s.undo} />
+          <IconButton label="Redo last change" title="Redo (⇧⌘Z)" icon={Redo2} disabled={!s.canRedo} onClick={s.redo} />
+          <IconButton
+            label="More auto actions"
+            icon={MoreHorizontal}
+            onClick={(e) =>
+              openMenuBelow(e, [
+                {
+                  label: "Whole path limits",
+                  icon: Gauge,
+                  onSelect: () => {
+                    setInspectorTab("path");
+                    setInspectorOpen(true);
+                  },
+                },
+                legs.length > 1 && { label: legsOpen || leg ? "Hide legs" : "Show legs", icon: Route, hint: "[ ]", onSelect: () => { setFocusLeg(null); setLegsOpen(!(legsOpen || leg)); } },
+                { label: "Show as state machine", icon: GitBranch, onSelect: () => setAsGraph(true) },
+                { label: "Export C++", icon: ArrowDownToLine, onSelect: () => { downloadCpp(s.project); refreshExport((n) => n + 1); } },
+                "separator",
+                { label: "Keyboard shortcuts", icon: Keyboard, hint: "?", onSelect: () => setShortcutsOpen(true) },
+              ])
+            }
+          />
+        </div>
+      </header>
       <div className={`mx-autos-grid ${inspectorOpen ? "" : "is-collapsed"}`}>
-        <RoutineRail
-          s={s}
-          inspect={inspect}
-          create={() => {
-            if (s.createRoutine()) setTool("pose");
-          }}
-        />
+        <RoutineList s={s} create={create} />
         <section className="mx-stage" aria-label="Field">
           <div className="mx-stage-bar">
-            <Segmented
-              label="Placement tool"
-              value={tool}
-              options={[...tools]}
-              onChange={setTool}
-            />
+            <Segmented<EditorTool> label="Placement tool" value={tool} options={[...tools]} onChange={setTool} />
             <span className="mx-stage-hint">{toolHints[tool]}</span>
             <span className="mx-stage-spacer" />
-            {errors > 0 ? (
-              <Badge tone="bad">
-                <TriangleAlert size={13} />
-                {errors} {errors === 1 ? "error" : "errors"}
-              </Badge>
-            ) : runTime === undefined ? (
-              <Badge tone="warn">Doesn't finish</Badge>
-            ) : fits ? (
-              <Badge tone="good">
-                <CircleCheck size={13} />
-                Fits in auto
-              </Badge>
-            ) : (
-              <Badge tone="warn">
-                {(runTime - AUTO_PERIOD_SECONDS).toFixed(1)} s over auto
-              </Badge>
-            )}
-            <IconButton
-              label="Keyboard shortcuts"
-              title="Keyboard shortcuts (?)"
-              icon={Keyboard}
-              onClick={() => setShortcutsOpen(true)}
-            />
+            {!inspectorOpen && <IconButton label="Show inspector" icon={PanelRight} onClick={() => setInspectorOpen(true)} />}
           </div>
-          {legs.length > 1 && (
+          {legs.length > 1 && (legsOpen || leg) && (
             <LegStrip
               legs={legs}
               focused={leg ? leg.id : null}
@@ -328,21 +345,9 @@ export function AutosPage({ s }: { s: SuiteState }) {
               }, id)
             }
           />
-          <PreviewBar s={s} />
         </section>
         {inspectorOpen && (
           <aside className="mx-inspector" aria-label="Inspector">
-            <div className="mx-insp-tabs">
-              <Segmented
-                label="Inspector section"
-                value={inspectorTab}
-                onChange={setInspectorTab}
-                options={[
-                  { value: "step", label: "Selected step" },
-                  { value: "path", label: "Whole path" },
-                ]}
-              />
-            </div>
             {inspectorTab === "path" ? (
               <PathConstraints
                 key={s.routine.id}
@@ -359,6 +364,10 @@ export function AutosPage({ s }: { s: SuiteState }) {
           </aside>
         )}
       </div>
+      <section className="mx-run" aria-label="Steps and preview">
+        <StepStrip s={s} inspect={inspect} />
+        <PreviewBar s={s} />
+      </section>
     </div>
   );
 }

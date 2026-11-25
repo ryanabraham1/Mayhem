@@ -137,7 +137,7 @@ export function EditSetting({ review, target, close }: { review: ValueEditor; ta
             <div className="mx-callout is-bad">
               <ShieldAlert size={16} />
               <span>
-                Safety setting: the change is marked red on the Changes page.
+                Safety setting: the change is marked red on the Review page.
               </span>
             </div>
           )}

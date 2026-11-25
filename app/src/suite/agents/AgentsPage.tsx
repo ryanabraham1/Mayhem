@@ -117,7 +117,7 @@ export function AgentsPage({ s }: { s: SuiteState }) {
     <div className="mx-agent-setup">
       <Panel title="Tell your agent once" icon={Bot} className="mx-agent-start">
         <p className="mx-help">
-          Paste this into your agent's chat, or into the robot repo's <code>CLAUDE.md</code> or <code>AGENTS.md</code>. Its branches then show up under Changes with their
+          Paste this into your agent's chat, or into the robot repo's <code>CLAUDE.md</code> or <code>AGENTS.md</code>. Its branches then show up under Review with their
           risk and a recorded sim proof.
         </p>
         <CopyBlock text={reviewPrompt(repo)} label="review instructions" />

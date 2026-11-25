@@ -1,4 +1,4 @@
-/* Changes page: behavior review between two versions of the robot code. */
+/* Review page: behavior review between two versions of the robot code. */
 .mx-changes {
   display: flex;
   flex-direction: column;
@@ -235,40 +235,8 @@
 .mx-review-body {
   min-width: 0;
 }
-.mx-area-cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-  gap: 10px;
-  margin-bottom: 18px;
-}
-.mx-area-card {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-  padding: 14px;
-  border: 1px solid var(--mx-line);
-  border-left-width: 4px;
-  border-radius: var(--mx-r-md);
-  background: var(--mx-surface);
-  color: var(--mx-ink);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.mx-area-card span {
-  color: var(--mx-muted);
-  font-size: 13px;
-}
-.mx-area-card.is-red {
-  border-left-color: var(--mx-bad);
-}
-.mx-area-card.is-yellow {
-  border-left-color: var(--mx-warn);
-}
-.mx-area-card.is-green {
-  border-left-color: var(--mx-good);
-}
+
+
 .mx-findings,
 .mx-change-list {
   list-style: none;
@@ -1191,7 +1159,6 @@
   }
 }
 
-.mx-review-summary > .mx-help,
 .mx-review-body > .mx-help {
   margin: 0 0 12px;
 }
@@ -1248,15 +1215,8 @@
 }
 
 /* Quiet status: a chip on the tab row, one-line results, slim callouts. */
-.mx-tab-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-.mx-tab-row > .mx-segmented {
-  flex: 1 1 auto;
-}
+
+
 .mx-risk-chip,
 .mx-result-line {
   display: inline-flex;
@@ -2075,4 +2035,132 @@ p.mx-pr {
   align-items: flex-start;
   gap: 8px;
   font-weight: 600;
+}
+
+
+/* ---------- Review: one page per change ---------- */
+.mx-changes-body > .mx-page-head {
+  padding: 0;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.mx-changes-body > .mx-page-head .mx-page-title {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.mx-changes-body > .mx-page-head h1,
+.mx-changes-body > .mx-page-head p {
+  overflow-wrap: anywhere;
+}
+.mx-review-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.mx-review-body > * {
+  margin: 0;
+}
+.mx-review-section {
+  min-width: 0;
+  border: 1px solid var(--mx-line);
+  border-radius: var(--mx-r-lg);
+  background: var(--mx-surface);
+}
+.mx-review-section-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 52px;
+  padding: 0 18px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+.mx-review-section-head h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+}
+.mx-review-section-head > svg {
+  margin-left: auto;
+  color: var(--mx-muted);
+}
+.mx-review-section-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 0 18px 18px;
+}
+.mx-review-section-body > .mx-link {
+  align-self: flex-start;
+}
+.mx-diff-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.mx-diff-rows li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 20px;
+  padding: 10px 0;
+  border-top: 1px solid var(--mx-line);
+}
+.mx-diff-rows li:first-child {
+  border-top: 0;
+}
+.mx-diff-rows li > span:first-child {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.mx-diff-rows strong {
+  font-weight: 500;
+}
+.mx-diff-rows small {
+  color: var(--mx-muted);
+}
+.mx-diff-values {
+  display: flex;
+  gap: 12px;
+  font-size: 16px;
+}
+.mx-diff-values s {
+  color: var(--mx-muted);
+}
+.mx-diff-values b {
+  font-weight: 600;
+}
+.mx-code-files code {
+  margin-right: 6px;
+}
+.mx-branch-local {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--mx-r-md);
+  background: transparent;
+  text-align: left;
+}
+.mx-branch-local:hover {
+  background: var(--mx-surface-2);
+}
+.mx-branch-local.is-active {
+  border-color: var(--mx-accent);
+  background: var(--mx-accent-soft);
+}
+.mx-machine-behavior .mx-btn {
+  align-self: flex-start;
+}
+.mx-changes-body > .mx-segmented {
+  align-self: flex-start;
+  flex-wrap: wrap;
+  max-width: 100%;
 }

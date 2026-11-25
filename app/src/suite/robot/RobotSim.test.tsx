@@ -20,7 +20,7 @@ beforeEach(() => {
   calls.length = 0;
 });
 
-describe("Robot → Simulation", () => {
+describe("Robot → Simulate", () => {
   it("builds only the code on this computer, with nothing to compare against", async () => {
     render(<RobotSim />);
     fireEvent.click(await screen.findByRole("button", { name: "Run simulation" }));

@@ -53,7 +53,7 @@ function Behavior({ m, proof, running, run, open }: { m: MachineDiff; proof?: Si
       <div className="mx-machine-behavior">
         <strong>Behavior</strong>
         <p className="mx-help">
-          {m.kind === "same" ? "This machine's graph didn't change, but other code can still change what it does." : "The graph above is what the code says."} Run the sim proof to see what
+          {m.kind === "same" ? "This machine's graph didn't change, but other code can still change what it does." : "The graph below is what the code says."} Run the sim proof to see what
           the machine actually does differently, button by button and auto by auto.
         </p>
         {run && (
@@ -87,6 +87,10 @@ function Behavior({ m, proof, running, run, open }: { m: MachineDiff; proof?: Si
   );
 }
 
+/** Machines whose graph changed, or that the sim proof saw act differently. */
+export const changedMachines = (report: ReviewReport, proof?: SimProof) =>
+  report.machines.filter((m) => m.kind !== "same" || (proof && machineDifferences(proof.results, m.name).length > 0));
+
 export function MachinesView({
   report,
   proof,
@@ -100,21 +104,19 @@ export function MachinesView({
   run?: () => void;
   openScenario: (id: string) => void;
 }) {
-  const machines = report.machines;
+  const machines = changedMachines(report, proof);
   const [picked, setPicked] = useState(() => (machines.find((m) => m.kind !== "same") ?? machines[0])?.id);
   const [state, setState] = useState("");
-  const m = machines.find((x) => x.id === picked);
+  const m = machines.find((x) => x.id === picked) ?? machines[0];
   if (!machines.length)
     return (
-      <EmptyState icon={GitBranch} title="No state machines">
-        This repo has no <code>tools/mayhem/machines.json</code> in either version.
-      </EmptyState>
+      <EmptyState icon={GitBranch} title="No state machines changed" />
     );
   return (
     <div className="mx-machines-diff">
       <nav className="mx-rail" aria-label="Machines">
         {machines.map((x) => (
-          <button key={x.id} type="button" className={x.id === picked ? "is-active" : ""} onClick={() => setPicked(x.id)}>
+          <button key={x.id} type="button" className={x === m ? "is-active" : ""} onClick={() => setPicked(x.id)}>
             <span>{x.name}</span>
             {x.kind !== "same" ? (
               <Badge tone={x.controls ? "bad" : TONE[x.kind]}>{x.controls ? "controls" : x.kind}</Badge>

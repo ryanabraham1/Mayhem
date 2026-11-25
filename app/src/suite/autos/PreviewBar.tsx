@@ -152,19 +152,6 @@ export function PreviewBar({ s }: { s: SuiteState }) {
             );
           })}
         </div>
-        <Segmented
-          label="Preview mode"
-          value={previewMode}
-          onChange={(mode) => {
-            s.setPreviewMode(mode);
-            s.resetPreview();
-            if (mode === "routine") setOpen(true);
-          }}
-          options={[
-            { value: "path", label: "Path", title: "Drive the path only; actions finish instantly" },
-            { value: "routine", label: "With actions", title: "Run actions and wait on inputs like the robot will" },
-          ]}
-        />
         <button
           className="mx-dock-toggle"
           aria-expanded={open}
@@ -178,6 +165,19 @@ export function PreviewBar({ s }: { s: SuiteState }) {
         <div className="mx-dock-body">
           <div className="mx-dock-col">
             <h3>Scenario</h3>
+        <Segmented
+          label="Preview mode"
+          value={previewMode}
+          onChange={(mode) => {
+            s.setPreviewMode(mode);
+            s.resetPreview();
+            if (mode === "routine") setOpen(true);
+          }}
+          options={[
+            { value: "path", label: "Path", title: "Drive the path only; actions finish instantly" },
+            { value: "routine", label: "With actions", title: "Run actions and wait on inputs like the robot will" },
+          ]}
+        />
             <span className="mx-dock-status">
               <Dot tone={tone} />
               {status}

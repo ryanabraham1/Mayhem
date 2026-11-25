@@ -13,7 +13,7 @@
 | `cpp <project> --out <header>` | Generate `MayhemProject.h`. `--check <header>` exits 1 when it's stale. |
 | `vendor <robot dir> [--snapshot <file>] [--check]` | Copy the C++ headers into a robot repo. |
 | `machine apply <project> <spec>` | Turn [machine specs](/robot-code/state-machines) into project machines. `machine spec <project> <id>` prints one back. |
-| `review <robot repo> [before] [after] [--json]` | The [Changes](/suite/changes) review from the command line. |
+| `review <robot repo> [before] [after] [--json]` | The [Review](/suite/changes) page from the command line. |
 | `sim <robot repo> [after] [--before <rev>]` | Run the [sim proof](/robot-code/scenarios). |
 | `analyze <log>` | Log findings and power summary. |
 | `diagnose <log>` | Failures in a log, ranked, each with the query that shows it (`--ignore a,b`, `--json`). |

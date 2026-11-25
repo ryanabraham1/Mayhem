@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { Check, Circle, Copy, Plus, Trash2, X } from "lucide-react";
+import { Check, ChevronDown, Circle, Copy, Plus, Trash2, X } from "lucide-react";
 import {
   DEFAULT_GOAL,
   resolveConstraints,
@@ -20,7 +20,6 @@ import {
   Field,
   IconButton,
   NumberField,
-  Segmented,
   Toggle,
   deg,
   rad,
@@ -303,7 +302,7 @@ export function AutoInspector({
   s: SuiteState;
   close: () => void;
 }) {
-  const [tab, setTab] = useState<"pose" | "constraints" | "advanced">("pose");
+  const [tab, setTab] = useState<"pose" | "more">("pose");
   if (s.selected === "@start") return <StartInspector s={s} close={close} />;
   const { node, routine, project } = s;
   const goal = node.goal;
@@ -367,95 +366,7 @@ export function AutoInspector({
           slower than shown.
         </p>
       )}
-      {node.kind === "pose" && (
-        <Segmented
-          label="Pose inspector"
-          value={tab}
-          onChange={setTab}
-          options={[
-            { value: "pose", label: "Pose" },
-            { value: "constraints", label: "Constraints" },
-            { value: "advanced", label: "Advanced" },
-          ]}
-        />
-      )}
-      {node.kind === "pose" && tab === "constraints" && (
-        <>
-          <p className="mx-help">
-            Limits for the segment leading into {node.name}.
-          </p>
-          <ConstraintFields
-            inherited={resolveNodeConstraints(project, routine, {
-              ...node,
-              constraints: undefined,
-            })}
-            overrides={node.constraints}
-            source="path"
-            change={(key, value) =>
-              s.editNode((n) => {
-                const constraints = { ...n.constraints };
-                if (value === undefined) delete constraints[key];
-                else constraints[key] = value;
-                n.constraints = constraints;
-              })
-            }
-          />
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() =>
-              s.editNode((n) => {
-                n.constraints = withoutMotionOverrides(n.constraints);
-              })
-            }
-          >
-            Use path limits
-          </Button>
-        </>
-      )}
-      {node.kind !== "finish" &&
-        (node.kind !== "pose" || tab === "advanced") && (
-          <Section title="Behavior">
-            <Field label="Step type">
-              <select
-                aria-label="Behavior type"
-                value={node.kind}
-                onChange={(e) =>
-                  s.editNode((n) => {
-                    n.kind = e.target.value as AutoNode["kind"];
-                    if (n.kind === "pose") n.goal ??= { ...DEFAULT_GOAL };
-                    if (n.kind !== "action" && n.kind !== "custom") delete n.onTimeout;
-                    else n.action ||= "robot.action";
-                  })
-                }
-              >
-                <option value="pose">Drive to a pose</option>
-                <option value="action">Run a robot action</option>
-                <option value="custom">Call custom C++</option>
-              </select>
-            </Field>
-            {(node.kind === "action" || node.kind === "custom") && (
-              <Field
-                label="Callback ID"
-                hint="Implemented in your robot code and registered with the runner."
-              >
-                <input
-                  className="mx-mono-input"
-                  key={node.id + node.action}
-                  defaultValue={node.action}
-                  onBlur={(e) => {
-                    if (e.target.value !== node.action)
-                      s.editNode((n) => {
-                        n.action = e.target.value;
-                      });
-                  }}
-                />
-              </Field>
-            )}
-          </Section>
-        )}
-
-      {node.kind === "pose" && goal && tab === "pose" && (
+      {node.kind === "pose" && goal && (
         <>
           <Section title="Target">
             <div className="mx-pair">
@@ -499,6 +410,17 @@ export function AutoInspector({
                 />
               </div>
             )}
+            <NumberField
+              label="Max speed here"
+              value={resolveNodeConstraints(project, routine, node).maxVelocity}
+              min={0.001}
+              unit="m/s"
+              change={(maxVelocity) =>
+                s.editNode((n) => {
+                  n.constraints = { ...n.constraints, maxVelocity };
+                })
+              }
+            />
           </Section>
           <Section title="At this point">
             <Toggle
@@ -527,13 +449,93 @@ export function AutoInspector({
             ) : (
               <p className="mx-help">The robot stops here before continuing.</p>
             )}
-            <p className="mx-help">
-              Drag the pose or heading handle on the field.
-            </p>
           </Section>
         </>
       )}
-      {node.kind === "pose" && goal && tab === "advanced" && (
+      {node.kind === "pose" && (
+        <button type="button" className="mx-disclose" aria-expanded={tab === "more"} onClick={() => setTab(tab === "more" ? "pose" : "more")}>
+          {tab === "more" ? "Fewer settings" : "More settings"}
+          <ChevronDown size={15} aria-hidden="true" />
+        </button>
+      )}
+
+      {node.kind === "pose" && tab === "more" && (
+        <Section title="Limits on the way here">
+          <p className="mx-help">
+            Limits for the segment leading into {node.name}.
+          </p>
+          <ConstraintFields
+            inherited={resolveNodeConstraints(project, routine, {
+              ...node,
+              constraints: undefined,
+            })}
+            overrides={node.constraints}
+            source="path"
+            change={(key, value) =>
+              s.editNode((n) => {
+                const constraints = { ...n.constraints };
+                if (value === undefined) delete constraints[key];
+                else constraints[key] = value;
+                n.constraints = constraints;
+              })
+            }
+          />
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() =>
+              s.editNode((n) => {
+                n.constraints = withoutMotionOverrides(n.constraints);
+              })
+            }
+          >
+            Use path limits
+          </Button>
+        </Section>
+      )}
+      {node.kind !== "finish" &&
+        (node.kind !== "pose" || tab === "more") && (
+          <Section title="Behavior">
+            <Field label="Step type">
+              <select
+                aria-label="Behavior type"
+                value={node.kind}
+                onChange={(e) =>
+                  s.editNode((n) => {
+                    n.kind = e.target.value as AutoNode["kind"];
+                    if (n.kind === "pose") n.goal ??= { ...DEFAULT_GOAL };
+                    if (n.kind !== "action" && n.kind !== "custom") delete n.onTimeout;
+                    else n.action ||= "robot.action";
+                  })
+                }
+              >
+                <option value="pose">Drive to a pose</option>
+                <option value="action">Run a robot action</option>
+                <option value="custom">Call custom C++</option>
+              </select>
+            </Field>
+            {(node.kind === "action" || node.kind === "custom") && (
+              <Field
+                label="Callback ID"
+                hint="Implemented in your robot code and registered with the runner."
+              >
+                <input
+                  className="mx-mono-input"
+                  key={node.id + node.action}
+                  defaultValue={node.action}
+                  onBlur={(e) => {
+                    if (e.target.value !== node.action)
+                      s.editNode((n) => {
+                        n.action = e.target.value;
+                      });
+                  }}
+                />
+              </Field>
+            )}
+          </Section>
+        )}
+
+      {node.kind === "pose" && goal && tab === "more" && (
         <>
           <Section title="Heading behavior">
             <Field label="Heading">
@@ -609,7 +611,7 @@ export function AutoInspector({
       )}
 
       {node.kind !== "finish" &&
-        (node.kind !== "pose" || tab === "advanced") && (
+        (node.kind !== "pose" || tab === "more") && (
           <Section title="Safety">
             <NumberField
               label={node.onTimeout === "succeed" ? "Time window" : "Failure watchdog"}
@@ -665,7 +667,7 @@ export function AutoInspector({
         )}
 
       {node.kind !== "finish" &&
-        (node.kind !== "pose" || tab === "advanced") && (
+        (node.kind !== "pose" || tab === "more") && (
           <Section title="Run alongside">
             <Field
               label="Concurrent callbacks"
@@ -693,7 +695,7 @@ export function AutoInspector({
           </Section>
         )}
 
-      {(node.kind !== "pose" || tab === "advanced") && (
+      {(node.kind !== "pose" || tab === "more") && (
         <Section
           title={node.kind === "finish" ? "End of routine" : "Continue when"}
         >

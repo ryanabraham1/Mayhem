@@ -75,7 +75,7 @@ runner.Start(measuredVelocity);
 - `runner.ActiveGoal()` and `runner.LastResult()`: the current target and the follower's errors, so you don't recompute them.
 - `runner.Overruns()`: loops slower than 0.1 s. The runner clamps them instead of failing; watchdogs still count real time.
 
-Attach an observer so the State machines page can show the routine live and in log replay:
+Attach an observer so Mayhem can show the routine live and in log replay (Autos → '…' → **Show as state machine**):
 
 ```cpp
 mayhem::WpiLogObserver autoLog{frc::DataLogManager::GetLog(), "Autonomous"};

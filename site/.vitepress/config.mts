@@ -79,22 +79,14 @@ export default defineConfig({
           ],
         },
         {
-          text: "Build",
+          text: "Tabs",
           items: [
-            { text: "Autonomous", link: "/suite/autonomous" },
-            { text: "State machines", link: "/suite/state-machines" },
-          ],
-        },
-        {
-          text: "Robot and logs",
-          items: [
+            { text: "Review", link: "/suite/changes" },
+            { text: "Autos", link: "/suite/autonomous" },
             { text: "Robot", link: "/suite/robot" },
+            { text: "Robot: State machines", link: "/suite/state-machines" },
             { text: "Logs", link: "/suite/logs" },
           ],
-        },
-        {
-          text: "Review",
-          items: [{ text: "Changes", link: "/suite/changes" }],
         },
       ],
       "/robot-code/": [

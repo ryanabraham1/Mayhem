@@ -168,6 +168,7 @@ export async function desktop(page: Page, repo: string) {
     return null;
   });
   await page.addInitScript(() => {
+    (window as any).__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
     (window as any).__TAURI_INTERNALS__ = {
       invoke: async (cmd: string, args: any) => {
         if (cmd.startsWith("plugin:event|")) return 1;
@@ -182,9 +183,16 @@ export async function desktop(page: Page, repo: string) {
 }
 
 
-/** Picks a version in the Changes page's before/after picker (a sha, branch, HEAD or WORKTREE). */
+/** Picks a version in the Review page's before/after picker (a sha, branch, HEAD or WORKTREE). */
 export async function pickVersion(page: Page, side: "Before" | "After", rev: string) {
-  await page.getByRole("button", { name: `${side} version` }).click();
+  const picker = page.getByRole("button", { name: `${side} version` });
+  // The pickers are out of the way while a branch is shown.
+  await page.locator(".mx-risk-chip").waitFor();
+  if (!(await picker.isVisible())) {
+    await page.getByRole("button", { name: "More review actions" }).click();
+    await page.getByRole("menuitem", { name: "Compare other versions" }).click();
+  }
+  await picker.click();
   await page.getByLabel(`Search ${side.toLowerCase()} versions`).fill(rev === "WORKTREE" || rev === "HEAD" ? "" : rev);
   await page.locator(`[role="option"][data-value="${rev}"]`).first().click();
 }

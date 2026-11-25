@@ -6,12 +6,12 @@ You tell your agent what you want in its chat. You review what it did in Mayhem.
 
 | Step | Agent does | In the app |
 | --- | --- | --- |
-| 1 | Works on a branch (never `main`) and commits. Asks you in the chat when what you want is unclear. | The branch appears under **Changes → To review**. |
+| 1 | Works on a branch (never `main`) and commits. Asks you in the chat when what you want is unclear. | The branch appears under **Review → To review**. |
 | 2 | `behavior_diff` with `base: "main"`: what you'll be shown. Anything in it that it didn't mean to change, it fixes. | The branch's risk chip. |
 | 3 | `run_scenarios` with `base: "main"`, `after: "HEAD"`: every button, every auto and every team scenario, on the commit. | **sim proof passed**, **differs** or **failed** on the branch. |
-| 4 | Tells you it's ready. | You review it in [Changes](/suite/changes). |
+| 4 | Tells you it's ready. | You review it in [Review](/suite/changes). |
 
-The prompt under **Settings → Agents and the project file → Tell your agent once** says exactly this. Paste it into the chat, or into the robot repo's `CLAUDE.md` or `AGENTS.md` so every session starts with it. Agents using the Mayhem MCP server are told the same when they connect.
+The prompt under **Settings → Agents → Tell your agent once** says exactly this. Paste it into the chat, or into the robot repo's `CLAUDE.md` or `AGENTS.md` so every session starts with it. Agents using the Mayhem MCP server are told the same when they connect.
 
 ## Code, simulate, read, fix
 
@@ -24,13 +24,13 @@ For a behavior bug, agents are expected to close the loop before asking you:
 
 ## The sim proof is recorded, not described
 
-When `run_scenarios` runs on a commit, the tool writes the result onto that commit as a git note: how many scenarios ran, which failed, which behave differently, what it was compared with, who ran it and when. That record is what you see on the branch. An agent can't type it in, a run on uncommitted files isn't recorded, and a newer commit has none until a proof is run on it. If the agent didn't run one, the branch says **no sim proof**, and **Run sim proof** runs it and keeps the result.
+When `run_scenarios` runs on a commit, the tool writes the result onto that commit as a git note: how many scenarios ran, which failed, which behave differently, what it was compared with, who ran it and when. That record is what you see on the branch. An agent can't type it in, a run on uncommitted files isn't recorded, and a newer commit has none until a proof is run on it. If the agent didn't run one, the branch says **no sim proof**, and **Run in sim** runs it and keeps the result.
 
 Notes stay on the computer they were made on unless pushed (`git push origin refs/notes/mayhem-proof`). That's fine when the agent runs in your terminal, which is the usual setup.
 
 ## How risky a change is
 
-Mayhem rates every branch with the same review the [Changes](/suite/changes) page shows:
+Mayhem rates every branch with the same review the [Review](/suite/changes) page shows:
 
 | Risk | Means |
 | --- | --- |
@@ -43,4 +43,4 @@ Most real fixes touch C++ logic that Mayhem can't read, so they're yellow. Judge
 
 ## After you merge
 
-Merge the branch yourself (agents don't push to `main`). It moves to **Merged**, and Mayhem follows it without anyone reporting anything: **in main** however it got there (merge, rebase or squash), **on the robot** once the code read off the robot includes it, **in a log** once a collected log says it ran that code. Agents never deploy.
+Merge the branch yourself (agents don't push to `main`). It moves to **Merged and older**, and Mayhem follows it without anyone reporting anything: **in main** however it got there (merge, rebase or squash), **on the robot** once the code read off the robot includes it, **in a log** once a collected log says it ran that code. Agents never deploy.

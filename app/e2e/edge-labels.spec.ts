@@ -6,8 +6,9 @@ test("state-machine edges get readable, distinct labels and an inspectable condi
   await page.goto("/");
   const project = JSON.parse(await readFile(new URL("../../examples/suite/example-robot.mayhem.json", import.meta.url), "utf8"));
   const machine = project.extensions.machines.find((m: { id: string }) => m.id === "Manipulator");
+  await page.getByRole("button", { name: "Robot", exact: true }).click();
   await page.getByRole("button", { name: "State machines", exact: true }).click();
-  await page.locator("label", { hasText: "Import machine" }).locator("input[type=file]").setInputFiles({
+  await page.getByLabel("Import machine").setInputFiles({
     name: "manipulator.machine.json",
     mimeType: "application/json",
     buffer: Buffer.from(JSON.stringify(machine)),
@@ -45,8 +46,9 @@ test("long state names and source paths stay readable on state cards", async ({ 
     inputs: [{ key: "deploy", name: "Deploy requested", type: "boolean", initial: false }],
     transitions: [{ id: "go", from: "PARKED", to: "READY", condition: { kind: "signal", key: "deploy", op: "eq", value: true }, name: "Deploy", description: "Driver asked to intake." }],
   };
+  await page.getByRole("button", { name: "Robot", exact: true }).click();
   await page.getByRole("button", { name: "State machines", exact: true }).click();
-  await page.locator("label", { hasText: "Import machine" }).locator("input[type=file]").setInputFiles({
+  await page.getByLabel("Import machine").setInputFiles({
     name: "intake.machine.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(machine)),
   });
   const card = page.locator(".mx-state", { hasText: "Intake deployed" });
@@ -88,8 +90,9 @@ test("input categories show as glyphs, group the inputs, and explain transitions
       { id: "hold", from: "FAULT", to: "PARKED", condition: { kind: "signal", key: "latched", op: "eq", value: true } },
     ],
   };
+  await page.getByRole("button", { name: "Robot", exact: true }).click();
   await page.getByRole("button", { name: "State machines", exact: true }).click();
-  await page.locator("label", { hasText: "Import machine" }).locator("input[type=file]").setInputFiles({
+  await page.getByLabel("Import machine").setInputFiles({
     name: "intake2.machine.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(machine)),
   });
   const legend = page.getByLabel("Input sources");
@@ -118,7 +121,8 @@ test("an input derived from another machine's input names that machine and its s
     format: "mayhem-machine", version: 1, id, name: id, initial: "IDLE", states: [{ id: "IDLE", name: "Idle" }, { id: "BUSY", name: "Busy" }], inputs,
     transitions: [{ id: "go", from: "IDLE", to: "BUSY", condition: { kind: "signal", key: (inputs[0] as { key: string }).key, op: "eq", value: true } }],
   });
-  const imports = page.locator("label", { hasText: "Import machine" }).locator("input[type=file]");
+  const imports = page.getByLabel("Import machine");
+  await page.getByRole("button", { name: "Robot", exact: true }).click();
   await page.getByRole("button", { name: "State machines", exact: true }).click();
   for (const [m, name] of [
     [machine("Superstructure", [flag("jitter", { name: "Jitter requested (Y)", category: "operator" })]), "Jitter requested (Y)"],
@@ -151,7 +155,8 @@ test("a priority supervisor (every state to every state) reads as a ladder, with
     format: "mayhem-machine", version: 1, id: "Supervisor", name: "Supervisor", initial: "IDLE", states, inputs,
     transitions: states.flatMap((from) => targets.filter((t) => t.id !== from.id).map((t) => ({ id: `${from.id}->${t.id}`, from: from.id, to: t.id, condition: t.when }))),
   };
-  const imports = page.locator("label", { hasText: "Import machine" }).locator("input[type=file]");
+  const imports = page.getByLabel("Import machine");
+  await page.getByRole("button", { name: "Robot", exact: true }).click();
   await page.getByRole("button", { name: "State machines", exact: true }).click();
   await imports.setInputFiles({ name: "supervisor.machine.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(expanded)) });
   const ladder = page.getByLabel("Transitions from any state");
@@ -219,8 +224,9 @@ test("inspector exits wrap as text in a narrow window, with the target below the
         condition: { kind: "all", conditions: [sig("deploy"), sig("hoodClear", false), sig("stateTime", 2.5, "gt")] } },
     ],
   };
+  await page.getByRole("button", { name: "Robot", exact: true }).click();
   await page.getByRole("button", { name: "State machines", exact: true }).click();
-  await page.locator("label", { hasText: "Import machine" }).locator("input[type=file]").setInputFiles({
+  await page.getByLabel("Import machine").setInputFiles({
     name: "intake.machine.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(machine)),
   });
   // Narrow window (the nav collapses to icons below this, so shrink after navigating).

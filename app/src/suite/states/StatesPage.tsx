@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ArrowDownToLine,
   Check,
@@ -9,14 +9,14 @@ import {
   Code2,
   FileUp,
   GitBranch,
-  Navigation,
+  MoreHorizontal,
   PanelRightClose,
   PanelRightOpen,
   Pause,
   Play,
   Radio,
 } from "lucide-react";
-import { copyText, openContextMenu } from "../ContextMenu";
+import { copyText, openContextMenu, openMenuBelow } from "../ContextMenu";
 import { ANY_STATE, checkedIn, evaluate, type Signals } from "../core/model.ts";
 import { compactCondition, edgeLabels } from "../core/edgeLabels.ts";
 import {
@@ -52,7 +52,7 @@ import {
   Button,
   Dot,
   EmptyState,
-  FileButton,
+  IconButton,
   PageHeader,
   Segmented,
 } from "../ui";
@@ -62,12 +62,26 @@ import { PlainCondition, type InputInfo } from "./PlainCondition";
 
 type Source = "simulate" | "live" | "replay";
 
-export function StatesPage({ s, openAutos }: { s: SuiteState; openAutos: () => void }) {
+/** The robot's state machines, or (with `routine`) the open auto drawn as one. */
+export function StatesPage({
+  s,
+  openAutos,
+  title,
+  sections,
+  routine,
+}: {
+  s: SuiteState;
+  openAutos: () => void;
+  title: string;
+  sections?: ReactNode;
+  routine?: boolean;
+}) {
   const { project, notify } = s;
   const robot = useRobot();
   const live = robot.live;
-  const [choice, setChoice] = useState(`auto:${s.routine.id}`);
-  const [selected, setSelected] = useState(s.routine.initial);
+  // The machine picked; until then, and if it goes away, the first one.
+  const [choice, setChoice] = useState("");
+  const [selected, setSelected] = useState(routine ? s.routine.initial : "");
   const [selectedEdge, setSelectedEdge] = useState<string>();
   const [manualInputs, setManualInputs] = useState<Signals>({});
   const [simState, setSimState] = useState<string | null>(null);
@@ -95,6 +109,8 @@ export function StatesPage({ s, openAutos }: { s: SuiteState; openAutos: () => v
     }
   };
   const worker = useRef<Worker | null>(null);
+  const logFile = useRef<HTMLInputElement>(null);
+  const machineFile = useRef<HTMLInputElement>(null);
 
   const manifests = useMemo(() => {
     const stored = Array.isArray(project.extensions.machines) ? project.extensions.machines : [];
@@ -115,11 +131,8 @@ export function StatesPage({ s, openAutos }: { s: SuiteState; openAutos: () => v
   const showExample = manifests.length === 0;
   const allMachines = showExample ? [exampleMachine] : manifests;
 
-  const machine = choice.startsWith("machine:")
-    ? allMachines.find((m) => m.id === choice.slice(8))
-    : undefined;
-  const auto = project.routines.find((r) => r.id === choice.slice(5)) ?? s.routine;
-  const graph = machine ? machineGraph(machine) : auto;
+  const machine = routine ? undefined : (allMachines.find((m) => m.id === choice) ?? allMachines[0]);
+  const graph = machine ? machineGraph(machine) : s.routine;
   // Edges use input keys, as robot code does; the Inputs list maps keys to names.
   const edgeInfo = useMemo(() => edgeLabels(graph.transitions), [graph.transitions]);
   const stateTopic = machine ? (machine.stateChannel ?? `/Mayhem/States/${machine.id}/state`) : "";
@@ -202,7 +215,7 @@ export function StatesPage({ s, openAutos }: { s: SuiteState; openAutos: () => v
     signals = Object.fromEntries(machine.inputs.map((i) => [i.key, manualInputs[i.key] ?? i.initial]));
     active = simState ?? machine.initial;
   }
-  const node = graph.nodes.find((n) => n.id === selected) ?? graph.nodes[0];
+  const node = graph.nodes.find((n) => n.id === selected) ?? graph.nodes.find((n) => n.id === graph.initial) ?? graph.nodes[0];
   const editable = source === "simulate";
   const categoryOf = useMemo(() => categoryLookup(inputs), [inputs]);
   // A priority-select supervisor: rows checked top to bottom, the current state can win.
@@ -260,11 +273,7 @@ export function StatesPage({ s, openAutos }: { s: SuiteState; openAutos: () => v
     setRecording(null);
     setPlaying(false);
     if (source === "replay") setSource("simulate");
-    if (value.startsWith("auto:")) {
-      const id = value.slice(5);
-      s.selectRoutine(id);
-      setSelected(project.routines.find((r) => r.id === id)!.initial);
-    } else setSelected(allMachines.find((m) => m.id === value.slice(8))!.initial);
+    setSelected(allMachines.find((m) => m.id === value)!.initial);
   };
 
   const importManifest = async (file?: File) => {
@@ -279,7 +288,7 @@ export function StatesPage({ s, openAutos }: { s: SuiteState; openAutos: () => v
           : [];
         p.extensions.machines = [...old, m];
       });
-      setChoice(`machine:${m.id}`);
+      setChoice(m.id);
       setSelected(m.initial);
     } catch (e) {
       notify(String(e));
@@ -301,64 +310,63 @@ export function StatesPage({ s, openAutos }: { s: SuiteState; openAutos: () => v
 
   return (
     <div className="mx-states">
-      <PageHeader
-        title="State machines"
-        subtitle="See how states connect, which inputs drive each transition, and what the robot is doing right now."
-        actions={
-          <>
-            <FileButton accept=".json" icon={FileUp} onFile={(f) => void importManifest(f)}>
-              Import machine
-            </FileButton>
-            <Button
-              icon={ArrowDownToLine}
-              onClick={() => download("machine-example.json", JSON.stringify(exampleMachine, null, 2))}
-            >
-              Example manifest
-            </Button>
-          </>
-        }
-      />
+      <PageHeader title={title} actions={sections} />
       <div className={`mx-states-grid ${detailsOpen ? "" : "is-wide"}`}>
-        <nav className="mx-rail" aria-label="Machines">
-          <div className="mx-rail-head">
-            <h2>Autonomous routines</h2>
-          </div>
-          <div className="mx-machine-list">
-            {project.routines.map((r) => (
-              <button
-                key={r.id}
-                className={choice === `auto:${r.id}` ? "is-active" : ""}
-                onClick={() => pick(`auto:${r.id}`)}
-              >
-                <Navigation size={14} />
-                <span>{r.name}</span>
-                <small>{r.nodes.length}</small>
-              </button>
-            ))}
-          </div>
-          <div className="mx-rail-head is-steps">
-            <h2>Robot state machines</h2>
-          </div>
-          <div className="mx-machine-list">
-            {allMachines.map((m) => (
-              <button
-                key={m.id}
-                className={choice === `machine:${m.id}` ? "is-active" : ""}
-                onClick={() => pick(`machine:${m.id}`)}
-              >
-                <GitBranch size={14} />
-                <span>{m.name}</span>
-                {showExample ? <Badge>example</Badge> : <small>{m.states.length}</small>}
-              </button>
-            ))}
-          </div>
-          <p className="mx-rail-note">
-            Robot code publishes its machines under <code>/Mayhem/Schema</code>, or an agent adds a
-            manifest to the project.
-          </p>
-        </nav>
-
         <section className="mx-stage" aria-label="State graph">
+          {!routine && (
+            <nav className="mx-machine-pills" aria-label="Machines">
+              {allMachines.map((m) => (
+                <button
+                  key={m.id}
+                  className={machine?.id === m.id ? "is-active" : ""}
+                  aria-pressed={machine?.id === m.id}
+                  title={`${m.states.length} states`}
+                  onClick={() => pick(m.id)}
+                >
+                  {m.name}
+                  {showExample && <Badge>example</Badge>}
+                </button>
+              ))}
+              <span className="mx-stage-spacer" />
+              <IconButton
+                label="More state machine actions"
+                icon={MoreHorizontal}
+                onClick={(e) =>
+                  openMenuBelow(e, [
+                    { label: busy ? "Reading…" : "Replay a log", icon: FileUp, disabled: busy, onSelect: () => logFile.current?.click() },
+                    { label: "Import machine", icon: FileUp, onSelect: () => machineFile.current?.click() },
+                    {
+                      label: "Example manifest",
+                      icon: ArrowDownToLine,
+                      onSelect: () => download("machine-example.json", JSON.stringify(exampleMachine, null, 2)),
+                    },
+                  ])
+                }
+              />
+              <input
+                ref={logFile}
+                type="file"
+                accept=".wpilog,.json"
+                hidden
+                aria-label="Replay a log"
+                onChange={(e) => {
+                  void importLog(e.target.files?.[0]);
+                  e.target.value = "";
+                }}
+              />
+              <input
+                ref={machineFile}
+                type="file"
+                accept=".json"
+                hidden
+                aria-label="Import machine"
+                onChange={(e) => {
+                  void importManifest(e.target.files?.[0]);
+                  e.target.value = "";
+                }}
+              />
+            </nav>
+          )}
           <div className="mx-stage-bar">
             {machine ? (
               <Segmented<Source>
@@ -380,7 +388,7 @@ export function StatesPage({ s, openAutos }: { s: SuiteState; openAutos: () => v
                 <Dot tone={s.playing ? "accent" : "neutral"} />
                 Mirrors the autonomous preview
                 <button className="mx-link" onClick={openAutos}>
-                  Open in Autos
+                  Back to the field
                 </button>
               </span>
             )}
@@ -401,11 +409,6 @@ export function StatesPage({ s, openAutos }: { s: SuiteState; openAutos: () => v
                   Reset
                 </Button>
               </>
-            )}
-            {machine && (
-              <FileButton accept=".wpilog,.json" icon={FileUp} disabled={busy} onFile={(f) => void importLog(f)}>
-                {busy ? "Reading…" : "Replay a log"}
-              </FileButton>
             )}
             <Button
               size="sm"

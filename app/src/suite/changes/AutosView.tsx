@@ -20,7 +20,7 @@ function Robot({ field, pose, className }: { field: FieldDrawing; pose: { x: num
   );
 }
 
-/** The path colored by speed, red (slow) to green (fast), like the Autonomous editor; plain when the review has no speeds. */
+/** The path colored by speed, red (slow) to green (fast), like the Autos editor; plain when the review has no speeds. */
 function SpeedPath({ field, path, max, className }: { field: FieldDrawing; path: DrivenPath; max: number; className: string }) {
   if (!path.speeds) return <polyline className={className} points={points(field, path)} />;
   const runs = speedRunsFor(path.poses.map((p, i) => ({ x: p.x, y: p.y, speed: path.speeds![i] ?? 0 })), max);
@@ -57,25 +57,23 @@ function Overlay({ field, r, show }: { field: FieldDrawing; r: RoutineDiff; show
 const stat = (b?: number, a?: number, unit = "") =>
   b === undefined ? `${a?.toFixed(1)}${unit}` : a === undefined ? `${b.toFixed(1)}${unit} → removed` : Math.abs(a - b) < 0.05 ? `${a.toFixed(1)}${unit}` : `${b.toFixed(1)} → ${a.toFixed(1)}${unit}`;
 
-export function AutosView({ report }: { report: ReviewReport }) {
+export function AutosView({ report, openSim }: { report: ReviewReport; openSim?: (scenario: string) => void }) {
   const field = seasonOf(report.field).field;
-  const routines = [...report.routines].sort((a, b) => Number(a.kind === "same") - Number(b.kind === "same"));
+  const routines = report.routines.filter((x) => x.kind !== "same");
   const [picked, setPicked] = useState(routines[0]?.id);
   const [show, setShow] = useState<Show>("both");
-  const r = routines.find((x) => x.id === picked);
+  const r = routines.find((x) => x.id === picked) ?? routines[0];
   if (!routines.length)
     return (
-      <EmptyState icon={Navigation} title="No autonomous routines">
-        Autos are read from the Mayhem project file at the root of the robot repo (<code>robot.mayhem.json</code>).
-      </EmptyState>
+      <EmptyState icon={Navigation} title="No autos changed" />
     );
   return (
     <div className="mx-autos-diff">
       <nav className="mx-rail" aria-label="Routines">
         {routines.map((x) => (
-          <button key={x.id} type="button" className={x.id === picked ? "is-active" : ""} onClick={() => setPicked(x.id)}>
+          <button key={x.id} type="button" className={x === r ? "is-active" : ""} onClick={() => setPicked(x.id)}>
             <span>{x.name}</span>
-            {x.kind !== "same" && <Badge tone={TONE[x.kind]}>{x.kind}</Badge>}
+            <Badge tone={TONE[x.kind]}>{x.kind}</Badge>
           </button>
         ))}
       </nav>
@@ -105,10 +103,10 @@ export function AutosView({ report }: { report: ReviewReport }) {
           </div>
           <Overlay field={field} r={r} show={show} />
           <div className="mx-stats">
-            <Stat label="Time" value={stat(r.before?.time, r.after?.time, " s")} />
+            <Stat label="Drive time" value={stat(r.before?.time, r.after?.time, " s")} />
             <Stat label="Distance" value={stat(r.before?.distance, r.after?.distance, " m")} />
             <Stat
-              label="Path preview"
+              label="Planned path"
               value={r.after ? (r.after.status === "completed" ? "Finishes" : r.after.status === "failed" ? "Fails" : "Doesn't finish") : "—"}
               tone={r.after?.status === "completed" ? "good" : "bad"}
             />
@@ -124,9 +122,16 @@ export function AutosView({ report }: { report: ReviewReport }) {
               ))}
             </ul>
           ) : (
-            <p className="mx-help">{r.kind === "same" ? "No changes to this routine." : "No step changes: robot or path limits changed."}</p>
+            <p className="mx-help">No step changes: robot or path limits changed.</p>
           )}
-          <p className="mx-help">Paths are driven by Mayhem's path preview, the same follower the robot runs. Before/after replays in the robot's physics sim come with sim proof.</p>
+          <p className="mx-help">
+            The planned path: perfect driving, with actions skipped. The robot's code, physics and wheel slip, and time spent shooting, only show in the simulation.{" "}
+            {openSim && (
+              <button type="button" className="mx-link" onClick={() => openSim(`auto-${r.id}`)}>
+                See it in sim
+              </button>
+            )}
+          </p>
         </div>
       )}
     </div>

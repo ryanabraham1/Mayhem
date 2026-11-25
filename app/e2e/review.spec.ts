@@ -50,10 +50,10 @@ test("an agent's branch is reviewed by what it does, with its recorded sim proof
   }, simLog);
   await page.goto("/");
 
-  // The overview leads with what is waiting: the branch, how risky it is, and that nothing proved it.
-  const waiting = page.locator(".mx-panel", { hasText: "Changes to review" });
-  await waiting.getByRole("button", { name: "Choose robot code folder" }).click();
-  const row = waiting.locator(".mx-branch", { hasText: "agent/retract-on-stall" });
+  // Review opens on what is waiting: the branch, how risky it is, and that nothing proved it.
+  await page.getByRole("button", { name: "Choose robot code folder" }).click();
+  const branches = page.getByRole("complementary", { name: "Branches" });
+  const row = branches.locator(".mx-branch", { hasText: "agent/retract-on-stall" });
   await expect(row).toContainText("Retract the intake when the slide stalls");
   await expect(row).toContainText("1 commit · claude");
   await expect(row.getByText("review", { exact: true })).toBeVisible({ timeout: 10_000 });
@@ -63,12 +63,16 @@ test("an agent's branch is reviewed by what it does, with its recorded sim proof
 
   // Opening it compares the branch with where it left main.
   await row.getByRole("button").first().click();
-  const branches = page.getByRole("complementary", { name: "Branches" });
   await expect(branches.getByRole("region", { name: "To review" }).locator(".mx-branch.is-active")).toContainText("agent/retract-on-stall");
+  await expect(page.getByRole("heading", { name: "Retract on stall", level: 1 })).toBeVisible();
+  // The version pickers are there when asked for.
+  await expect(page.getByRole("button", { name: "Before version" })).toHaveCount(0);
+  await page.getByRole("button", { name: "More review actions" }).click();
+  await page.getByRole("menuitem", { name: "Compare other versions" }).click();
   await expect(page.getByRole("button", { name: "Before version" })).toHaveAttribute("data-value", start);
   await expect(page.getByRole("button", { name: "After version" })).toHaveAttribute("data-value", tip);
   await expect(page.locator(".mx-risk-chip")).toContainText("Behavior changes to review");
-  await expect(page.locator(".mx-area-card", { hasText: "Other code" })).toContainText("1 file changed");
+  await expect(page.getByRole("region", { name: "Other code" })).toContainText("1 file changed");
   await expect(page.getByRole("region", { name: "Commits in this change" })).toContainText("Retract the intake when the slide stalls");
   const lane = page.getByRole("list", { name: "Where this change is now" });
   await expect(lane.locator("li")).toHaveText([/1 commit.*claude/, /Not in main yet/, /Not on the robot/, /No log with it yet/]);
@@ -76,7 +80,7 @@ test("an agent's branch is reviewed by what it does, with its recorded sim proof
   await shot(page, "v2-branch");
 
   // Running the proof here keeps its result on the commit, signed by who ran it.
-  await page.getByRole("button", { name: "Run sim proof" }).first().click();
+  await page.getByRole("button", { name: "Run in sim" }).click();
   await expect(page.getByRole("button", { name: "Run again" })).toBeVisible({ timeout: 30_000 });
   await page.getByRole("group", { name: "Review sections" }).getByRole("button", { name: /^Summary/ }).click();
   await expect(page.getByText("Sim proof: 32 scenarios pass, same behavior")).toBeVisible({ timeout: 10_000 });
@@ -95,7 +99,7 @@ test("an agent's branch is reviewed by what it does, with its recorded sim proof
   await branches.getByRole("button", { name: "Set experiment aside" }).click();
   await expect(branches.getByRole("region", { name: "To review" }).locator(".mx-branch")).toHaveCount(1);
   await expect(page.getByRole("navigation", { name: "Suite tools" }).getByLabel("1 to review")).toBeVisible();
-  await branches.getByText("Older or set aside").click();
+  await branches.getByText("Merged and older").click();
   await expect(branches.locator("details .mx-branch")).toContainText("experiment");
 
   // Merged by squash: the commits are not in main, the change is.
@@ -119,7 +123,7 @@ test("an agent's branch is reviewed by what it does, with its recorded sim proof
   dialogPicks.push(log);
   await page.getByRole("button", { name: "Import log" }).first().click();
   await expect(page.getByRole("button", { name: "Play log playback" })).toBeVisible();
-  await page.getByRole("button", { name: "Changes", exact: true }).click();
+  await page.getByRole("button", { name: "Review", exact: true }).click();
   await expect(merged.getByText("in a log")).toBeVisible({ timeout: 10_000 });
   await expect(lane.locator("li")).toHaveText([/1 commit/, /In main/, /On the robot/, /In a log.*Q14/]);
   await expect(lane.locator("li.is-done")).toHaveCount(4);

@@ -5,10 +5,10 @@ A coding agent (Claude Code, Codex or any agent that can run commands) works in 
 ## Make its work show up ready to review
 
 1. In the app, choose the robot code folder.
-2. Open **Settings → Agents and the project file → Tell your agent once** and copy the text. It has this robot's folder filled in.
+2. Open **Settings → Agents → Tell your agent once** and copy the text. It has this robot's folder filled in.
 3. Paste it into your agent's chat, or into the robot repo's `CLAUDE.md` or `AGENTS.md`.
 
-From then on the agent works on a branch, checks its own change with Mayhem's tools, and records a sim proof on its commit. The branch appears under **Changes → To review** with its risk and that proof. See [How changes get reviewed](/agents/review).
+From then on the agent works on a branch, checks its own change with Mayhem's tools, and records a sim proof on its commit. The branch appears under **Review → To review** with its risk and that proof. See [How changes get reviewed](/agents/review).
 
 ## Give it Mayhem's tools (MCP)
 
@@ -25,7 +25,7 @@ The agent works best with Mayhem's tools: analyzing logs, running the sim proof,
 }
 ```
 
-Use the path to a Mayhem checkout or to the extracted `Mayhem-suite-tools` folder from a release. It needs Node 24 or later. **Settings → Agents and the project file → Connect over MCP** shows the same setup.
+Use the path to a Mayhem checkout or to the extracted `Mayhem-suite-tools` folder from a release. It needs Node 24 or later. **Settings → Agents → Connect over MCP** shows the same setup.
 
 Agents without MCP can call every tool from the shell: `node scripts/mayhem.mjs tool <name> '<JSON>'`. See [Command line and MCP tools](/agents/tools).
 

@@ -1,5 +1,5 @@
 // The GitHub pull request of a reviewed branch, as `gh` reports it, and whether it can be merged
-// from the Changes page. Pure: the desktop shell runs gh (github.rs), this decides what it means.
+// from the Review page. Pure: the desktop shell runs gh (github.rs), this decides what it means.
 import { proofText, type ProofSummary } from "./proofs.ts";
 import type { Finding } from "./report.ts";
 

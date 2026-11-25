@@ -34,9 +34,9 @@ The full API is in the [C++ library README](https://github.com/ryanabraham1/Mayh
 
 ## 2. Add the project file
 
-Save the project as `robot.mayhem.json` at the root of the repo: open the robot code folder in the app and use **Settings → Agents and the project file → Save project file**. The file stays linked, so app edits save back to it and edits made by agents or `git checkout` reload in the app.
+Save the project as `robot.mayhem.json` at the root of the repo: open the robot code folder in the app and use **Settings → Agents → Save project file**. The file stays linked, so app edits save back to it and edits made by agents or `git checkout` reload in the app.
 
-Commit it. The Changes page reads autos from it, and teammates who open the folder get the same project.
+Commit it. The Review page reads autos from it, and teammates who open the folder get the same project.
 
 ## 3. Generate `MayhemProject.h`
 
@@ -55,7 +55,7 @@ node scripts/mayhem.mjs cpp robot.mayhem.json --check src/main/include/MayhemPro
 ```
 
 ::: tip A script for the team
-Put both commands in `tools/mayhem/export.sh` (write the header; `--check` for CI). The Changes page tells people to run it when the generated code is out of date, and agents use it after editing the project.
+Put both commands in `tools/mayhem/export.sh` (write the header; `--check` for CI). The Review page tells people to run it when the generated code is out of date, and agents use it after editing the project.
 :::
 
 Pin the tools to a release in CI rather than cloning Mayhem. Each release has `Mayhem-suite-tools-<version>.zip` and `Mayhem-suite-SHA256SUMS.txt` to verify it.
@@ -65,11 +65,11 @@ Pin the tools to a release in CI rather than cloning Mayhem. Each release has `M
 - [Running autos](/robot-code/autos): bind your action and signal IDs, flip for red, and start the runner.
 - [State machines](/robot-code/state-machines): describe mechanism machines in `tools/mayhem/machines.json` and run them with the typed API.
 - [Logging and what's deployed](/robot-code/logging): what to log so Logs, State machines and "On the robot now" have something to show.
-- [Sim proof scenarios](/robot-code/scenarios): the regression tests that the Changes page runs.
+- [Sim proof scenarios](/robot-code/scenarios): the regression tests that the Review page runs.
 
 ## What Mayhem reads from your code
 
-The Changes and Robot → Values pages read values straight from your headers, so keep them in shapes it can read:
+The Review and Robot → Values pages read values straight from your headers, so keep them in shapes it can read:
 
 - Named constants at namespace or class scope in `src/main/include/**/*.h`, with units in the literal (`80_A`), the type, the name (`kTimeoutSeconds`) or `[unit]` in the doc comment.
 - CAN IDs as named constants (`kLeftMotorId`, or an array with a comment per entry).

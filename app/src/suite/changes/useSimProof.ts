@@ -10,7 +10,7 @@ import { invoke, nativeRead } from "../native";
 
 /**
  * Runs every scenario in the robot's own simulation (desktop only): on two versions to compare
- * them (Changes), or on one version alone (Robot → Simulation). `key` names what the proof belongs
+ * them (Review), or on one version alone (Robot → Simulate). `key` names what the proof belongs
  * to; when it changes, a shown proof and a run still going are dropped.
  */
 export function useSimProof(repo: string, key: string) {

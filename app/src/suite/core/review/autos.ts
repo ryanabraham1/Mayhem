@@ -1,7 +1,7 @@
 /**
  * Autonomous routine differences between two revisions of the robot's Mayhem project, with the
- * path each version drives in Mayhem's path preview (the same follower the robot runs), so old and
- * new can be drawn over each other on the field.
+ * path each version plans (ideal driving, actions skipped; the sim proof runs the robot's real
+ * follower and physics), so old and new can be drawn over each other on the field.
  */
 import { formatCondition } from "../authoring.ts";
 import { parseProject, type AutoNode, type AutoRoutine, type Pose, type SuiteProject } from "../model.ts";

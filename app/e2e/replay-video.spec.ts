@@ -15,12 +15,11 @@ test("records a 3D before/after replay video", async ({ page }) => {
   const git = (...args: string[]) => execFileSync("git", ["-C", repo!, ...args]).toString().trim();
   await desktop(page, repo!);
   await page.goto("/");
-  await page.getByRole("button", { name: "Changes", exact: true }).click();
+  await page.getByRole("button", { name: "Review", exact: true }).click();
   await page.getByRole("button", { name: /Choose robot code folder/ }).first().click();
   await pickVersion(page, "Before", git("rev-parse", process.env.MAYHEM_BEFORE ?? "HEAD~1"));
   await pickVersion(page, "After", git("rev-parse", "HEAD"));
-  await page.getByRole("group", { name: "Review sections" }).getByRole("button", { name: /^Sim proof/ }).click();
-  await page.getByRole("button", { name: "Run sim proof" }).click();
+  await page.getByRole("button", { name: "Run in sim" }).click();
   await expect(page.getByRole("button", { name: "Run again" })).toBeVisible({ timeout: 800_000 });
   await page.getByRole("navigation", { name: "Scenarios" }).getByRole("button", { name: new RegExp(`^${process.env.MAYHEM_ROUTINE ?? "Depot Trench Sweep Depot"}`) }).click();
   await page.getByRole("group", { name: "Replay view" }).getByRole("button", { name: "3D" }).click();

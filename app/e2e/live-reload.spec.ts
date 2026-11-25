@@ -25,6 +25,7 @@ async function desktop(page: Page, file: string) {
       writeFileSync(args.path, JSON.stringify(args.project, null, 2));
       return null;
     }
+    if (cmd.startsWith("review_") && cmd !== "review_git_root") throw new Error("not a git repository"); // only project files here
     return null;
   });
   await page.addInitScript(() => {
@@ -33,6 +34,7 @@ async function desktop(page: Page, file: string) {
     const listeners: Record<string, number[]> = {};
     let next = 1;
     (window as any).__emit = (event: string) => (listeners[event] ?? []).forEach((id) => callbacks[id]?.({ event, id: 0, payload: null }));
+    (window as any).__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
     (window as any).__TAURI_INTERNALS__ = {
       invoke: (cmd: string, args: any) => {
         if (cmd === "plugin:event|listen") {
@@ -72,6 +74,19 @@ const write = (file: string, project: any) => {
   renameSync(`${file}.tmp`, file);
 };
 
+/** The project open in the app, as the top bar names it. */
+async function expectProject(page: Page, name: string, is = true) {
+  const row = page.getByRole("button", { name: "Switch project" });
+  await (is ? expect(row) : expect(row).not).toContainText(name);
+}
+
+/** Settings says the project's file is being watched. */
+async function expectWatching(page: Page) {
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("button", { name: "Project", exact: true }).click();
+  await expect(page.getByText("Watching file")).toBeVisible();
+}
+
 test("the linked project reloads when the file changes on disk, keeping the selection", async ({ page }, info) => {
   page.on("pageerror", (error) => { throw error; });
   const dir = mkdtempSync(join(tmpdir(), "mayhem-live-"));
@@ -82,10 +97,12 @@ test("the linked project reloads when the file changes on disk, keeping the sele
   await desktop(page, file);
   await page.goto("/");
   await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("button", { name: "Agents", exact: true }).click();
   await page.getByRole("button", { name: "Open project file" }).click();
-  await expect(page.locator(".mx-disk-status")).toHaveText("Watching file");
+  await expectWatching(page);
 
   // Select a machine state, then let a generator replace the machine on disk.
+  await page.getByRole("button", { name: "Robot", exact: true }).click();
   await page.getByRole("button", { name: "State machines", exact: true }).click();
   await page.getByRole("button", { name: /Shot cycle/ }).first().click();
   await page.locator(".mx-state", { hasText: "SPIN_UP" }).click();
@@ -108,6 +125,7 @@ test("the linked project reloads when the file changes on disk, keeping the sele
   // The link survives a relaunch, which picks up whatever was written while the app was closed.
   write(file, { ...project, revision: project.revision + 3, extensions: { ...project.extensions, machines: [machine(["IDLE", "RELAUNCHED"])] } });
   await page.reload();
+  await page.getByRole("button", { name: "Robot", exact: true }).click();
   await page.getByRole("button", { name: "State machines", exact: true }).click();
   await page.getByRole("button", { name: /Shot cycle/ }).first().click();
   await expect(page.locator(".mx-state", { hasText: "RELAUNCHED" })).toBeVisible({ timeout: 5000 });
@@ -123,8 +141,9 @@ test("keep mine writes this copy over the changed file", async ({ page }) => {
   const bridge = await desktop(page, file);
   await page.goto("/");
   await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("button", { name: "Agents", exact: true }).click();
   await page.getByRole("button", { name: "Open project file" }).click();
-  await expect(page.locator(".mx-disk-status")).toHaveText("Watching file");
+  await expectWatching(page);
   bridge.freeze(true);
   write(file, { ...project, revision: 4, robot: { ...project.robot, name: "Agent robot" } });
   await page.getByRole("button", { name: "Switch project" }).click();
@@ -136,7 +155,7 @@ test("keep mine writes this copy over the changed file", async ({ page }) => {
   await expect(alert).toHaveCount(0);
   const disk = JSON.parse(readFileSync(file, "utf8"));
   expect([disk.name, disk.revision]).toEqual(["Mine wins", 5]);
-  await expect(page.locator(".mx-disk-status")).toHaveText("Watching file");
+  await expectWatching(page);
 });
 
 test("a disk change while this copy has unsaved edits asks instead of overwriting either", async ({ page }) => {
@@ -149,8 +168,9 @@ test("a disk change while this copy has unsaved edits asks instead of overwritin
   const bridge = await desktop(page, file);
   await page.goto("/");
   await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("button", { name: "Agents", exact: true }).click();
   await page.getByRole("button", { name: "Open project file" }).click();
-  await expect(page.locator(".mx-disk-status")).toHaveText("Watching file");
+  await expectWatching(page);
   // An agent rewrites the file while the user renames the project, before the app has read the
   // new file: the app's save is refused (revision moved), so its copy has edits the file lacks.
   bridge.freeze(true);
@@ -182,12 +202,12 @@ test("opening a file from outside the app switches to it, links it and does not 
   write(file, project);
   const bridge = await desktop(page, file);
   await page.goto("/");
-  await expect(page.locator(".mx-disk-status")).toHaveCount(0); // not linked yet
   await bridge.open(file);
-  await expect(page.getByRole("button", { name: "Switch project" })).toContainText("Robot from agent");
-  await expect(page.locator(".mx-disk-status")).toHaveText("Watching file");
+  await expectProject(page, "Robot from agent");
+  await expectWatching(page);
   // Live from then on.
   write(file, { ...project, revision: 21, extensions: { ...project.extensions, machines: [machine(["IDLE", "SPIN_UP", "AIM"])] } });
+  await page.getByRole("button", { name: "Robot", exact: true }).click();
   await page.getByRole("button", { name: "State machines", exact: true }).click();
   await page.getByRole("button", { name: /Shot cycle/ }).first().click();
   await expect(page.locator(".mx-state", { hasText: "AIM" })).toBeVisible({ timeout: 5000 });
@@ -195,16 +215,16 @@ test("opening a file from outside the app switches to it, links it and does not 
   // Switch away, then open the file again: the library copy is reused and refreshed from disk.
   await page.getByRole("button", { name: "Switch project" }).click();
   await page.getByRole("dialog").getByRole("button", { name: /Competition robot/ }).first().click();
-  await expect(page.getByRole("button", { name: "Switch project" })).not.toContainText("Robot from agent");
+  await expectProject(page, "Robot from agent", false);
   write(file, { ...project, revision: 22, name: "Robot from agent v2" });
   await bridge.open(file);
-  await expect(page.getByRole("button", { name: "Switch project" })).toContainText("Robot from agent v2", { timeout: 5000 });
+  await expectProject(page, "Robot from agent v2");
   await page.getByRole("button", { name: "Switch project" }).click();
   await expect(page.getByRole("dialog").getByText(/^Robot from agent/)).toHaveCount(1);
 
   // After a relaunch the link is remembered.
   await page.reload();
-  await expect(page.locator(".mx-disk-status")).toHaveText("Watching file");
+  await expectWatching(page);
 });
 
 test("choosing the robot code folder opens that robot's own project, linked to its file", async ({ page }) => {
@@ -217,10 +237,10 @@ test("choosing the robot code folder opens that robot's own project, linked to i
   write(file, project);
   await desktop(page, file);
   await page.goto("/");
-  await expect(page.getByRole("button", { name: "Switch project" })).not.toContainText("Team robot");
-  await page.locator(".mx-panel", { hasText: "Changes to review" }).getByRole("button", { name: "Choose robot code folder" }).click();
-  await expect(page.getByRole("button", { name: "Switch project" })).toContainText("Team robot");
-  await expect(page.locator(".mx-disk-status")).toHaveText("Watching file");
+  await expectProject(page, "Team robot", false);
+  await page.getByRole("button", { name: "Choose robot code folder" }).first().click();
+  await expectProject(page, "Team robot");
+  await expectWatching(page);
 
   // Showing another project later: the overview offers the robot's own file again.
   await page.getByRole("button", { name: "Switch project" }).click();
@@ -228,6 +248,6 @@ test("choosing the robot code folder opens that robot's own project, linked to i
   const prompt = page.locator(".mx-repo-project");
   await expect(prompt).toContainText("robot.mayhem.json");
   await prompt.getByRole("button", { name: "Open it" }).click();
-  await expect(page.getByRole("button", { name: "Switch project" })).toContainText("Team robot");
+  await expectProject(page, "Team robot");
   await expect(prompt).toHaveCount(0);
 });

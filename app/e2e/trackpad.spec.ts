@@ -14,8 +14,9 @@ test("pinch zooms the state graph around the cursor and two-finger scroll pans i
   const fixtures = JSON.parse(await readFile(new URL("../tests/fixtures/robot-machines.json", import.meta.url), "utf8"));
   const machine = fixtures.latest.find((m: { id: string }) => m.id === "Superstructure");
   await page.goto("/");
+  await page.getByRole("button", { name: "Robot", exact: true }).click();
   await page.getByRole("button", { name: "State machines", exact: true }).click();
-  await page.locator("label", { hasText: "Import machine" }).locator("input[type=file]").setInputFiles({
+  await page.getByLabel("Import machine").setInputFiles({
     name: "s.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(machine)),
   });
   const zoom = page.getByRole("group", { name: "Zoom" });
@@ -48,7 +49,7 @@ test("pinch zooms the state graph around the cursor and two-finger scroll pans i
 test("pinch zooms the field around the cursor and two-finger scroll pans it", async ({ page }) => {
   page.on("pageerror", (error) => { throw error; });
   await page.goto("/");
-  await page.getByRole("button", { name: "Autonomous", exact: true }).click();
+  await page.getByRole("button", { name: "Autos", exact: true }).click();
   const field = page.getByLabel("Autonomous field editor");
   await expect(field).toBeVisible();
   const box = (await field.boundingBox())!;

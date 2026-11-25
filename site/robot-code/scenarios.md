@@ -1,6 +1,6 @@
 # Sim proof scenarios
 
-The **sim proof** on the [Changes](/suite/changes#sim-proof) page builds two versions of your robot code and runs both in simulation:
+The **sim proof** on the [Review](/suite/changes#sim-proof) page builds two versions of your robot code and runs both in simulation:
 
 - every controller button, tapped and held for 2 s in teleop,
 - every routine in `robot.mayhem.json`, as a full-length auto (20 s in 2026, 15 s in 2025) on the full field,
@@ -57,10 +57,10 @@ Machines and states can be written by name or ID; times are seconds from the sta
 
 ## Running it
 
-- **In the app:** Changes → **Sim proof** → **Run sim proof**. The first run takes about a minute per version; repeats are cached. Open any result to replay it on the field or in 3D, side by side or overlaid.
+- **In the app:** Review → **Run in sim**. The first run takes about a minute per version; repeats are cached. Open any result to replay it on the field or in 3D, side by side or overlaid.
 - **From the command line:** `node scripts/mayhem.mjs sim <robot repo> [after] --before <rev>`.
 
-The Changes page also reviews the scenarios file itself: removing a scenario, or loosening one, is a finding. Adding them never is.
+The Review page also reviews the scenarios file itself: removing a scenario, or loosening one, is a finding. Adding them never is.
 
 ## What it needs from your robot
 

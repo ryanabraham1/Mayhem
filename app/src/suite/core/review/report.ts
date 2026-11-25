@@ -28,7 +28,7 @@ export const MACHINES_FILE = "tools/mayhem/machines.json";
 export const SCENARIOS_FILE = "tools/mayhem/scenarios.json";
 /** The robot code generated from the project file (tools/mayhem/export.sh). */
 export const GENERATED_FILE = "src/main/include/commands/MayhemProject.h";
-/** Team-written descriptions of each part of the robot (Overview → How the robot works). */
+/** Team-written descriptions of each part of the robot (Robot → Values → How the robot works). */
 export const EXPLAINER_FILE = "tools/mayhem/explainer.json";
 
 /** Files a review needs from a revision. */

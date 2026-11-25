@@ -3,17 +3,15 @@ import {
   Activity,
   ArrowUpCircle,
   ChevronsUpDown,
+  Cpu,
+  FolderGit2,
   GitCompare,
-  GitBranch,
-  LayoutDashboard,
   Moon,
   Navigation,
   Settings,
   Sun,
   TriangleAlert,
   X,
-  Cpu,
-  FlaskConical,
 } from "lucide-react";
 import { useSuiteProject, type SuiteState } from "./useSuiteProject";
 import { RobotProvider, useRobot } from "./robot";
@@ -21,15 +19,12 @@ import { samePath, useRepoProject, useRobotRepo } from "./robotRepo";
 import { LogLibraryProvider, useLogLibrary } from "./logLibrary";
 import { ProjectPicker } from "./ProjectPicker";
 import { AutosPage } from "./autos/AutosPage";
-import { StatesPage } from "./states/StatesPage";
 import { LogsPage } from "./logs/LogsPage";
 import { seasonOf } from "./core/seasons.ts";
 import { RobotPage, setRobotTab } from "./robot/RobotPage";
-import { SimulationPage } from "./robot/RobotSim";
 import { ReviewProvider, useReviews } from "./changes/reviewList";
 import { ChangesPage } from "./changes/ChangesPage";
-import { OverviewPage } from "./overview/OverviewPage";
-import { SettingsPage, type ThemeChoice } from "./settings/SettingsPage";
+import { SettingsPage, setSettingsTab, type SettingsTab, type ThemeChoice } from "./settings/SettingsPage";
 import { desktop, invoke } from "./native";
 import { ContextMenuHost } from "./ContextMenu";
 import { installUpdate, startUpdateChecks, useUpdater } from "../updater";
@@ -38,23 +33,13 @@ import appPackage from "../../package.json";
 
 let updateChecksStarted = false;
 
-export type Page =
-  | "overview"
-  | "changes"
-  | "autos"
-  | "states"
-  | "sim"
-  | "logs"
-  | "robot"
-  | "settings";
+export type Page = "changes" | "autos" | "robot" | "logs" | "settings";
 const navigation = [
-  { id: "overview", name: "Overview", icon: LayoutDashboard },
-  { id: "changes", name: "Changes", icon: GitCompare },
-  { id: "autos", name: "Autonomous", icon: Navigation },
-  { id: "states", name: "State machines", icon: GitBranch },
-  { id: "sim", name: "Simulation", icon: FlaskConical },
-  { id: "logs", name: "Logs", icon: Activity },
+  { id: "changes", name: "Review", icon: GitCompare },
+  { id: "autos", name: "Autos", icon: Navigation },
   { id: "robot", name: "Robot", icon: Cpu },
+  { id: "logs", name: "Logs", icon: Activity },
+  { id: "settings", name: "Settings", icon: Settings },
 ] as const;
 const PAGE_KEY = "mayhem.page.v1";
 const THEME_KEY = "mayhem.theme";
@@ -65,6 +50,16 @@ function load<T extends string>(key: string, allowed: readonly T[], fallback: T)
     if (saved && allowed.includes(saved)) return saved;
   } catch {}
   return fallback;
+}
+/** The page to open on; pages of older versions lead to where their contents moved. */
+function savedPage(): Page {
+  const saved = load<string>(PAGE_KEY, ["changes", "autos", "robot", "logs", "settings", "overview", "states", "sim"], "changes");
+  if (saved === "overview") return "changes";
+  if (saved === "states" || saved === "sim") {
+    setRobotTab(saved);
+    return "robot";
+  }
+  return saved as Page;
 }
 function systemDark() {
   return typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: dark)").matches;
@@ -98,7 +93,7 @@ function UpdateNotice() {
   );
 }
 
-/** Branches waiting for review, on the Changes tab. */
+/** Branches waiting for review, on the Review tab. */
 function WaitingCount() {
   const n = useReviews().toReview.length;
   return n ? <i className="mx-nav-count" aria-label={`${n} to review`}>{n}</i> : null;
@@ -124,6 +119,21 @@ function SidebarRobot({ go }: { go: () => void }) {
   );
 }
 
+/** The robot repo has its own project file and this window shows a different project. */
+function UnlinkedProject({ s, path }: { s: SuiteState; path: string }) {
+  return (
+    <p className="mx-repo-project" role="status">
+      <FolderGit2 size={15} />
+      <span>
+        This robot's autos and state machines are in <code>robot.mayhem.json</code> in the robot code folder; this window shows a different project.
+      </span>
+      <button type="button" className="mx-btn mx-btn-secondary mx-btn-sm" onClick={() => void s.openProjectFile(path)}>
+        Open it
+      </button>
+    </p>
+  );
+}
+
 function Shell({
   s,
   theme,
@@ -135,12 +145,12 @@ function Shell({
   setTheme: (t: ThemeChoice) => void;
   dark: boolean;
 }) {
-  const [page, setPageState] = useState<Page>(() =>
-    load<Page>(PAGE_KEY, ["overview", "changes", "autos", "states", "sim", "logs", "robot", "settings"], "overview"),
-  );
+  const [page, setPageState] = useState<Page>(savedPage);
+  // Remounts Settings when another part of the app asks for one of its sections.
+  const [settingsVisit, setSettingsVisit] = useState(0);
   const [projectPicker, setProjectPicker] = useState(false);
   // Picking the robot code folder shows that robot: its own project file (autos, state machines)
-  // opens and stays linked. A folder already chosen at launch is left to the Overview's prompt.
+  // opens and stays linked. A folder already chosen at launch is left to the prompt above the page.
   const [repo, setRepo] = useRobotRepo();
   const repoProject = useRepoProject(repo);
   const shownRepo = useRef(repo);
@@ -180,6 +190,12 @@ function Shell({
       localStorage.setItem(PAGE_KEY, p);
     } catch {}
   };
+  const openSettings = (tab: SettingsTab) => {
+    setSettingsTab(tab);
+    setSettingsVisit((n) => n + 1);
+    setPage("settings");
+  };
+  const unlinked = repoProject && !samePath(s.projectPath, repoProject) ? repoProject : undefined;
 
   return (
     <div className="mx-app" data-page={page}>
@@ -236,7 +252,7 @@ function Shell({
           </span>
           <ChevronsUpDown size={14} />
         </button>
-        {s.projectPath && (
+        {s.projectPath && (s.diskError || s.diskConflict || s.reloadedAt) && (
           <span
             className={`mx-disk-status ${s.diskError || s.diskConflict ? "is-bad" : s.reloadedAt ? "is-news" : ""}`}
             role="status"
@@ -246,9 +262,7 @@ function Shell({
               ? "File invalid · showing last good version"
               : s.diskConflict
                 ? "File changed · see below"
-                : s.reloadedAt
-                  ? `Reloaded from disk · ${s.reloadedAt.toLocaleTimeString()}`
-                  : "Watching file"}
+                : `Reloaded from disk · ${s.reloadedAt!.toLocaleTimeString()}`}
           </span>
         )}
         <nav className="mx-nav" aria-label="Suite tools">
@@ -269,16 +283,7 @@ function Shell({
         </nav>
         <div className="mx-top-right">
           <UpdateNotice />
-          <SidebarRobot go={() => setPage("robot")} />
-          <button
-            className={`mx-icon-btn ${page === "settings" ? "is-active" : ""}`}
-            aria-label="Settings"
-            aria-current={page === "settings" ? "page" : undefined}
-            title="Settings"
-            onClick={() => setPage("settings")}
-          >
-            <Settings size={16} />
-          </button>
+          <SidebarRobot go={() => openSettings("connection")} />
           <button
             className="mx-icon-btn"
             aria-label={`Switch to ${dark ? "light" : "dark"} mode`}
@@ -290,15 +295,15 @@ function Shell({
         </div>
       </header>
       <main className="mx-main">
-        {page === "overview" && <OverviewPage s={s} go={setPage} />}
-        {page === "autos" && <AutosPage s={s} />}
-        {page === "states" && <StatesPage key={s.project.id} s={s} openAutos={() => setPage("autos")} />}
-        {page === "sim" && <SimulationPage />}
-        {page === "logs" && <LogsPage season={seasonOf(s.project.field)} notify={s.notify} openRobot={() => { setRobotTab("logs"); setPage("robot"); }} />}
-        {page === "robot" && <RobotPage s={s} openChanges={() => setPage("changes")} />}
+        {unlinked && page !== "logs" && <UnlinkedProject s={s} path={unlinked} />}
         {page === "changes" && <ChangesPage notify={s.notify} go={setPage} />}
+        {page === "autos" && <AutosPage s={s} />}
+        {page === "robot" && <RobotPage s={s} openChanges={() => setPage("changes")} openAutos={() => setPage("autos")} />}
+        {page === "logs" && <LogsPage season={seasonOf(s.project.field)} notify={s.notify} openRobot={() => openSettings("logs")} />}
         {page === "settings" && (
           <SettingsPage
+            key={settingsVisit}
+            openProjects={() => setProjectPicker(true)}
             theme={theme}
             setTheme={setTheme}
             notify={s.notify}

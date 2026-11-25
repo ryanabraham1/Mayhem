@@ -117,7 +117,7 @@ function useReviewList() {
   const open = useMemo(() => branches.filter((b) => !b.merged && !isHidden(b) && isRecent(b)).slice(0, DETAILED), [branches, isHidden]);
   const landed = useMemo(() => branches.filter((b) => b.merged && isRecent(b)).slice(0, DETAILED), [branches]);
 
-  // Risk of each change waiting for review, from the same report the Changes page shows.
+  // Risk of each change waiting for review, from the same report the Review page shows.
   useEffect(() => {
     if (!desktop || !repo || !open.length) return;
     let current = true;

@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import SuiteApp from "../src/suite/SuiteApp";
 import { PROJECT_KEY } from "../src/suite/storage";
 import { IDBFactory } from "fake-indexeddb";
@@ -60,6 +60,10 @@ it("changes placement tools with shortcuts without changing them while typing", 
   expect(pressed("Any heading")).toBe("true");
   fireEvent.keyDown(document.body, { key: "Escape" });
   expect(pressed("Select")).toBe("true");
+  for (const name of ["Pose", "Any heading", "Pass through", "Draw"]) {
+    fireEvent.click(screen.getByRole("button", { name, exact: true }));
+    expect(pressed(name)).toBe("true");
+  }
 });
 it("does not reset the preview just by selecting an existing goal", () => {
   render(<SuiteApp />);
@@ -108,19 +112,39 @@ it("edits the routine start without changing the robot default and inserts a fir
     r.transitions.find((t: { from: string }) => t.from === r.initial).to,
   ).toBe("pickup");
 });
-it("keeps autonomous controls inside Autos and preserves the routine when switching tools", () => {
+it("keeps autonomous controls inside Autos and preserves the routine when switching tabs", () => {
   render(<SuiteApp />);
-  expect(screen.getByRole("complementary",{name:"Autonomous routines"})).toBeTruthy();
-  for(const name of ["State machines", "Logs", "Robot", "Changes", "Overview"]){
-    fireEvent.click(screen.getByRole("button",{name,exact:true}));
-    expect(screen.queryByRole("complementary",{name:"Autonomous routines"})).toBeNull();
-    expect(screen.queryByRole("button",{name:"Export project",exact:true})).toBeNull();
-    expect(screen.queryByRole("button",{name:"Preview",exact:true})).toBeNull();
+  expect(screen.getByRole("list", { name: "Steps" })).toBeTruthy();
+  for (const name of ["Review", "Robot", "Logs", "Settings"]) {
+    fireEvent.click(screen.getByRole("button", { name, exact: true }));
+    expect(screen.queryByRole("list", { name: "Steps" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Play simulation", exact: true })).toBeNull();
   }
-  fireEvent.click(screen.getByRole("button",{name:"Autonomous",exact:true}));
-  expect(screen.getByRole("button",{name:"Collect & score",exact:true})).toBeTruthy();
-  fireEvent.click(screen.getByRole("button",{name:"Robot",exact:true}));
-  expect(screen.queryByRole("complementary",{name:"Autonomous routines"})).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Autos", exact: true }));
+  expect(screen.getByRole("button", { name: "Collect & score", exact: true })).toBeTruthy();
+});
+it("keeps every page in the top bar, and opens pages of older versions where their contents moved", () => {
+  const view = render(<SuiteApp />);
+  const tabs = within(screen.getByRole("navigation", { name: "Suite tools" })).getAllByRole("button");
+  expect(tabs.map((b) => b.getAttribute("aria-label"))).toEqual(["Review", "Autos", "Robot", "Logs", "Settings"]);
+  view.unmount();
+  for (const [old, section] of [["states", "State machines"], ["sim", "Simulate"]]) {
+    localStorage.setItem("mayhem.page.v1", old);
+    const moved = render(<SuiteApp />);
+    expect(pressed(section)).toBe("true");
+    moved.unmount();
+  }
+  localStorage.setItem("mayhem.page.v1", "overview");
+  render(<SuiteApp />);
+  expect(screen.getByRole("button", { name: "Review" }).getAttribute("aria-current")).toBe("page");
+});
+it("shows the open auto as a state machine and comes back", () => {
+  render(<SuiteApp />);
+  fireEvent.click(screen.getByRole("button", { name: "More auto actions" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Show as state machine" }));
+  expect(screen.getByLabelText("State graph")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Back to the field" }));
+  expect(screen.getByLabelText("Autonomous field editor")).toBeTruthy();
 });
 
 it("replays recorded frames after scrubbing instead of jumping to the live end", async () => {
@@ -146,8 +170,8 @@ it("creates, renames, and switches projects while preserving the previous worksp
   fireEvent.click(screen.getByRole("button", { name: "Switch project" }));
   fireEvent.change(screen.getByLabelText("New project name"), { target: { value: "Practice robot" } });
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "Create project", exact: true })));
-  expect(screen.getByRole("button", { name: "Switch project" }).textContent).toContain("Practice robot");
   expect(screen.queryByRole("button", { name: "Collect & score", exact: true })).toBeNull();
+  expect(screen.getByRole("button", { name: "Switch project" }).textContent).toContain("Practice robot");
   fireEvent.click(screen.getByRole("button", { name: "Switch project" }));
   fireEvent.change(screen.getByLabelText("Project name"), { target: { value: "Practice v2" } });
   fireEvent.click(screen.getByRole("button", { name: "Rename", exact: true }));
@@ -164,19 +188,22 @@ it("completes the sample path in the default preview and exposes full-routine in
     fireEvent.click(screen.getByRole("button", { name: "Play simulation" }));
     for (let i = 0; i < 450; i++) await act(() => vi.advanceTimersByTimeAsync(40));
     expect(screen.getByText("Preview completed")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Inputs & events" }));
     fireEvent.click(screen.getByRole("button", { name: "With actions", exact: true }));
     expect(screen.getByText(/Set simulated callback results/)).toBeTruthy();
     expect(screen.getByRole("checkbox", { name: "Piece detected" })).toBeTruthy();
   } finally { vi.useRealTimers(); }
 });
 
-it("opens on the overview by default with a card per routine that leads into the editor", () => {
+it("opens on Review by default, and Autos always lists every routine with its path", () => {
   localStorage.removeItem("mayhem.page.v1");
   render(<SuiteApp />);
-  expect(screen.getByRole("heading", { name: "Competition robot", level: 1 })).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: /Collect & score/ }));
-  expect(screen.getByRole("complementary", { name: "Autonomous routines" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Review", level: 1 })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Autos", exact: true }));
   expect(localStorage.getItem("mayhem.page.v1")).toBe("autos");
+  expect(screen.getByRole("complementary", { name: "Autonomous routines" }).querySelectorAll(".mx-mini-field").length).toBe(1);
+  fireEvent.click(screen.getByRole("button", { name: "Collect & score", exact: true }));
+  expect(screen.getByRole("heading", { name: "Collect & score", level: 1 })).toBeTruthy();
 });
 it("steps a robot state machine when its simulated inputs change", () => {
   localStorage.setItem("mayhem.page.v1", "states");
@@ -195,12 +222,13 @@ it("shows an inviting empty log library and links to robot collection", () => {
   render(<SuiteApp />);
   expect(screen.getByRole("heading", { name: "Bring in your first log" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Set up robot collection" }));
-  expect(screen.getByRole("heading", { name: "Robot", level: 1 })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Settings", level: 1 })).toBeTruthy();
   expect(screen.getByRole("switch", { name: /Collect logs whenever the robot is plugged in/ })).toBeTruthy();
 });
 it("derives the robot address from the team number", () => {
   localStorage.setItem("mayhem.page.v1", "robot");
   render(<SuiteApp />);
+  fireEvent.click(screen.getByRole("button", { name: "Settings", exact: true }));
   fireEvent.click(screen.getByRole("button", { name: "Connection", exact: true }));
   fireEvent.change(screen.getByLabelText("Team number"), { target: { value: "254" } });
   expect(screen.getByText(/roborio-254-frc\.local/)).toBeTruthy();

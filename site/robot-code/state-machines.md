@@ -1,6 +1,6 @@
 # State machines
 
-Describe each mechanism's states and transitions once, in `tools/mayhem/machines.json`. From that one description you get a typed C++ machine for the robot, a graph you can simulate and watch live, a driver-controls table on the Changes page, and button tests in the sim proof.
+Describe each mechanism's states and transitions once, in `tools/mayhem/machines.json`. From that one description you get a typed C++ machine for the robot, a graph you can simulate and watch live, a driver-controls table on the Review page, and button tests in the sim proof.
 
 ![A state machine in the app](/img/suite/state-machines.jpg)
 
@@ -39,7 +39,7 @@ Describe each mechanism's states and transitions once, in `tools/mayhem/machines
 }
 ```
 
-- **Inputs** are grouped by category: `operator` (driver buttons), `sensor` (measured), `internal` (computed in code), `timer`, `auto`. Operator inputs are what the Changes page calls **driver controls**, so name them after the button.
+- **Inputs** are grouped by category: `operator` (driver buttons), `sensor` (measured), `internal` (computed in code), `timer`, `auto`. Operator inputs are what the Review page calls **driver controls**, so name them after the button.
 - `"event": true` marks a one-loop press, so a single X press can't toggle twice in one loop.
 - **Transitions** are in priority order: `FROM -> TO: condition  # label`. `*` means from any state; `* except A, B -> TO` leaves some out.
 - Conditions use input names with `&&`, `||`, `!`, comparisons and parentheses. `stateTime` (seconds in the current state) is built in.

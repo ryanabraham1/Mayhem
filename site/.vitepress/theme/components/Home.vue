@@ -50,10 +50,10 @@ const features = [
 ];
 
 const shots = [
-  ["autonomous", "Autonomous", "Autonomous workspace editing a routine on the 2026 field"],
+  ["autonomous", "Autos", "Autos workspace editing a routine on the 2026 field"],
   ["state-machines", "State machines", "An autonomous routine drawn as a state graph"],
   ["logs", "Logs", "A match log with battery and current findings"],
-  ["changes-autos", "Changes", "Before and after paths of an auto, colored by speed"],
+  ["changes-autos", "Review", "Before and after paths of an auto, colored by speed"],
 ];
 </script>
 

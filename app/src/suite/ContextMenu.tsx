@@ -59,6 +59,16 @@ export function openContextMenu(
   set({ x: event.clientX, y: event.clientY, items: kept, title });
 }
 
+/** The same menu opened by a button, hanging from it. */
+export function openMenuBelow(event: { currentTarget: Element; preventDefault(): void; stopPropagation(): void }, items: MenuItem[], title?: string) {
+  const box = event.currentTarget.getBoundingClientRect();
+  openContextMenu(
+    { clientX: box.left, clientY: box.bottom + 4, preventDefault: () => event.preventDefault(), stopPropagation: () => event.stopPropagation() },
+    items,
+    title,
+  );
+}
+
 export async function copyText(text: string) {
   try {
     await navigator.clipboard.writeText(text);

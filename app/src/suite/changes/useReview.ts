@@ -46,11 +46,14 @@ export function useReview() {
   const [after, setAfterState] = useState(start?.after ?? WORKTREE);
   // Once a person (or a link from another page) picks versions, the default no longer applies.
   const chosen = useRef(!!start);
+  const touched = useRef(!!start);
   const setBefore = (rev: string) => {
+    touched.current = true;
     chosen.current = true;
     setBeforeState(rev);
   };
   const setAfter = (rev: string) => {
+    touched.current = true;
     chosen.current = true;
     setAfterState(rev);
   };
@@ -78,6 +81,7 @@ export function useReview() {
     if (path !== repo) {
       // Another repo: its own default comparison.
       chosen.current = false;
+      touched.current = false;
       setBeforeState("HEAD");
       setAfterState(WORKTREE);
     }
@@ -142,6 +146,8 @@ export function useReview() {
     sim: { ...sim, start: startSim },
     repo,
     setRepo,
+    /** Whether the versions were picked, rather than the default comparison. */
+    touched,
     info,
     before,
     setBefore,

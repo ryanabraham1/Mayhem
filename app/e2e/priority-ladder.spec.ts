@@ -30,8 +30,9 @@ test("a priority-select supervisor reads as a decision ladder in plain words", a
     ],
   };
   await page.goto("/");
+  await page.getByRole("button", { name: "Robot", exact: true }).click();
   await page.getByRole("button", { name: "State machines", exact: true }).click();
-  await page.locator("label", { hasText: "Import machine" }).locator("input[type=file]").setInputFiles({
+  await page.getByLabel("Import machine").setInputFiles({
     name: "superstructure.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(machine)),
   });
   const ladder = page.getByLabel("Decision ladder");

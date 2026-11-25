@@ -71,7 +71,7 @@ export function RobotValues() {
     <div className="mx-robot-values">
       <div className="mx-toolbar">
         <span className="mx-help">
-          {snapshot ? `The robot code in ${repo.split("/").pop()} on this computer. Edits change the code here; review them on Changes.` : error ? "" : "Reading the robot code…"}
+          {snapshot ? `The robot code in ${repo.split("/").pop()} on this computer. Edits change the code here; compare them on Review.` : error ? "" : "Reading the robot code…"}
         </span>
         <Button size="sm" variant="ghost" icon={RefreshCw} onClick={() => void load()}>
           Reload

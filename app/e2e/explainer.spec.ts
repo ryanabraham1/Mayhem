@@ -13,6 +13,9 @@ test("explains each part of the robot", async ({ page }) => {
   await desktop(page, repo);
   await page.goto("/");
   await page.getByRole("button", { name: "Choose robot code folder" }).first().click();
+  await page.getByRole("button", { name: "Robot", exact: true }).click();
+  await page.getByRole("button", { name: "Values", exact: true }).click();
+  await page.getByRole("button", { name: "How the robot works" }).click();
   const explainer = page.getByRole("region", { name: "How the robot works" });
   await explainer.getByRole("button", { name: /^Shooter\b/ }).first().click();
   const part = page.getByLabel("Shooter explained");

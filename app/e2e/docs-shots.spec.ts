@@ -29,15 +29,16 @@ test("docs screenshots", async ({ page }) => {
   // The bridge doesn't serve robot.mayhem.json, so import the robot's project as a file.
   await page.locator("#mx-project-import").setInputFiles({ name: "robot.mayhem.json", mimeType: "application/json", buffer: readFileSync(join(repo!, "robot.mayhem.json")) });
   await page.getByRole("button", { name: "Choose robot code folder" }).first().click();
-  await expect(page.getByRole("region", { name: "How the robot works" })).toBeVisible();
+  await expect(page.locator(".mx-risk-chip")).toBeVisible({ timeout: 60_000 });
   const toast = page.getByText(/^Opened /);
   if (await toast.isVisible()) await toast.locator("..").getByRole("button").click();
   await shot("overview");
 
-  await nav("Autonomous");
+  await nav("Autos");
   await page.waitForTimeout(800);
   await shot("autonomous");
 
+  await nav("Robot");
   await nav("State machines");
   await page.waitForTimeout(800);
   await shot("state-machines");
@@ -54,11 +55,11 @@ test("docs screenshots", async ({ page }) => {
   await nav("Robot");
   await page.getByRole("button", { name: "Values", exact: true }).click();
   await shot("robot-values");
-  await page.getByRole("button", { name: "On the robot now" }).click();
+  await nav("On the robot now");
   await page.getByRole("button", { name: "Check robot" }).click();
   await shot("robot-now");
 
-  await nav("Changes");
+  await nav("Review");
   await pickVersion(page, "Before", git("rev-parse", "HEAD~6"));
   await pickVersion(page, "After", git("rev-parse", "HEAD"));
   await expect(page.locator(".mx-risk-chip")).toBeVisible({ timeout: 60_000 });

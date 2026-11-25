@@ -313,7 +313,7 @@ const tools = [
   {
     name: "list_changes",
     description:
-      "The robot repo's branches as the Mayhem app lists them for review (Changes page): each with the commit it left main at (`base`), how many commits it adds, and whether main already has it (merged, rebased or squashed). Use `base`..`sha` of your branch with behavior_diff and run_scenarios to see what the person reviewing it will see.",
+      "The robot repo's branches as the Mayhem app lists them for review (Review page): each with the commit it left main at (`base`), how many commits it adds, and whether main already has it (merged, rebased or squashed). Use `base`..`sha` of your branch with behavior_diff and run_scenarios to see what the person reviewing it will see.",
     inputSchema: { type: "object", properties: { repo: { type: "string", description: "Robot repository directory." } }, required: ["repo"] },
   },
   {
