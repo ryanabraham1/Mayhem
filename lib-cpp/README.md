@@ -1,6 +1,6 @@
 # Mayhem C++ tools (development)
 
-Header-only C++17 primitives under `include/mayhem`; optional WPILib 2026 adapters (`wpilib_log.hpp`, `wpilib.hpp`, `networktables_observer.hpp`) require C++20 and the WPILib libraries they name. The version is `MAYHEM_CPP_VERSION` / `mayhem::kCppVersion` in `version.hpp` (currently 0.14.0). Install it with the MayhemCpp vendordep or the vendoring command below.
+Header-only C++17 primitives under `include/mayhem`; optional WPILib 2026 adapters (`wpilib_log.hpp`, `wpilib.hpp`, `networktables_observer.hpp`) require C++20 and the WPILib libraries they name. The version is `MAYHEM_CPP_VERSION` / `mayhem::kCppVersion` in `version.hpp` (currently 0.15.0). Install it with the MayhemCpp vendordep or the vendoring command below.
 
 ## Installing in a WPILib robot project
 
@@ -36,7 +36,8 @@ Use the pieces you need:
 | `wpilib_log.hpp` | `WpiLogObserver` (WPILOG); needs only `wpi/DataLog.h`, not the command framework |
 | `wpilib.hpp` | `DriveToPose` command (`PoseDriver` as a command; needs wpilibNewCommands); also includes `wpilib_log.hpp` |
 | `networktables_observer.hpp` | NetworkTables observer and observer fanout |
-| `sim/*.hpp` | Robot physics simulation (C++17, no dependencies): TalonFX emulator, motors, battery, mechanisms, 6-DOF swerve on terrain, field obstacles, sphere and rigid-cylinder game pieces (coral and algae in one solver), an AprilTag camera and gyro model; optional `sim/wpilib_sim.hpp`, `sim/wpilib_apriltag.hpp` and `sim/phoenix6.hpp` adapters. See [docs/SIMULATION.md](../docs/SIMULATION.md) |
+| `sim/*.hpp` | Robot physics simulation (C++17, no dependencies): TalonFX emulator, motors, battery, mechanisms, 6-DOF swerve on terrain, field obstacles, sphere and rigid-cylinder game pieces (coral and algae in one solver), triangle-mesh colliders, an AprilTag camera and gyro model; optional `sim/wpilib_sim.hpp`, `sim/wpilib_apriltag.hpp`, `sim/phoenix6.hpp` adapters and the `sim/phoenix6_robot.hpp` robot harness. See [docs/SIMULATION.md](../docs/SIMULATION.md) |
+| `games/*.hpp` | Season games on `mayhem::sim`: `reefscape2025.hpp` (2025 REEFSCAPE) and `rebuilt2026.hpp` (2026 REBUILT, with its CAD-generated HUB mesh `rebuilt2026_hub_mesh.hpp`). Field, pieces, scoring and match timeline, so a robot keeps only its mechanisms |
 
 ## CMake installation
 

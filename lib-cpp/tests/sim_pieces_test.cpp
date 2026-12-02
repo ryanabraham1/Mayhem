@@ -2,6 +2,7 @@
 // pushing and intaking, goals, determinism.
 #include <chrono>
 #include <cstring>
+#include <tuple>
 
 #include "mayhem/sim/game_pieces.hpp"
 #include "mayhem/sim/rng.hpp"
@@ -215,6 +216,54 @@ void SpawnOverBalls() {
   SIM_CHECK(maxBallSpeed < 6, "pieces leave gently: %.2f", maxBallSpeed);
 }
 
+/** Sleep: resting balls cost nothing, and anything that touches one wakes it as if it never slept. */
+void Sleep() {
+  BallParams sleepy;
+  sleepy.sleep = true;
+  sleepy.sleepSpeed = 0.01;
+  // A field of resting balls falls asleep, and then a step costs next to nothing.
+  GamePieces field(sleepy);
+  for (int i = 0; i < 20; ++i)
+    for (int j = 0; j < 20; ++j) field.Spawn(1 + 0.2 * i, 1 + 0.2 * j);
+  for (int k = 0; k < 300; ++k) field.Step(kDt);
+  SIM_CHECK(field.AsleepCount() == 400 && field.AwakeBalls().empty(), "all 400 asleep: %zu", field.AsleepCount());
+  const auto start = std::chrono::steady_clock::now();
+  for (int k = 0; k < 20000; ++k) field.Step(kDt);
+  const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+  std::printf("sleep: 20 s of 400 resting balls in %.4f s\n", seconds);
+  if (kSimOptimized) SIM_CHECK(seconds < 0.02, "sleeping balls are free: %.4f s", seconds);
+  // A ball rolled into the corner of the grid wakes the one it hits, which moves away.
+  const int bowler = field.Spawn(0.3, 1.0, -1, {2.0, 0, 0});
+  for (int k = 0; k < 500; ++k) field.Step(kDt);
+  SIM_CHECK(field.Get(0).position[0] > 1.05, "the hit ball moved: %.3f", field.Get(0).position[0]);
+  SIM_CHECK(field.Get(bowler).position[0] < 1.0, "the bowler bounced back: %.3f", field.Get(bowler).position[0]);
+
+  // A robot driving through asleep balls: intake capacity and bumper pushes as when awake.
+  auto drive = [](BallParams p, bool settle) {
+    GamePieces pieces(p);
+    Rig rig;
+    rig.sim.SetPose(1, 1, 0);
+    const int robot = pieces.AddRobot(&rig.sim);
+    IntakeZone zone;
+    zone.robot = robot;
+    zone.xMin = 0.42; zone.xMax = 0.65; zone.yMin = -0.3; zone.yMax = 0.3; zone.zMin = 0; zone.zMax = 0.3;
+    zone.enabled = true;
+    zone.canAccept = [&] { return pieces.HeldCount(robot) < 2; };
+    pieces.AddIntake(zone);
+    for (int i = 0; i < 3; ++i) pieces.Spawn(2.0 + 0.4 * i, 1, -1);
+    if (settle) for (int k = 0; k < 300; ++k) pieces.Step(kDt);
+    const std::size_t asleep = pieces.AsleepCount();
+    rig.Run(Drive(1.5), 2.0, nullptr, nullptr, [&] { pieces.Step(kDt); });
+    return std::make_tuple(pieces.HeldCount(robot), pieces.Get(2).position[0], asleep);
+  };
+  const auto [awakeHeld, awakeX, none] = drive(BallParams{}, false);
+  const auto [held, x, asleep] = drive(sleepy, true);
+  std::printf("sleep: robot through 3 sleeping balls: held %d, third at %.3f (awake: %d, %.3f)\n", held, x, awakeHeld, awakeX);
+  SIM_CHECK(asleep == 3 && none == 0, "they were asleep: %zu", asleep);
+  SIM_CHECK(held == 2 && awakeHeld == 2, "intake takes sleeping balls");
+  SIM_CHECK(std::abs(x - awakeX) < 0.05, "bumper pushes a sleeping ball the same: %.3f vs %.3f", x, awakeX);
+}
+
 std::vector<double> Trace() {
   GamePieces pieces;
   Rng rng(42);
@@ -252,6 +301,7 @@ int main() {
   ManyBalls();
   IntakeAndGoal();
   SpawnOverBalls();
+  Sleep();
   Determinism();
   return SimResult("sim_pieces");
 }
