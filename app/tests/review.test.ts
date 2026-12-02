@@ -353,6 +353,22 @@ describe("sim proof scenarios", () => {
       "Path: up to 0.60 m from the old path (at 2.0 s)",
     ]);
   });
+  it("treats a starting state logged at the scenario's start as no change", () => {
+    // Newer Mayhem logs each machine's starting state at t = 0; older logs began at the first transition.
+    expect(compareOutcomes(outcome([[0.02, "REV"], [1, "SHOOTING"]]), outcome([[0, "OFF"], [0.02, "REV"], [1, "SHOOTING"]])).same).toBe(true);
+    expect(compareOutcomes(outcome([[0, "OFF"], [0.02, "REV"]]), outcome([[0.02, "REV"]])).same).toBe(true);
+    // The old log's first record repeats the starting state the new log recorded at t = 0.
+    expect(compareOutcomes(outcome([[0.02, "OFF"], [1, "REV"]], { logStart: 0.02 }), outcome([[0, "OFF"], [1, "REV"]])).same).toBe(true);
+    // A first record later in the run is a real step.
+    expect(compareOutcomes(outcome([[1, "REV"]]), outcome([[0.5, "OFF"], [1, "REV"]])).same).toBe(false);
+  });
+  it("doesn't compare what happened before the other run's log began", () => {
+    // The old log opened at 0.06 s and missed OFF → REV at 0.02 s (states are logged on change).
+    const late = outcome([[0.52, "SHOOTING"], [2.6, "REV"]], { logStart: 0.06 });
+    expect(compareOutcomes(late, outcome([[0, "OFF"], [0.02, "REV"], [0.52, "SHOOTING"], [2.6, "REV"]])).same).toBe(true);
+    // A log that began on time did see the robot stay OFF.
+    expect(compareOutcomes(outcome([[0.52, "SHOOTING"], [2.6, "REV"]]), outcome([[0, "OFF"], [0.02, "REV"], [0.52, "SHOOTING"], [2.6, "REV"]])).same).toBe(false);
+  });
 });
 
 describe("generated robot code", () => {
