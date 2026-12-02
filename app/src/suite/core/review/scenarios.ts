@@ -187,6 +187,8 @@ export interface Outcome {
   physics?: Physics;
   /** Scenario seconds since the log started (the robot program's boot). */
   offset: number;
+  /** Scenario seconds when the log's first sample was written; anything earlier is not in it. */
+  logStart?: number;
   duration: number;
 }
 
@@ -250,7 +252,10 @@ function poseChannels(recording: Recording) {
 /** The scenario's outcome from its log: state timelines, path and auto status. */
 export function outcomeOf(recording: Recording, machines: MachineManifest[], physics?: Physics, durationHint?: number): Outcome {
   // The harness's clock starts with the robot program, at the scenario's start.
-  const offset = Math.min(...recording.channels.flatMap((c) => (c.samples.length ? [c.samples[0].time] : [])).concat([0]));
+  const firsts = recording.channels.flatMap((c) => (c.samples.length ? [c.samples[0].time] : []));
+  const offset = Math.min(...firsts.concat([0]));
+  // When the log began recording the state machines (metadata written at boot doesn't count).
+  const machineStart = Math.min(...recording.channels.filter((c) => /(^|\/)Mayhem\/States\//.test(c.name)).flatMap((c) => (c.samples.length ? [c.samples[0].time] : [])));
   const tracks: Track[] = trackChannels(recording, machines).map(({ name, channel }) => {
     const c = recording.channels.find((x) => x.name === channel)!;
     const changes: Track["changes"] = [];
@@ -284,6 +289,7 @@ export function outcomeOf(recording: Recording, machines: MachineManifest[], phy
     ...(status?.samples.length ? { autoStatus: String(status.samples[status.samples.length - 1].value) } : {}),
     ...(physics ? { physics } : {}),
     offset,
+    ...(machineStart < Infinity ? { logStart: machineStart - offset } : {}),
     duration: durationHint ?? end - offset,
   };
 }
@@ -386,18 +392,40 @@ function stepsText(before: Track, after: Track) {
   return parts.join("; ");
 }
 
+/**
+ * Changes one run logged that the other run's log could not have seen are not steps: the starting
+ * state recorded at the scenario's start (Mayhem 0.15 on; older logs began at the first
+ * transition), and anything before the other run's log began (states are logged on change, so a
+ * log that opened late missed them).
+ */
+function withoutUnseenStart(a: Track, aStart: number, b: Track, bStart: number, tolerance: number): [Track, Track] {
+  const unseen = (t: Track, other: Track, otherStart: number) => {
+    const otherFirst = other.changes[0]?.time ?? Infinity;
+    let i = 0;
+    while (i < t.changes.length && t.changes[i].time < otherFirst - 1e-6 && (t.changes[i].time < otherStart - 1e-6 || (i === 0 && t.changes[i].time <= tolerance))) i++;
+    return i;
+  };
+  const i = unseen(a, b, bStart),
+    j = unseen(b, a, aStart);
+  // The first record of the other run, when it only repeats the state this run was already in, is not a step either.
+  const repeats = (t: Track, n: number, other: Track) => (n && other.changes[0]?.value === t.changes[n - 1].value ? 1 : 0);
+  const trim = (t: Track, n: number) => (n ? { ...t, changes: t.changes.slice(n) } : t);
+  return [trim(a, i + repeats(b, j, a)), trim(b, j + repeats(a, i, b))];
+}
+
 /** Two runs of the same scenario behave the same when every track goes through the same values at about the same times. */
 export function compareOutcomes(before: Outcome, after: Outcome, tolerance = 0.15): { same: boolean; differences: string[] } {
   const differences: string[] = [];
   const names = [...new Set([...before.tracks, ...after.tracks].map((t) => t.name))];
   for (const name of names) {
-    const a = before.tracks.find((t) => t.name === name),
+    let a = before.tracks.find((t) => t.name === name),
       b = after.tracks.find((t) => t.name === name);
     const text = (t?: Track) => (t ? describeTrack(t, 6) : "not logged");
     if (!a || !b) {
       differences.push(`${name}: ${text(a)} ⇒ ${text(b)}`);
       continue;
     }
+    [a, b] = withoutUnseenStart(a, before.logStart ?? 0, b, after.logStart ?? 0, tolerance);
     const sameValues = a.changes.length === b.changes.length && a.changes.every((c, i) => c.value === b.changes[i].value);
     const shifts = sameValues ? a.changes.map((c, i) => b.changes[i].time - c.time) : [];
     if (sameValues && shifts.every((d) => Math.abs(d) <= tolerance)) continue;
