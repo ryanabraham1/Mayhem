@@ -30,6 +30,11 @@
 //   with its wheels unloaded, or catch its bumper on a ramp face. The bumper rectangle is also
 //   collided with Obstacles (walls and prisms whose height range overlaps the robot), with
 //   penalty spring-dampers and Coulomb friction; ContactEvents record each obstacle touched.
+// - Appendages: boxes fixed to the chassis outside the bumpers (a deployed intake, an arm over
+//   the side) collide with the same Obstacles in the same way while enabled, at their own height
+//   range; their ContactEvents carry the appendage's name in `part`. The robot code moves or
+//   disables them as the mechanism moves (SetAppendage). They do not touch the terrain or other
+//   robots.
 //
 // Motors: DriveMotor(i) / SteerMotor(i) are TalonFx emulators that the plant steps once per
 // Step() (the 1 kHz device rate) and samples between sub-steps with TalonFx::TorqueAt. Their
@@ -48,7 +53,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <deque>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace mayhem::sim {
@@ -84,6 +91,17 @@ struct SwerveParams {
   double beachedFrameFraction = 0.25;  // belly pan carries > this share of the weight, or
   double beachedWheelFraction = 0.5;   // wheels carry < this share while the frame touches,
   double beachedTimeS = 0.2;           // for longer than this: Beached()
+};
+
+/**
+ * A box fixed to the chassis outside the bumpers (a deployed intake, an arm over the side): robot
+ * frame from the frame centre (x forward, y left), heights above the robot origin (the floor).
+ * Collided with Obstacles like the bumpers while enabled.
+ */
+struct Appendage {
+  std::string name;
+  double xMin = 0, xMax = 0, yMin = 0, yMax = 0, zMin = 0, zMax = 0;
+  bool enabled = true;
 };
 
 struct Pose2 { double x = 0, y = 0, yaw = 0; };
@@ -220,6 +238,21 @@ class SwerveSim {
   /** Height of the robot's top above its floor reference (for overhead obstacles). */
   void SetRobotHeight(double meters) { p_.robotHeightM = meters; }
   double RobotHeight() const { return p_.robotHeightM; }
+
+  /** Adds a box outside the bumpers that collides with Obstacles (see Appendage). Returns its index. */
+  int AddAppendage(Appendage a) {
+    appendages_.push_back(std::move(a));
+    appendageHints_.emplace_back();
+    return static_cast<int>(appendages_.size()) - 1;
+  }
+  /** Moves, resizes, enables or disables appendage i (e.g. each loop from a pivot's angle). The name stays. */
+  void SetAppendage(int i, double xMin, double xMax, double yMin, double yMax, double zMin, double zMax, bool enabled) {
+    auto& a = appendages_.at(static_cast<std::size_t>(i));
+    a.xMin = xMin; a.xMax = xMax; a.yMin = yMin; a.yMax = yMax; a.zMin = zMin; a.zMax = zMax;
+    a.enabled = enabled;
+  }
+  const Appendage& GetAppendage(int i) const { return appendages_.at(static_cast<std::size_t>(i)); }
+  std::size_t AppendageCount() const { return appendages_.size(); }
 
   /** Force (N) at a world point (z = centre-of-mass height), applied during the next Step. */
   void ApplyExternalForce(double fx, double fy, double px, double py) {
@@ -382,6 +415,8 @@ class SwerveSim {
   std::vector<ContactEvent> events_;
   std::vector<int> eventKeys_;
   std::vector<Vec2> hints_;
+  std::deque<Appendage> appendages_;  // deque: ContactEvent::part points into the names
+  std::vector<std::vector<Vec2>> appendageHints_;
 
   static bool Solve3(double A[3][3], const double b[3], double x[3]) {
     const double det = A[0][0] * (A[1][1] * A[2][2] - A[1][2] * A[2][1]) - A[0][1] * (A[1][0] * A[2][2] - A[1][2] * A[2][0]) +
@@ -461,7 +496,7 @@ class SwerveSim {
 
   double Mu(double slip) const { return p_.muKinetic + (p_.muStatic - p_.muKinetic) * std::exp(-slip / p_.slipVelocity); }
 
-  void AddEvent(int key, const std::string& name, double impulse, Vec3 at) {
+  void AddEvent(int key, const std::string& name, double impulse, Vec3 at, std::string_view part = {}) {
     for (std::size_t i = 0; i < eventKeys_.size(); ++i)
       if (eventKeys_[i] == key) {
         events_[i].impulse += impulse;
@@ -469,7 +504,7 @@ class SwerveSim {
         return;
       }
     eventKeys_.push_back(key);
-    events_.push_back({name, impulse, at[0], at[1], at[2]});
+    events_.push_back({name, impulse, at[0], at[1], at[2], part});
   }
 
   void Substep(double h, const Terrain* terrain, const Obstacles* obstacles) {
@@ -630,7 +665,8 @@ class SwerveSim {
       // a real impact can produce (a teleport into the obstacle) is instead pushed out gently at
       // the robot out kinematically (no force, no torque) at kDepenetrationSpeed, and its
       // velocity into the obstacle is removed, so it always resolves without a launch.
-      auto respond = [&](const Penetration& pen, int key, const std::string& name, double overlapLo, double overlapHi) {
+      auto respond = [&](const Penetration& pen, int key, const std::string& name, double overlapLo, double overlapHi,
+                         std::string_view part = {}) {
         const Vec3 at{pen.point[0], pen.point[1], 0.5 * (overlapLo + overlapHi)};
         if (pen.depth > kDeepOverlap) {
           const double push = std::min(pen.depth - 0.5 * kDeepOverlap, kDepenetrationSpeed * h);
@@ -638,7 +674,7 @@ class SwerveSim {
           depenetrate[1] += push * pen.normal[1];
           const double vIn = vel_[0] * pen.normal[0] + vel_[1] * pen.normal[1];
           if (vIn < 0) { vel_[0] -= vIn * pen.normal[0]; vel_[1] -= vIn * pen.normal[1]; }
-          AddEvent(key, name, 0, at);
+          AddEvent(key, name, 0, at, part);
           return;
         }
         const Vec3 rel = Sub(at, pos_);
@@ -652,7 +688,7 @@ class SwerveSim {
         const Vec3 fc{fn * pen.normal[0] + ftan * t[0], fn * pen.normal[1] + ftan * t[1], 0};
         force = Add(force, fc);
         torque = Add(torque, Cross(rel, fc));
-        AddEvent(key, name, fn * h, at);
+        AddEvent(key, name, fn * h, at, part);
       };
       for (std::size_t w = 0; w < obstacles->Walls().size(); ++w) {
         const auto pen = obstacles->BodyVsWall(body, w);
@@ -669,6 +705,31 @@ class SwerveSim {
           else respond(pen, static_cast<int>(i), prism.name, std::max(zLo, prism.zMin), std::min(zHi, prism.zMax));
         } else {
           hints_[i] = {0, 0};
+        }
+      }
+      // Appendages: the same contacts for each enabled box, at its own height range. Event keys
+      // are offset per appendage so a bumper and an appendage on one obstacle are two events.
+      const double c = std::cos(yaw), s = std::sin(yaw);
+      for (std::size_t j = 0; j < appendages_.size(); ++j) {
+        const Appendage& a = appendages_[j];
+        if (!a.enabled || a.xMax <= a.xMin || a.yMax <= a.yMin || a.zMax <= a.zMin) continue;
+        auto& hints = appendageHints_[j];
+        if (hints.size() != obstacles->Prisms().size()) hints.assign(obstacles->Prisms().size(), Vec2{0, 0});
+        std::vector<Vec2> box;
+        for (const Vec2 v : {Vec2{a.xMax, a.yMax}, Vec2{a.xMin, a.yMax}, Vec2{a.xMin, a.yMin}, Vec2{a.xMax, a.yMin}})
+          box.push_back({origin[0] + c * v[0] - s * v[1], origin[1] + s * v[0] + c * v[1]});  // counter-clockwise
+        const double lo = origin[2] + a.zMin, hi = origin[2] + a.zMax;
+        const int base = static_cast<int>(j + 1) << 20;
+        for (std::size_t w = 0; w < obstacles->Walls().size(); ++w) {
+          const auto pen = obstacles->BodyVsWall(box, w);
+          if (pen.hit) respond(pen, base - 1 - static_cast<int>(w), obstacles->Walls()[w].name, lo, hi, a.name);
+        }
+        for (std::size_t i = 0; i < obstacles->Prisms().size(); ++i) {
+          const auto pen = obstacles->BodyVsPrism(box, lo, hi, i, hints[i]);
+          hints[i] = pen.hit ? pen.normal : Vec2{0, 0};
+          if (!pen.hit) continue;
+          const auto& prism = obstacles->Prisms()[i];
+          respond(pen, base + static_cast<int>(i), prism.name, std::max(lo, prism.zMin), std::min(hi, prism.zMax), a.name);
         }
       }
     }
