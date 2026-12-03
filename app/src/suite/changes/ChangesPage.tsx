@@ -31,6 +31,7 @@ import { SettingsView } from "./SettingsView";
 import { SimProofView } from "./SimProofView";
 import { CommitsPanel } from "./CommitsPanel";
 import { PullRequestPanel } from "./PullRequestPanel";
+import { PullButton, PullNotice, usePull } from "./PullButton";
 import { BranchRow, DeliveryLane, ProofLine } from "./ReviewParts";
 import { useCommitProof, useReviews } from "./reviewList";
 import { RevisionPicker } from "./RevisionPicker";
@@ -156,6 +157,9 @@ export function ChangesPage({ notify, go }: { notify: (message: string) => void;
     }
   };
 
+  // After a pull: the branch lists, the review and this checkout's branch; the open project file
+  // reloads itself from disk.
+  const pull = usePull(review.repo, () => Promise.all([reviews.reload(), review.reload()]));
   const repoName = review.info?.root.split("/").pop() ?? review.repo.split("/").pop();
   return (
     <div className="mx-page-scroll mx-changes">
@@ -169,12 +173,14 @@ export function ChangesPage({ notify, go }: { notify: (message: string) => void;
                 {review.repo ? repoName : "Choose robot code folder"}
               </Button>
             ) : null}
+            {desktop && review.repo ? <PullButton branch={review.info?.branch} pull={pull} /> : null}
             <FileButton accept=".json" icon={FileSearch} onFile={(f) => void importReport(f)}>
               Open review file
             </FileButton>
           </>
         }
       />
+      <PullNotice pull={pull} />
       <div className={desktop && review.repo ? "mx-changes-layout" : undefined}>
         {desktop && review.repo && (
           <aside className="mx-branches" aria-label="Branches">

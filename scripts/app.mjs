@@ -193,7 +193,7 @@ async function daemon(options) {
       return what === "stamp" ? (value ? "The fake robot reports that build stamp." : "No robot connected.") : value ? `The fake robot has the logs in ${resolve(value)}.` : "No robot connected.";
     },
     async calls() {
-      return JSON.stringify({ deploys: state.robot.deploys, opened: state.opened, merges: state.merges, mainUpdates: state.mainUpdates, teamLibrary: state.team.map((l) => l.name) }, null, 2);
+      return JSON.stringify({ deploys: state.robot.deploys, opened: state.opened, merges: state.merges, mainUpdates: state.mainUpdates, pulls: state.pulls, teamLibrary: state.team.map((l) => l.name) }, null, 2);
     },
     async reload() {
       await page.reload();

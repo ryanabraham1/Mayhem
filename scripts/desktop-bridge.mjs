@@ -27,9 +27,10 @@ const MAX_PROJECT = 10 * 1024 * 1024;
  * - `team`: the team website's library, `{ name, sha256, size, path, uploaded }` each.
  * - `opened`: everything the app asked the computer to open (files, URLs, viewers), recorded.
  * - `merges`, `mainUpdates`: pull request merges and main updates asked for, recorded, not done.
+ * - `pulls`: every pull asked for (review_pull), recorded; the pull itself is real git.
  */
 export function bridgeState(repo, dataDir = join(tmpdir(), `mayhem-bridge-${process.pid}`)) {
-  return { repo, dataDir, picks: [], answers: [], robot: { stamp: "", deploys: [], logs: "" }, team: [], opened: [], merges: [], mainUpdates: [], opens: [] };
+  return { repo, dataDir, picks: [], answers: [], robot: { stamp: "", deploys: [], logs: "" }, team: [], opened: [], merges: [], mainUpdates: [], pulls: [], opens: [] };
 }
 
 /** The app's version from app/package.json (a placeholder where this file isn't on disk, as in unit tests). */
@@ -226,6 +227,46 @@ export function createBridge(state) {
     if (cmd === "review_update_main") {
       state.mainUpdates.push({ keepEdits: args.keepEdits });
       return { status: "updated", message: "On main and up to date (recorded by the test app; nothing was pulled).", edits: [] };
+    }
+
+    // Pull (pull.rs): real git, but it fetches only from a remote that is a folder on this computer,
+    // so the test app never reaches the network; otherwise it pulls what was last fetched.
+    if (cmd === "review_pull") {
+      state.pulls.push({ repo: args.repo });
+      const run = (...a) => execFileSync("git", ["-C", args.repo, ...a], { stdio: "pipe", env: { ...process.env, LC_ALL: "C", GIT_TERMINAL_PROMPT: "0" } }).toString().trim();
+      const tryRun = (...a) => {
+        try {
+          return { ok: run(...a) };
+        } catch (e) {
+          return { error: String(e.stderr ?? e.message).trim() };
+        }
+      };
+      const answer = (status, over = {}) => ({ status, branch: "", upstream: "", commits: 0, ahead: 0, files: [], detail: "", ...over });
+      const branch = tryRun("symbolic-ref", "--short", "-q", "HEAD").ok;
+      if (!branch) return answer("noBranch");
+      const upstream = tryRun("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}").ok;
+      if (!upstream) return answer("noUpstream", { branch });
+      const remote = tryRun("config", `branch.${branch}.remote`).ok ?? "";
+      const url = remote && remote !== "." ? (tryRun("remote", "get-url", remote).ok ?? "") : "";
+      if (url && existsSync(resolve(args.repo, url.replace(/^file:\/\//, "")))) {
+        const fetched = tryRun("fetch", "--quiet", remote);
+        if (fetched.error !== undefined) return answer("unreachable", { branch, upstream, detail: fetched.error });
+      }
+      const [ahead, behind] = run("rev-list", "--left-right", "--count", "HEAD...@{upstream}").split(/\s+/).map(Number);
+      const at = (status, over) => answer(status, { branch, upstream, commits: behind, ahead, ...over });
+      if (!behind) return at("upToDate");
+      if (ahead) return at("diverged");
+      const merged = tryRun("merge", "--ff-only", "--quiet", "@{upstream}");
+      if (merged.error === undefined) return at("pulled");
+      // The files git lists (indented by a tab) under "would be overwritten".
+      const files = [];
+      let listing = false;
+      for (const line of merged.error.split("\n")) {
+        if (line.includes("would be overwritten")) listing = true;
+        else if (listing && line.startsWith("\t")) files.push(line.trim());
+        else listing = false;
+      }
+      return at(files.length ? "dirty" : "failed", { files, detail: merged.error });
     }
 
     // Logs: Mayhem's library folder, files on this computer, and the team website (logs.rs).

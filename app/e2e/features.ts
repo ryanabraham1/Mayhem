@@ -28,6 +28,7 @@ export const FEATURES: Feature[] = [
   { page: "Changes", feature: "Review a change by behavior and edit a CAN ID into the robot code", reach: "go Changes; pick versions", proof: ["changes.spec.ts: reviews an agent's change and edits a CAN ID into the robot code"] },
   { page: "Changes", feature: "An agent's branch: what it does, its recorded sim proof, followed to main, the robot and a log", reach: "go Changes; click the branch", proof: ["review.spec.ts: an agent's branch is reviewed by what it does, with its recorded sim proof, and followed to main, the robot and a log"] },
   { page: "Changes", feature: "3D before/after replay of an auto", reach: "go Changes; Sim proof; an auto; 3D", proof: ["replay3d.spec.ts: replays an auto before and after in 3D", "replay-frames.spec.ts: renders a 3D before/after replay frame by frame", "replay-video.spec.ts: records a 3D before/after replay video"] },
+  { page: "Changes", feature: "Pull the robot repo's branch from its remote (fast-forward only), with what to do when it can't", reach: "go Changes; click \"Pull <branch>\"", proof: ["pull.spec.ts: pulls the robot repo's branch from its remote, fast-forward only, and says what to do when it can't"] },
   { page: "Changes", feature: "Merge a reviewed pull request from the app", reach: "go Changes; a branch with a PR; Merge…", gap: "Needs a faked PR in the bridge (state.prs) and a test that merges and checks bridge.merges." },
 
   // Autonomous
