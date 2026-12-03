@@ -45,7 +45,7 @@ test("pulls a log off the robot into the library, finds its problems, shares it 
   await expect(page.getByRole("button", { name: "Upload match_q12.wpilog to team cloud" })).toBeDisabled();
 
   // Show in Finder and AdvantageScope open the library copy (recorded, not opened).
-  await page.getByRole("button", { name: "Show in Finder (match_q12.wpilog)" }).click();
+  await page.getByRole("button", { name: /^Show in (Finder|Explorer|folder) \(match_q12\.wpilog\)$/ }).click();
   await page.getByRole("button", { name: "Open match_q12.wpilog in AdvantageScope" }).click();
   await expect.poll(() => bridge.opened.map((o: { kind: string }) => o.kind)).toEqual(["reveal", "viewer"]);
   await page.screenshot({ path: info.outputPath("library.png") });

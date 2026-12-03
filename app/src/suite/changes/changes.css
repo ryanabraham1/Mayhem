@@ -2076,3 +2076,14 @@ p.mx-pr {
   gap: 8px;
   font-weight: 600;
 }
+/* The result of Pull (Changes page header). */
+.mx-pull-notice > div {
+  flex: 1;
+}
+.mx-pull-notice p {
+  margin: 0;
+}
+.mx-pull-notice p + p {
+  margin-top: 4px;
+  color: var(--mx-ink);
+}

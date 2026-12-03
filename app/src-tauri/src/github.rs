@@ -48,7 +48,8 @@ fn run(program: &str, repo: &str, args: &[&str]) -> Result<Output, String> {
         // Never wait on a question nobody can answer.
         cmd.env("GH_PROMPT_DISABLED", "1").env("NO_COLOR", "1");
     } else {
-        cmd.env("GIT_TERMINAL_PROMPT", "0");
+        // English messages, so callers can tell one git refusal from another.
+        cmd.env("GIT_TERMINAL_PROMPT", "0").env("LC_ALL", "C");
     }
     cmd.output()
         .map_err(|e| format!("Could not run {program}: {e}"))
@@ -63,7 +64,7 @@ fn text(out: &Output) -> String {
     }
 }
 
-fn git(repo: &str, args: &[&str]) -> Result<String, String> {
+pub(crate) fn git(repo: &str, args: &[&str]) -> Result<String, String> {
     let out = run("git", repo, args)?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
