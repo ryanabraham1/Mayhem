@@ -40,6 +40,7 @@ using Vec3 = std::array<double, 3>;
 struct ContactEvent {
   std::string_view name;  // points into the Obstacles (or a robot's) storage
   double impulse = 0, x = 0, y = 0, z = 0;
+  std::string_view part;  // the robot part that touched: empty for the bumpers, else an appendage's name
 };
 
 /** Result of a sphere-vs-surface query: penetration depth (> 0 overlapping) and push-out normal. */

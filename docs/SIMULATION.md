@@ -350,6 +350,14 @@ forces are horizontal only: an overhead structure (a trench arm) stops a robot t
 `zMin` like a wall at the robot's top edge and never pushes it up. A roof grid at the current
 robot height lets an overturned robot rest on its top.
 
+**Appendages.** Parts that leave the frame perimeter (a deployed intake, an arm over the side) are
+`Appendage` boxes: `AddAppendage({name, xMin, xMax, yMin, yMax, zMin, zMax, enabled})` in the robot
+frame (from the frame centre, heights above the floor). While enabled, each collides with the
+`Obstacles` exactly as the bumpers do, at its own z range, and its `ContactEvent`s carry its name
+in `part` (empty for the bumpers). Robot code keeps it in step with the mechanism each loop with
+`SetAppendage` (extent from the pivot angle; disabled when the part is inside the frame). They do
+not touch the terrain, game pieces or other robots.
+
 **Robust contacts.** Teleports (odometry resets, `SetPose`) can start a robot inside an obstacle,
 another robot, game pieces or the terrain, so no contact can launch it:
 - obstacle and robot-robot springs are capped at 3x the robot's weight, terrain samples at 1x

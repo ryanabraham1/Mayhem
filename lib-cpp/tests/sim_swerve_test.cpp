@@ -354,6 +354,64 @@ std::vector<double> Trace() {
   return out;
 }
 
+void Appendages() {
+  // A box 0.25 m past the back bumper (a deployed intake): backing into a wall stops it at the
+  // wall, the contact names the part, and disabled it lets the bumpers reach the wall.
+  Obstacles obstacles;
+  obstacles.SetPerimeter(0, 0, 8, 8, 0.3);
+  const double back = -ReferenceParams().bumperLengthX / 2;
+  auto run = [&](bool enabled, double startX, double vx, double* deepest, bool* sawPart, bool* sawBumper) {
+    Rig rig;
+    const int intake = rig.sim.AddAppendage({"intake", back - 0.25, back + 0.02, -0.3, 0.3, 0.02, 0.35, enabled});
+    SIM_CHECK(intake == 0 && rig.sim.AppendageCount() == 1 && rig.sim.GetAppendage(0).name == "intake", "added");
+    rig.sim.SetPose(startX, 2, 0);
+    *deepest = 1e9;
+    *sawPart = *sawBumper = false;
+    rig.Run(Drive(vx), 2.5, nullptr, &obstacles, [&] {
+      *deepest = std::min(*deepest, rig.sim.Pose().x + back);
+      for (const auto& e : rig.sim.Contacts()) {
+        if (e.name != "perimeter/xmin") continue;
+        if (e.part == "intake") *sawPart = true;
+        if (e.part.empty()) *sawBumper = true;
+      }
+    });
+    SIM_CHECK(Finite(rig.sim) && std::abs(rig.sim.FieldVelocity().vx) < 0.05, "stopped, finite");
+  };
+  double deepest;
+  bool sawPart, sawBumper;
+  run(true, 2, -3.0, &deepest, &sawPart, &sawBumper);
+  std::printf("intake 0.25 m behind, backing into the wall at 3 m/s: back bumper stops at %.4f\n", deepest);
+  SIM_CHECK(sawPart && !sawBumper, "the intake touched the wall, the bumpers did not");
+  SIM_CHECK(deepest > 0.25 - 0.03 && deepest < 0.25 + 0.03, "held off by the intake: %.4f", deepest);
+  run(false, 2, -3.0, &deepest, &sawPart, &sawBumper);
+  SIM_CHECK(!sawPart && sawBumper, "disabled: only the bumpers touch");
+  SIM_CHECK(deepest < 0.03, "disabled: the bumpers reach the wall: %.4f", deepest);
+
+  // Height ranges: the intake (z 0.02-0.35) is held by a prism reaching up to 0.12 m, and not by
+  // one starting above it.
+  Obstacles overhead;
+  overhead.AddBox("high_arm", 1.0, 2, 0, 0.1, 2.0, 0.5, 1.0);
+  overhead.AddBox("low_rail", 0.2, 2, 0, 0.1, 2.0, 0.0, 0.12);
+  Rig rig;
+  rig.sim.SetRobotHeight(0.3);  // the bumpers pass under the arm too
+  rig.sim.AddAppendage({"intake", back - 0.25, back + 0.02, -0.3, 0.3, 0.02, 0.35, true});
+  rig.sim.SetPose(2, 2, 0);
+  bool arm = false, rail = false;
+  rig.Run(Drive(-2.0), 2.0, nullptr, &overhead, [&] {
+    for (const auto& e : rig.sim.Contacts()) {
+      arm = arm || e.name == "high_arm";
+      rail = rail || (e.name == "low_rail" && e.part == "intake");
+    }
+  });
+  SIM_CHECK(!arm && rail, "the intake passes under the arm and stops at the rail");
+  SIM_NEAR(rig.sim.Pose().x + back - 0.25, 0.25, 0.03, "intake tip against the rail face");
+
+  // Moved in by SetAppendage (stowed): the bumpers reach the rail.
+  rig.sim.SetAppendage(0, back - 0.25, back + 0.02, -0.3, 0.3, 0.02, 0.35, false);
+  rig.Run(Drive(-2.0), 1.0, nullptr, &overhead);
+  SIM_NEAR(rig.sim.Pose().x + back, 0.25, 0.03, "stowed: bumper against the rail face");
+}
+
 void RobotContacts() {
   // A robot drives into a parked (coasting) one: it pushes it, they never overlap deeply.
   Rig a, b;
@@ -514,6 +572,7 @@ int main() {
   Bump();
   RampHoldAndSlopeLoads();
   Requests();
+  Appendages();
   RobotContacts();
   SpawnInsideObstacles();
   Determinism();
