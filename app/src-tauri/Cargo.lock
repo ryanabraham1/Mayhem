@@ -2005,7 +2005,7 @@ dependencies = [
 
 [[package]]
 name = "mayhem"
-version = "0.9.70"
+version = "0.9.71"
 dependencies = [
  "flate2",
  "reqwest",
