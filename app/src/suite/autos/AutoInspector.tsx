@@ -7,6 +7,7 @@ import {
   autoStepLabel,
   evaluate,
   type AutoNode,
+  type Condition,
   type Goal,
   type PathMarker,
 } from "../core/model.ts";
@@ -14,6 +15,7 @@ import { isIntermediate } from "../core/runtime.ts";
 import { groupParamFields } from "../core/groups.ts";
 import { compactCondition } from "../core/edgeLabels.ts";
 import { ConditionEditor } from "../ConditionEditor";
+import { usePreview } from "../previewStore";
 import type { SuiteState } from "../useSuiteProject";
 import {
   Button,
@@ -276,6 +278,12 @@ function MarkerSection({
 }
 
 /** A step produced by a step group: what an edit here changes. */
+/** Whether an exit's condition is true at the preview's playhead. */
+function ExitMark({ s, condition }: { s: SuiteState; condition: Condition }) {
+  const ok = usePreview(s.preview, (p) => evaluate(condition, p.frame.signals));
+  return ok ? <Check size={14} className="is-good" /> : <Circle size={13} />;
+}
+
 function GroupNote({ s }: { s: SuiteState }) {
   const { node, routine, project } = s;
   const use = routine.uses?.find((u) => u.id === node.fromGroup?.use);
@@ -707,15 +715,10 @@ export function AutoInspector({
             </p>
           )}
           {outgoing.map((t) => {
-            const ok = evaluate(t.condition, s.frame.signals);
             return (
               <details className="mx-transition" key={t.id}>
                 <summary>
-                  {ok ? (
-                    <Check size={14} className="is-good" />
-                  ) : (
-                    <Circle size={13} />
-                  )}
+                  <ExitMark s={s} condition={t.condition} />
                   {t.name && <strong>{t.name}</strong>}
                   {t.interrupt && <span className="mx-kind is-custom" title="Checked every loop: leaves this step early">early</span>}
                   <code title={t.description}>{compactCondition(t.condition)}</code>

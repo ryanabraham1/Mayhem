@@ -50,3 +50,29 @@ test("animates between fixed samples, pauses, scrubs and resumes without jumping
   await page.screenshot({ path: info.outputPath("path-playback.png") });
   expect(errors).toEqual([]);
 });
+
+test("follows playback in the clock, the step list and the events", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Autonomous", exact: true }).click();
+  await page.getByRole("button", { name: "Inputs & events" }).click();
+  const preview = page.getByRole("region", { name: "Preview", exact: true });
+  const steps = page.locator(".mx-step.is-running");
+  await expect(steps).toHaveCount(0);
+  await expect(preview.locator(".mx-dock-body .mx-dock-status")).toContainText("Ready");
+  await page.getByRole("button", { name: "Play simulation", exact: true }).click();
+  await expect(preview.locator(".mx-dock-body .mx-dock-status")).toContainText("Running");
+  // The highlighted step moves on from the first one, and each step reached is listed.
+  await expect(steps).toHaveCount(1);
+  const first = await steps.getAttribute("aria-label");
+  await expect(steps).not.toHaveAttribute("aria-label", first!, { timeout: 15_000 });
+  expect(await preview.locator(".mx-events button").count()).toBeGreaterThan(1);
+  const clock = Number((await preview.locator(".mx-clock").innerText()).split("/")[0]);
+  expect(clock).toBeGreaterThan(0.1);
+  // Clicking an event goes back to when it happened.
+  await preview.locator(".mx-events button").nth(1).click();
+  await expect(page.getByRole("button", { name: "Play simulation", exact: true })).toBeVisible();
+  const slider = page.getByRole("slider", { name: "Preview time" });
+  const at = Number(await slider.inputValue());
+  expect(at).toBeGreaterThan(0);
+  expect(at).toBeLessThanOrEqual(clock + 0.5);
+});

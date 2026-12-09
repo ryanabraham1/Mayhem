@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { openContextMenu } from "../ContextMenu";
 import { autoStepLabel, type AutoNode } from "../core/model.ts";
+import { usePreview } from "../previewStore";
 import type { SuiteState } from "../useSuiteProject";
 import { IconButton } from "../ui";
 
@@ -45,6 +46,7 @@ export function RoutineRail({
   create: () => void;
 }) {
   const { project, routine } = s;
+  const runningNode = usePreview(s.preview, (p) => (p.frame.time > 0 ? p.frame.node : undefined));
   const [renaming, setRenaming] = useState<string | null>(null);
   const [menu, setMenu] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState<number | null>(null);
@@ -190,7 +192,7 @@ export function RoutineRail({
           </button>
         </li>
         {routine.nodes.map((n, i) => {
-          const running = s.frame.node === n.id && s.frame.time > 0;
+          const running = runningNode === n.id;
           // A step produced by a step group: which use, of which group.
           const use = n.fromGroup && routine.uses?.find((u) => u.id === n.fromGroup!.use);
           const group = use && project.groups?.find((g) => g.id === use.group);

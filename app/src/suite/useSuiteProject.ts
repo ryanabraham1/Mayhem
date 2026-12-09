@@ -16,11 +16,11 @@ import {
   type Frame,
   type PreviewMode,
 } from "./core/runtime.ts";
-import { interpolatePreviewFrame } from "./core/playback.ts";
 import { addGroupUse, detachGroupUse, reconcileGroups, removeGroupUse } from "./core/groups.ts";
 import { sketchGoals } from "./core/sketch.ts";
 import { applySeason, seasonOf, type Season } from "./core/seasons.ts";
 import { activateProject, keepCopy, listProjects, loadProject, projectLink, saveProject, setProjectLink } from "./storage";
+import { showPreview, usePreviewStore } from "./previewStore";
 import { diskDecision, projectDiff, projectKey } from "./core/diskSync.ts";
 import { desktop, invoke } from "./native";
 import { matchFromTable, syncHeader } from "./core/generated-header.ts";
@@ -61,11 +61,7 @@ export function useSuiteProject() {
     project.routines.find((r) => r.id === routineId) ?? project.routines[0];
   const node =
     routine.nodes.find((n) => n.id === selected) ?? routine.nodes[0];
-  const [frames, setFrames] = useState<Frame[]>(() => [
-    initialFrame(project, routine),
-  ]);
-  const [cursor, setCursor] = useState(0);
-  const [renderTime, setRenderTime] = useState(0);
+  const preview = usePreviewStore(() => initialFrame(project, routine));
   // A desktop launch relinks the project's file and picks up whatever agents wrote meanwhile.
   const [projectPath, setProjectPathState] = useState<string | null>(() => (desktop ? projectLink(loaded.project.id) : null));
   const [diskConflict, setDiskConflict] = useState(false);
@@ -92,23 +88,15 @@ export function useSuiteProject() {
   }, [project.name]);
 
   const issues = useMemo(() => validateProject(project), [project]);
-  const frame = interpolatePreviewFrame(
-    frames[Math.min(cursor, frames.length - 1)], frames[cursor + 1], renderTime,
-  );
-  const playbackRef = useRef({ frames, renderTime });
-  playbackRef.current = { frames, renderTime };
-  const latest = frames[frames.length - 1];
 
   const reset = useCallback(
     (p: SuiteProject, id: string) => {
       const r = p.routines.find((r) => r.id === id) ?? p.routines[0];
       setPlaying(false);
       setActions({});
-      setFrames([initialFrame(p, r)]);
-      setCursor(0);
-      setRenderTime(0);
+      showPreview(preview, 0, 0, [initialFrame(p, r)]);
     },
-    [],
+    [preview],
   );
   const resetPreview = () => reset(project, routine.id);
 
@@ -285,8 +273,8 @@ export function useSuiteProject() {
   // so the robot can interpolate instead of jumping two samples every 40 ms.
   useEffect(() => {
     if (!playing) return;
-    let recorded = playbackRef.current.frames;
-    let playhead = playbackRef.current.renderTime;
+    let recorded = preview.getState().frames;
+    let playhead = preview.getState().frame.time;
     let previous: number | undefined;
     let request = 0;
     const animate = (timestamp: number) => {
@@ -302,15 +290,11 @@ export function useSuiteProject() {
         });
         additions.push(current);
       }
-      if (additions.length) {
-        recorded = [...recorded, ...additions];
-        setFrames(recorded);
-      }
+      if (additions.length) recorded = [...recorded, ...additions];
       playhead = Math.min(playhead, current.time);
       let index = recorded.findIndex(f => f.time > playhead + 1e-9);
       index = index < 0 ? recorded.length - 1 : Math.max(0, index - 1);
-      setCursor(index);
-      setRenderTime(playhead);
+      showPreview(preview, index, playhead, recorded);
       if (current.status !== "running" && playhead >= current.time - 1e-9) {
         setPlaying(false);
         return;
@@ -319,7 +303,7 @@ export function useSuiteProject() {
     };
     request = requestAnimationFrame(animate);
     return () => cancelAnimationFrame(request);
-  }, [playing, project, routine, signals, freezeDrive, previewMode, actions]);
+  }, [playing, preview, project, routine, signals, freezeDrive, previewMode, actions]);
   // Whole-run forecast from the start: total time and timeline markers.
   const forecast = useMemo(
     () =>
@@ -334,6 +318,8 @@ export function useSuiteProject() {
   // Jump to a time, simulating forward from the recorded run when needed.
   const seek = (time: number) => {
     setPlaying(false);
+    const { frames } = preview.getState();
+    const latest = frames[frames.length - 1];
     let recorded = frames;
     if (time > latest.time && latest.status === "running") {
       const additions: Frame[] = [];
@@ -346,15 +332,14 @@ export function useSuiteProject() {
         additions.push(current);
       }
       recorded = [...frames, ...additions];
-      setFrames(recorded);
     }
     let index = recorded.findIndex((f) => f.time >= time - 1e-9);
     if (index < 0) index = recorded.length - 1;
-    setCursor(index);
-    setRenderTime(recorded[index].time);
+    showPreview(preview, index, recorded[index].time, recorded);
   };
   const togglePlay = () => {
-    if (!playing && latest.status !== "running" && cursor >= frames.length - 1)
+    const { frames, cursor } = preview.getState();
+    if (!playing && frames[frames.length - 1].status !== "running" && cursor >= frames.length - 1)
       resetPreview();
     setPlaying((p) => !p);
   };
@@ -933,14 +918,12 @@ export function useSuiteProject() {
     deleteRoutine,
     renameRoutine,
     // preview
-    frames,
-    frame,
-    latest,
-    cursor,
+    /** The playhead and recorded run; read it with usePreview so only what moves redraws. */
+    preview,
     setCursor: (index: number) => {
+      const { frames } = preview.getState();
       const bounded = Math.max(0, Math.min(index, frames.length - 1));
-      setCursor(bounded);
-      setRenderTime(frames[bounded].time);
+      showPreview(preview, bounded, frames[bounded].time);
     },
     playing,
     setPlaying,
