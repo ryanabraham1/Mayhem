@@ -52,7 +52,7 @@ export const FEATURES: Feature[] = [
   { page: "Simulation", feature: "Simulate a machine by setting its inputs", reach: "go Simulation", proof: ["suite.spec.ts: simulates state inputs and keeps offline setup across all pages and themes"] },
 
   // Logs
-  { page: "Logs", feature: "Import a WPILOG, keep it, replay it", reach: "go Logs; Import log", proof: ["suite.spec.ts: imports WPILOG through its worker, persists it and replays it"] },
+  { page: "Logs", feature: "Import a WPILOG, keep it, replay it", reach: "go Logs; Import log", proof: ["suite.spec.ts: imports WPILOG through its worker, persists it and replays it", "suite.spec.ts: plays a recording: the clock, graph and robot move together, and it stops at the end"] },
   { page: "Logs", feature: "Pull logs off the robot, find problems, share with the team cloud, open in Finder/AdvantageScope", reach: "go Robot; Log collection; List robot logs", proof: ["logs-library.spec.ts: pulls a log off the robot into the library, finds its problems, shares it with the team and reveals it"] },
   { page: "Logs", feature: "Signal-mapping editor and estimated current labels (kept in sync with 3256-Tools)", reach: "go Logs; a log; Power / Signals", gap: "A test that edits a mapping, reloads and sees it kept under robot-log-mapping:<log id>, and checks the estimated labels." },
 

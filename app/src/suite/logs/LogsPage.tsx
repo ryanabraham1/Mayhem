@@ -44,10 +44,12 @@ import {
   formatBytes,
   timeAgo,
 } from "../ui";
+import { AtPlayhead, usePlayhead } from "./playhead";
 import { FindingTimeline, SignalChart } from "./SignalChart";
 
 type Tab = "health" | "power" | "signals" | "field";
 const numeric = ["double", "float", "int64", "number"];
+const BROWNOUT = { value: 6.8, label: "brownout 6.8 V" };
 
 export function LogActions({
   log,
@@ -269,7 +271,7 @@ export function LogsPage({ notify, openRobot, season }: { notify: (m: string) =>
   const [query, setQuery] = useState("");
   const [showArchived, setShowArchived] = useState(false);
   const [tab, setTab] = useState<Tab>("health");
-  const [cursor, setCursor] = useState(0);
+  const playhead = usePlayhead();
   const [playing, setPlaying] = useState(false);
   const [channelName, setChannelName] = useState("");
   const [channelQuery, setChannelQuery] = useState("");
@@ -279,7 +281,7 @@ export function LogsPage({ notify, openRobot, season }: { notify: (m: string) =>
   const log = lib.logs.find((l) => l.id === current?.id);
 
   useEffect(() => {
-    setCursor(0);
+    playhead.setState({ time: 0 });
     setPlaying(false);
     setChannelName(current?.analysis.mapping.voltage ?? current?.recording.channels[0]?.name ?? "");
   }, [current?.id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -290,15 +292,14 @@ export function LogsPage({ notify, openRobot, season }: { notify: (m: string) =>
     const tick = (now: number) => {
       const elapsed = (now - last) / 1000;
       last = now;
-      setCursor((t) => Math.min(recording.duration, t + elapsed));
-      frame = requestAnimationFrame(tick);
+      const time = Math.min(recording.duration, playhead.getState().time + elapsed);
+      playhead.setState({ time });
+      if (time < recording.duration) frame = requestAnimationFrame(tick);
+      else setPlaying(false);
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [playing, recording]);
-  useEffect(() => {
-    if (recording && cursor >= recording.duration) setPlaying(false);
-  }, [cursor, recording]);
+  }, [playing, recording, playhead]);
 
   const visible = lib.logs.filter(
     (l) => (showArchived || !l.archived) && l.name.toLowerCase().includes(query.trim().toLowerCase()),
@@ -327,7 +328,7 @@ export function LogsPage({ notify, openRobot, season }: { notify: (m: string) =>
   }, new Map<string, Finding[]>()).values()];
   const seek = (t: number, finding?: Finding) => {
     setPlaying(false);
-    setCursor(t);
+    playhead.setState({ time: t });
     if (finding) {
       setChannelName(finding.channel);
       setTab("signals");
@@ -555,19 +556,21 @@ export function LogsPage({ notify, openRobot, season }: { notify: (m: string) =>
                     className="mx-play is-small"
                     aria-label={playing ? "Pause log playback" : "Play log playback"}
                     onClick={() => {
-                      if (cursor >= recording.duration) setCursor(0);
+                      if (playhead.getState().time >= recording.duration) playhead.setState({ time: 0 });
                       setPlaying((p) => !p);
                     }}
                   >
                     {playing ? <Pause size={14} /> : <Play size={14} />}
                   </button>
                   <code className="mx-clock">
-                    {cursor.toFixed(1)}
+                    <AtPlayhead playhead={playhead}>{(time) => time.toFixed(1)}</AtPlayhead>
                     <small>s</small>
                   </code>
                 </div>
               </div>
-              <FindingTimeline findings={analysis.findings} duration={recording.duration} cursor={cursor} seek={seek} />
+              <AtPlayhead playhead={playhead}>
+                {(time) => <FindingTimeline findings={analysis.findings} duration={recording.duration} cursor={time} seek={seek} />}
+              </AtPlayhead>
 
               <Segmented<Tab>
                 label="Report section"
@@ -647,17 +650,21 @@ export function LogsPage({ notify, openRobot, season }: { notify: (m: string) =>
                     <Stat label={analysis.power.currentSource === "estimated" ? "Estimated energy used" : "Energy used"} value={analysis.power.energyWh?.toFixed(2) ?? "—"} unit="Wh" />
                   </div>
                   {voltage ? (
-                    <SignalChart
-                      label="Battery voltage graph"
-                      channel={voltage}
-                      overlay={totalCurrent}
-                      duration={recording.duration}
-                      cursor={cursor}
-                      seek={seek}
-                      unit="V"
-                      threshold={{ value: 6.8, label: "brownout 6.8 V" }}
-                      findings={analysis.findings.filter((f) => f.channel === voltage.name || f.channel === analysis.mapping.brownout)}
-                    />
+                    <AtPlayhead playhead={playhead}>
+                      {(time) => (
+                        <SignalChart
+                          label="Battery voltage graph"
+                          channel={voltage}
+                          overlay={totalCurrent}
+                          duration={recording.duration}
+                          cursor={time}
+                          seek={seek}
+                          unit="V"
+                          threshold={BROWNOUT}
+                          findings={analysis.findings.filter((f) => f.channel === voltage.name || f.channel === analysis.mapping.brownout)}
+                        />
+                      )}
+                    </AtPlayhead>
                   ) : (
                     <p className="mx-help">Map a battery voltage signal below to graph voltage sag.</p>
                   )}
@@ -756,20 +763,24 @@ export function LogsPage({ notify, openRobot, season }: { notify: (m: string) =>
                       ))}
                     </select>
                     <h3 className="mx-subhead">{channelName || "Choose a signal"}</h3>
-                    <SignalChart
-                      channel={channel}
-                      duration={recording.duration}
-                      cursor={cursor}
-                      seek={seek}
-                      findings={analysis.findings.filter((f) => f.channel === channelName)}
-                    />
+                    <AtPlayhead playhead={playhead}>
+                      {(time) => (
+                        <SignalChart
+                          channel={channel}
+                          duration={recording.duration}
+                          cursor={time}
+                          seek={seek}
+                          findings={analysis.findings.filter((f) => f.channel === channelName)}
+                        />
+                      )}
+                    </AtPlayhead>
                   </div>
                 </div>
               )}
 
               {tab === "field" && (
                 <div className="mx-report-body">
-                  <PoseReplay recording={recording} time={cursor} season={season} />
+                  <AtPlayhead playhead={playhead}>{(time) => <PoseReplay recording={recording} time={time} season={season} />}</AtPlayhead>
                 </div>
               )}
             </>

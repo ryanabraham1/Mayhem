@@ -70,6 +70,42 @@ test("imports WPILOG through its worker, persists it and replays it", async ({ p
   await expect(page.getByRole("button", { name: "Play log playback" })).toBeVisible();
 });
 
+test("plays a recording: the clock, graph and robot move together, and it stops at the end", async ({ page }) => {
+  await page.getByRole("button", { name: "Logs", exact: true }).click();
+  await page.getByLabel("Import recording").first().setInputFiles({ name: "practice.wpilog", mimeType: "application/octet-stream", buffer: demoLog() });
+  const play = page.getByRole("button", { name: "Play log playback" });
+  const pause = page.getByRole("button", { name: "Pause log playback" });
+  const time = page.getByRole("slider", { name: "Recording time" });
+  const clock = page.locator(".mx-verdict-time .mx-clock");
+  await expect(play).toBeVisible();
+  // The log drives from x = 1.4 m at 0.7 m/s, and is 12 s long.
+  await page.getByRole("button", { name: "Field", exact: true }).click();
+  const robot = page.getByLabel("Recorded robot field replay").locator("g[transform*=rotate]");
+  await expect(robot).toHaveAttribute("transform", /^translate\(1\.4,/);
+  await play.click();
+  await expect(clock).toHaveText(/^[1-9]\./);
+  await pause.click();
+  const at = Number(await time.getAttribute("aria-valuenow"));
+  const x = Number((await robot.getAttribute("transform"))!.match(/^translate\(([\d.]+)/)![1]);
+  expect(x).toBeCloseTo(1.4 + at * 0.7, 2);
+  // The graph's cursor and readout are at the same time, and follow a seek.
+  await page.getByRole("button", { name: "Power", exact: true }).click();
+  const readout = page.locator(".mx-chart-readout");
+  await expect(readout).toContainText(`at ${at.toFixed(2)} s`);
+  await time.focus();
+  for (let i = 0; i < 20; i++) await page.keyboard.press("ArrowRight");
+  await expect(readout).toContainText("at 12.00 s");
+  await page.keyboard.press("ArrowLeft");
+  await expect(clock).toHaveText("11.0s");
+  await play.click();
+  await expect(pause).toBeVisible();
+  await expect(play).toBeVisible();
+  await expect(clock).toHaveText("12.0s");
+  // Playing again from the end starts over.
+  await play.click();
+  await expect(clock).toHaveText(/^[0-5]\./);
+});
+
 test("replays a log on a state machine, following the state it recorded", async ({ page }) => {
   await page.getByRole("button", { name: "State machines", exact: true }).click();
   await page.getByRole("button", { name: /Intake state machine/ }).click();

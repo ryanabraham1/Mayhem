@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { memo, useMemo, useRef, useState } from "react";
 import { plotSeries } from "../core/plot.ts";
 import { valueAt, type Channel, type Finding } from "../core/analysis.ts";
 
@@ -8,6 +8,28 @@ const VW = 1000,
   R = 12,
   T = 12,
   B = 26;
+
+const yAt = (v: number, { min, max }: { min: number; max: number }) => T + (1 - (v - min) / (max - min)) * (VH - T - B);
+
+/** A signal's line on the graph (empty when it has nothing to graph), and the values its axis spans. */
+function drawSeries(channel: Channel | undefined, span: number, include?: number) {
+  const series = plotSeries(channel);
+  let { min, max } = series;
+  if (include !== undefined) {
+    min = Math.min(min, include);
+    max = Math.max(max, include);
+  }
+  if (max - min < 1e-9) {
+    min -= 1;
+    max += 1;
+  }
+  const pad = (max - min) * 0.08;
+  const range = { min: min - pad, max: max + pad };
+  const path = series.samples
+    .map((p, i) => `${i ? "L" : "M"}${(L + (p.time / span) * (VW - L - R)).toFixed(1)},${yAt(Number(p.value), range).toFixed(1)}`)
+    .join("");
+  return { ...range, path };
+}
 
 export function SignalChart({
   channel,
@@ -32,36 +54,19 @@ export function SignalChart({
 }) {
   const svg = useRef<SVGSVGElement>(null);
   const [hover, setHover] = useState<number | null>(null);
-  const series = useMemo(() => plotSeries(channel), [channel]);
-  const overlaySeries = useMemo(() => plotSeries(overlay), [overlay]);
   const span = Math.max(duration, 0.001);
   const x = (t: number) => L + (t / span) * (VW - L - R);
-  const range = (s: typeof series) => {
-    let min = s.min,
-      max = s.max;
-    if (threshold && s === series) {
-      min = Math.min(min, threshold.value);
-      max = Math.max(max, threshold.value);
-    }
-    if (max - min < 1e-9) {
-      min -= 1;
-      max += 1;
-    }
-    const pad = (max - min) * 0.08;
-    return { min: min - pad, max: max + pad };
-  };
-  const main = range(series);
-  const y = (v: number, r = main) => T + (1 - (v - r.min) / (r.max - r.min)) * (VH - T - B);
-  const path = (s: typeof series, r: typeof main) =>
-    s.samples.map((p, i) => `${i ? "L" : "M"}${x(p.time).toFixed(1)},${y(Number(p.value), r).toFixed(1)}`).join("");
-  const overlayRange = range(overlaySeries);
+  // The cursor moves on every frame of playback; the graph behind it is worked out once.
+  const main = useMemo(() => drawSeries(channel, span, threshold?.value), [channel, span, threshold?.value]);
+  const overlaid = useMemo(() => drawSeries(overlay, span), [overlay, span]);
+  const y = (v: number) => yAt(v, main);
   const timeAt = (clientX: number) => {
     const box = svg.current?.getBoundingClientRect();
     if (!box) return 0;
     const px = ((clientX - box.left) / box.width) * VW;
     return Math.max(0, Math.min(span, ((px - L) / (VW - L - R)) * span));
   };
-  if (!series.samples.length)
+  if (!main.path)
     return (
       <div className="mx-chart-empty">
         {channel?.samples.length ? "This signal isn't numeric, so it can't be graphed." : "No samples recorded for this signal."}
@@ -120,10 +125,8 @@ export function SignalChart({
             </text>
           </g>
         )}
-        {overlay && overlaySeries.samples.length > 0 && (
-          <path className="mx-chart-overlay" d={path(overlaySeries, overlayRange)} vectorEffect="non-scaling-stroke" />
-        )}
-        <path className="mx-chart-line" d={path(series, main)} vectorEffect="non-scaling-stroke" />
+        {overlaid.path && <path className="mx-chart-overlay" d={overlaid.path} vectorEffect="non-scaling-stroke" />}
+        <path className="mx-chart-line" d={main.path} vectorEffect="non-scaling-stroke" />
         <line className="mx-chart-cursor" x1={x(cursor)} x2={x(cursor)} y1={T} y2={VH - B} vectorEffect="non-scaling-stroke" />
         {hover !== null && (
           <line className="mx-chart-hover" x1={x(hover)} x2={x(hover)} y1={T} y2={VH - B} vectorEffect="non-scaling-stroke" />
@@ -139,6 +142,33 @@ export function SignalChart({
   );
 }
 
+const percent = (t: number, span: number) => `${(t / span) * 100}%`;
+
+/** Only the cursor moves during playback; a bad log can have hundreds of these. */
+const TimelineMarks = memo(function TimelineMarks({
+  findings,
+  span,
+  seek,
+}: {
+  findings: Finding[];
+  span: number;
+  seek: (time: number, finding?: Finding) => void;
+}) {
+  return findings.map((f) => (
+    <button
+      key={f.id}
+      className={`mx-timeline-mark is-${f.severity}`}
+      style={{ left: percent(f.start, span), width: `max(6px, ${percent(f.end - f.start, span)})` }}
+      title={`${f.title} · ${f.start.toFixed(1)} s`}
+      aria-label={`${f.title} at ${f.start.toFixed(1)} seconds`}
+      onPointerDown={(e) => {
+        e.stopPropagation();
+        seek(f.start, f);
+      }}
+    />
+  ));
+});
+
 /** A compact strip showing where each finding happens across the recording. */
 export function FindingTimeline({
   findings,
@@ -152,7 +182,6 @@ export function FindingTimeline({
   seek: (time: number, finding?: Finding) => void;
 }) {
   const span = Math.max(duration, 0.001);
-  const pct = (t: number) => `${(t / span) * 100}%`;
   return (
     <div
       className="mx-timeline"
@@ -171,20 +200,8 @@ export function FindingTimeline({
         seek(((e.clientX - box.left) / box.width) * span);
       }}
     >
-      {findings.map((f) => (
-        <button
-          key={f.id}
-          className={`mx-timeline-mark is-${f.severity}`}
-          style={{ left: pct(f.start), width: `max(6px, ${pct(f.end - f.start)})` }}
-          title={`${f.title} · ${f.start.toFixed(1)} s`}
-          aria-label={`${f.title} at ${f.start.toFixed(1)} seconds`}
-          onPointerDown={(e) => {
-            e.stopPropagation();
-            seek(f.start, f);
-          }}
-        />
-      ))}
-      <span className="mx-timeline-cursor" style={{ left: pct(cursor) }} />
+      <TimelineMarks findings={findings} span={span} seek={seek} />
+      <span className="mx-timeline-cursor" style={{ left: percent(cursor, span) }} />
     </div>
   );
 }
