@@ -22,6 +22,10 @@ const DECO_STYLE: Record<
   red: { fill: "var(--red-alliance)", stroke: "var(--red-alliance)", op: 0.12 },
 };
 
+/** Dots as one shape: the field has hundreds of Fuel, and one element each makes every redraw slow. */
+const dots = (list: Decoration[]) =>
+  list.map(({ center: [x, y], radius: r }) => `M${x - r},${y}a${r},${r} 0 1 0 ${2 * r},0a${r},${r} 0 1 0 ${-2 * r},0z`).join("");
+
 /** Game pieces staged on the field, left out where a replay draws its own. */
 const GAME_PIECES = new Set(["fuel", "algae"]);
 
@@ -37,17 +41,11 @@ export const FieldArt = memo(function FieldArt({
   );
   const draw = (dec: Decoration, i: number) => {
     const st = DECO_STYLE[dec.style] ?? {};
-    if (dec.kind === "circle")
-      return (
-        <circle
-          key={i}
-          cx={dec.center[0]}
-          cy={dec.center[1]}
-          r={dec.radius}
-          fill={st.fill}
-          opacity={st.op}
-        />
-      );
+    if (dec.kind === "circle") {
+      // Drawn once, with the first of its style.
+      const same = d.filter((x) => x.kind === "circle" && x.style === dec.style);
+      return same[0] === dec ? <path key={i} d={dots(same)} fill={st.fill} opacity={st.op} /> : null;
+    }
     if (dec.kind === "line")
       return (
         <polyline
