@@ -43,6 +43,7 @@ import {
   type MachineManifest,
 } from "../core/machines.ts";
 import type { Recording } from "../core/analysis.ts";
+import { unpackLog, type LogReply, type LogRequest } from "../logTransfer.ts";
 import { download } from "../storage";
 import { useRobot } from "../robot";
 import { MAX_LOG_BYTES } from "../logLibrary";
@@ -140,11 +141,11 @@ export function StatesPage({ s, openAutos }: { s: SuiteState; openAutos: () => v
   useEffect(() => {
     const instance = new Worker(new URL("../log.worker.ts", import.meta.url), { type: "module" });
     worker.current = instance;
-    instance.onmessage = (e) => {
+    instance.onmessage = ({ data }: MessageEvent<LogReply>) => {
       setBusy(false);
-      if (e.data.error) notify(e.data.error);
+      if ("error" in data) notify(data.error);
       else {
-        setRecording(e.data.recording);
+        setRecording(unpackLog(data.log).recording);
         setCursor(0);
         setSource("replay");
       }
@@ -292,7 +293,8 @@ export function StatesPage({ s, openAutos }: { s: SuiteState; openAutos: () => v
       setBusy(true);
       setPlaying(false);
       const buffer = await file.arrayBuffer();
-      worker.current?.postMessage({ buffer, name: file.name, id: 1 }, [buffer]);
+      const request: LogRequest = { id: 1, buffer, name: file.name };
+      worker.current?.postMessage(request, [buffer]);
     } catch (e) {
       setBusy(false);
       notify(String(e));

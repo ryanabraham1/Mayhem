@@ -4,6 +4,7 @@ import { DEFAULT_SEASON, type Season } from "./core/seasons.ts";
 import type { Recording } from "./core/analysis.ts";
 import { poseTrail } from "./core/plot.ts";
 import { replayValueAt } from "./core/replay";
+import { sampleCount } from "./logTransfer.ts";
 import { Field } from "./ui";
 
 const numeric = ["double", "float", "int64", "number"];
@@ -72,7 +73,7 @@ export function PoseReplay({
             >
               <option value="">Not mapped</option>
               {recording.channels
-                .filter((c) => c.samples.length && numeric.includes(c.type))
+                .filter((c) => sampleCount(c) && numeric.includes(c.type))
                 .map((c) => (
                   <option key={c.name}>{c.name}</option>
                 ))}
