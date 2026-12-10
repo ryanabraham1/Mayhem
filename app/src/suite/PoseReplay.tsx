@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { FieldArt } from "./FieldArt";
 import { DEFAULT_SEASON, type Season } from "./core/seasons.ts";
 import type { Recording } from "./core/analysis.ts";
@@ -8,6 +8,38 @@ import { sampleCount } from "./logTransfer.ts";
 import { Field } from "./ui";
 
 const numeric = ["double", "float", "int64", "number"];
+
+type Mapping = { x: string; y: string; heading: string };
+
+/** The signals the pose is read from. Logs have hundreds, so playback must not redraw these lists every frame. */
+const PoseSignals = memo(function PoseSignals({
+  recording,
+  mapping,
+  setMapping,
+}: {
+  recording: Recording;
+  mapping: Mapping;
+  setMapping: (change: (m: Mapping) => Mapping) => void;
+}) {
+  const signals = useMemo(
+    () => recording.channels.filter((c) => sampleCount(c) && numeric.includes(c.type)).map((c) => c.name),
+    [recording],
+  );
+  return (
+    <div className="mx-mapping">
+      {(["x", "y", "heading"] as const).map((key) => (
+        <Field key={key} label={key === "heading" ? "Heading (rad)" : `${key.toUpperCase()} position (m)`}>
+          <select value={mapping[key]} onChange={(e) => setMapping((m) => ({ ...m, [key]: e.target.value }))}>
+            <option value="">Not mapped</option>
+            {signals.map((name) => (
+              <option key={name}>{name}</option>
+            ))}
+          </select>
+        </Field>
+      ))}
+    </div>
+  );
+});
 
 export function PoseReplay({
   recording,
@@ -20,7 +52,7 @@ export function PoseReplay({
   season?: Season;
 }) {
   const field = season.field;
-  const [mapping, setMapping] = useState({ x: "", y: "", heading: "" });
+  const [mapping, setMapping] = useState<Mapping>({ x: "", y: "", heading: "" });
   useEffect(() => {
     const x =
       recording.channels.find((c) => /(?:pose|odometry).*\/x$/i.test(c.name))
@@ -56,31 +88,22 @@ export function PoseReplay({
     : undefined;
   const trail = useMemo(
     () =>
-      poseTrail(channel(mapping.x), channel(mapping.y)).map((seg) =>
-        seg.map((p) => `${p.x.toFixed(3)},${(field.width - p.y).toFixed(3)}`).join(" "),
-      ),
+      poseTrail(channel(mapping.x), channel(mapping.y)).map((seg, i) => (
+        <polyline
+          key={i}
+          points={seg.map((p) => `${p.x.toFixed(3)},${(field.width - p.y).toFixed(3)}`).join(" ")}
+          fill="none"
+          stroke="var(--mx-trail)"
+          strokeWidth=".08"
+          strokeLinejoin="round"
+        />
+      )),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [recording, mapping.x, mapping.y, field],
   );
   return (
     <div className="mx-replay">
-      <div className="mx-mapping">
-        {(["x", "y", "heading"] as const).map((key) => (
-          <Field key={key} label={key === "heading" ? "Heading (rad)" : `${key.toUpperCase()} position (m)`}>
-            <select
-              value={mapping[key]}
-              onChange={(e) => setMapping((m) => ({ ...m, [key]: e.target.value }))}
-            >
-              <option value="">Not mapped</option>
-              {recording.channels
-                .filter((c) => sampleCount(c) && numeric.includes(c.type))
-                .map((c) => (
-                  <option key={c.name}>{c.name}</option>
-                ))}
-            </select>
-          </Field>
-        ))}
-      </div>
+      <PoseSignals recording={recording} mapping={mapping} setMapping={setMapping} />
       {!pose && (
         <p className="mx-help" role="status">
           {mapped
@@ -98,9 +121,7 @@ export function PoseReplay({
         <g aria-hidden="true" transform={`translate(0 ${field.width}) scale(1 -1)`}>
           <FieldArt field={field} />
         </g>
-        {trail.map((points, i) => (
-          <polyline key={i} points={points} fill="none" stroke="var(--mx-trail)" strokeWidth=".08" strokeLinejoin="round" />
-        ))}
+        {trail}
         {pose && (
           <g
             transform={`translate(${pose.x},${field.width - pose.y}) rotate(${(-(typeof values.heading === "number" && Number.isFinite(values.heading) ? values.heading : 0) * 180) / Math.PI})`}
