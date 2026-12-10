@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
+import { createStore, useStore, type StoreApi } from "zustand";
 import {
   AlertTriangle,
   CircleDot,
@@ -19,7 +20,7 @@ import { copyText, openContextMenu, type MenuItem } from "./ContextMenu";
 import { useTrackpadZoom } from "./trackpad";
 import { routeSegments, routeWarnings } from "./core/routes.ts";
 import { FieldArt } from "./FieldArt";
-import { seasonOf } from "./core/seasons.ts";
+import { seasonOf, type Season } from "./core/seasons.ts";
 import { PATH_DEFAULTS, type AutoRoutine, type SuiteProject, type Pose } from "./core/model.ts";
 import { isIntermediate } from "./core/runtime.ts";
 import { SKETCH_DEFAULTS, simplifyStroke, type Point } from "./core/sketch.ts";
@@ -66,6 +67,80 @@ export function speedRunsFor(path: SpeedPoint[], maxSpeed: number, live?: Set<st
     runs[runs.length - 1].points.push([b.x, b.y]);
   }
   return runs;
+}
+
+/** The field itself, behind everything that moves: on its own layer, so moving those doesn't repaint it. */
+const FieldBackdrop = memo(function FieldBackdrop({
+  viewBox,
+  season,
+  width,
+  height,
+  wash,
+}: {
+  viewBox: string;
+  season: Season;
+  width: number;
+  height: number;
+  /** Fade the field art, so the focused leg is the only thing that pops. */
+  wash: boolean;
+}) {
+  return (
+    <svg className="mx-field-backdrop" viewBox={viewBox} aria-hidden="true">
+      <g
+        transform={`translate(0 ${height}) scale(${width / season.field.length} ${-height / season.field.width})`}
+        aria-label={`${season.name} vector field`}
+      >
+        <FieldArt field={season.field} />
+      </g>
+      {wash && <rect x={-1} y={-1} width={width + 2} height={height + 2} fill="var(--mx-stage)" opacity=".6" />}
+      {Array.from({ length: Math.floor(width) + 1 }, (_, i) => (
+        <text key={i} x={i} y={height + 0.32} textAnchor="middle" className="mx-field-tick">
+          {i}
+        </text>
+      ))}
+    </svg>
+  );
+});
+
+/** The route colored by speed. */
+const SpeedRoute = memo(function SpeedRoute({ runs, height }: { runs: ReturnType<typeof speedRunsFor>; height: number }) {
+  return runs.map((run, i) => (
+    <polyline
+      key={i}
+      className="mx-speed-path"
+      points={run.points.map(([x, y]) => `${x},${height - y}`).join(" ")}
+      fill="none"
+      stroke={run.ghost ? "var(--mx-muted)" : run.color}
+      strokeWidth={run.ghost ? ".035" : ".09"}
+      opacity={run.ghost ? 0.4 : undefined}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      pointerEvents="none"
+    />
+  ));
+});
+
+/** Where the pointer is on the field: outside React state, so moving it redraws only what shows it. */
+type Hover = StoreApi<{ at: Point | null }>;
+
+function HoverReadout({ hover }: { hover: Hover }) {
+  const at = useStore(hover, (h) => h.at);
+  return at && (
+    <div className="mx-field-readout" aria-hidden="true">
+      {`${at.x.toFixed(2)}, ${at.y.toFixed(2)} m`}
+    </div>
+  );
+}
+
+/** A faint goal under the pointer while a placement tool is on. */
+function PlacementGhost({ hover, height }: { hover: Hover; height: number }) {
+  const at = useStore(hover, (h) => h.at);
+  return at && (
+    <g transform={`translate(${at.x},${height - at.y})`} pointerEvents="none" opacity=".4">
+      <circle r=".16" fill="var(--mx-path)" />
+      <rect x="-.42" y="-.42" width=".84" height=".84" fill="none" stroke="var(--mx-path)" strokeWidth=".025" />
+    </g>
+  );
 }
 
 export function FieldView({
@@ -130,7 +205,6 @@ export function FieldView({
   const svg = useRef<SVGSVGElement>(null);
   const { width, height } = project.field;
   const season = seasonOf(project.field);
-  const seasonField = season.field;
   const fit = (): View => ({
     x: -0.7,
     y: -0.7,
@@ -139,9 +213,10 @@ export function FieldView({
   });
   const [view, setView] = useState(fit),
     [drag, setDrag] = useState<Drag | null>(null);
+  const viewBox = `${view.x} ${view.y} ${view.w} ${view.h}`;
   const dragStart = useRef({ x: 0, y: 0 });
   const pan = useRef<{ sx: number; sy: number; view: View } | null>(null);
-  const [hover, setHover] = useState<Pose | null>(null);
+  const [hover] = useState<Hover>(() => createStore(() => ({ at: null })));
   const [stroke, setStroke] = useState<Point[] | null>(null);
   const strokeDots = useMemo(() => (stroke ? simplifyStroke(stroke) : []), [stroke]);
   // Goals stacked under one click, spread out on a ring so each can be picked.
@@ -277,10 +352,11 @@ export function FieldView({
           </div>
         </details>
       )}
+      <FieldBackdrop viewBox={viewBox} season={season} width={width} height={height} wash={!!live} />
       <svg
         ref={svg}
         className="mx-field"
-        viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`}
+        viewBox={viewBox}
         aria-label="Autonomous field editor"
         style={{
           cursor:
@@ -310,7 +386,7 @@ export function FieldView({
         }}
         onPointerMove={(e) => {
           const p = fieldPoint(e);
-          if (p) setHover({ ...p, heading: 0 });
+          if (p) hover.setState({ at: p });
           if (stroke && p) {
             const last = stroke[stroke.length - 1];
             if (Math.hypot(p.x - last.x, p.y - last.y) >= SKETCH_DEFAULTS.sampleMeters)
@@ -378,7 +454,7 @@ export function FieldView({
           setDrag(null);
           pan.current = null;
         }}
-        onPointerLeave={() => setHover(null)}
+        onPointerLeave={() => hover.setState({ at: null })}
         onContextMenu={(e) => {
           const p = fieldPoint(e);
           if (!p) return;
@@ -422,37 +498,6 @@ export function FieldView({
           }
         }}
       >
-        <g
-          transform={`translate(0 ${height}) scale(${width / seasonField.length} ${-height / seasonField.width})`}
-          aria-label={`${season.name} vector field`}
-          aria-hidden="true"
-          style={{ pointerEvents: "none" }}
-        >
-          <FieldArt field={seasonField} />
-        </g>
-        {live && (
-          // Wash out the field art so the focused leg is the only thing that pops.
-          <rect
-            x={-1}
-            y={-1}
-            width={width + 2}
-            height={height + 2}
-            fill="var(--mx-stage)"
-            opacity=".6"
-            pointerEvents="none"
-          />
-        )}
-        {Array.from({ length: Math.floor(width) + 1 }, (_, i) => (
-          <text
-            key={i}
-            x={i}
-            y={height + 0.32}
-            textAnchor="middle"
-            className="mx-field-tick"
-          >
-            {i}
-          </text>
-        ))}
         {segments.map((segment) => {
           const from = segment.fromId
             ? (positions[goals.findIndex((n) => n.id === segment.fromId)] ??
@@ -714,38 +759,8 @@ export function FieldView({
             </g>
           );
         })}
-        {tool !== "select" && hover && !drag && (
-          <g
-            transform={`translate(${hover.x},${height - hover.y})`}
-            pointerEvents="none"
-            opacity=".4"
-          >
-            <circle r=".16" fill="var(--mx-path)" />
-            <rect
-              x="-.42"
-              y="-.42"
-              width=".84"
-              height=".84"
-              fill="none"
-              stroke="var(--mx-path)"
-              strokeWidth=".025"
-            />
-          </g>
-        )}
-        {speedRuns.map((run, i) => (
-          <polyline
-            key={i}
-            className="mx-speed-path"
-            points={run.points.map(([x, y]) => `${x},${height - y}`).join(" ")}
-            fill="none"
-            stroke={run.ghost ? "var(--mx-muted)" : run.color}
-            strokeWidth={run.ghost ? ".035" : ".09"}
-            opacity={run.ghost ? 0.4 : undefined}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            pointerEvents="none"
-          />
-        ))}
+        {tool !== "select" && !drag && <PlacementGhost hover={hover} height={height} />}
+        <SpeedRoute runs={speedRuns} height={height} />
         {!speedRuns.length && trail}
         {overlay}
         {stroke && (
@@ -843,11 +858,7 @@ export function FieldView({
           <Maximize2 size={14} />
         </button>
       </div>
-      {hover && (
-        <div className="mx-field-readout" aria-hidden="true">
-          {`${hover.x.toFixed(2)}, ${hover.y.toFixed(2)} m`}
-        </div>
-      )}
+      <HoverReadout hover={hover} />
     </div>
   );
 }
