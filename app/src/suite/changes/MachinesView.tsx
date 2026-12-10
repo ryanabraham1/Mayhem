@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { FlaskConical, GitBranch } from "lucide-react";
 import { machineGraph } from "../core/machines.ts";
 import type { MachineDiff } from "../core/review/machines.ts";
@@ -104,6 +104,9 @@ export function MachinesView({
   const [picked, setPicked] = useState(() => (machines.find((m) => m.kind !== "same") ?? machines[0])?.id);
   const [state, setState] = useState("");
   const m = machines.find((x) => x.id === picked);
+  const merged = m?.merged;
+  const graph = useMemo(() => merged && machineGraph(merged), [merged]);
+  const signalLabel = useCallback((key: string) => merged?.inputs.find((i) => i.key === key)?.name ?? key, [merged]);
   if (!machines.length)
     return (
       <EmptyState icon={GitBranch} title="No state machines">
@@ -132,14 +135,14 @@ export function MachinesView({
             <span className="is-changed">Changed</span>
             <span className="is-removed">Removed</span>
           </div>
-          {m.merged && (
+          {merged && graph && (
             <div className="mx-diff-graph">
               <StateGraph
                 key={m.id}
-                graph={machineGraph(m.merged)}
+                graph={graph}
                 machine
-                inputs={m.merged.inputs}
-                signalLabel={(key) => m.merged!.inputs.find((i) => i.key === key)?.name ?? key}
+                inputs={merged.inputs}
+                signalLabel={signalLabel}
                 signals={{}}
                 selected={state}
                 active=""

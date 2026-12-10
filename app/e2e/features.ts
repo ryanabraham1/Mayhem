@@ -46,6 +46,7 @@ export const FEATURES: Feature[] = [
   { page: "State machines", feature: "Graph layout: no overlapping labels, fits the window", reach: "go State machines", proof: ["state-graph-layout.spec.ts: robot state machines lay out with no overlapping or hidden edge labels", "state-graph-layout.spec.ts: condition chips wrap inside their cards in a narrow inspector, for every state of the robot's machines", "state-graph-layout.spec.ts: the graph gets the room: details hidden, list collapsed, one tag per state, whole graph in view"] },
   { page: "State machines", feature: "Replay a log: the recorded state over time", reach: "go State machines; a robot machine; Replay a log", proof: ["suite.spec.ts: replays a log on a state machine, following the state it recorded"] },
   { page: "State machines", feature: "Autos as graphs with collapsed drive paths", reach: "go State machines; an autonomous routine", proof: ["auto-paths.spec.ts: long pose-chain autos show as a few cards that fit the window, and expand on click"] },
+  { page: "State machines", feature: "Live robot: the state the robot is in right now", reach: "go State machines; a robot machine; Live robot", proof: ["live-robot.spec.ts: follows a state machine live on the robot, and keeps one subscription while values stream in"] },
   { page: "State machines", feature: "Trackpad zoom and pan on the graph", reach: "go State machines; pinch", proof: ["trackpad.spec.ts: pinch zooms the state graph around the cursor and two-finger scroll pans it"] },
 
   // Simulation

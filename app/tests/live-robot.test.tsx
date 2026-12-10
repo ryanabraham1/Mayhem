@@ -29,19 +29,20 @@ it("clears observations on address changes and ignores late events from the old 
   const view = renderHook(({ host }) => useLiveRobot(host), {
     initialProps: { host: "robot-a.local" },
   });
+  const snapshot = () => view.result.current.values.getState();
   act(() => view.result.current.connect());
-  expect(view.result.current.snapshot.status).toBe("connected");
+  expect(snapshot().status).toBe("connected");
   view.rerender({ host: "robot-b.local" });
   expect(clients[0].disconnect).toHaveBeenCalled();
-  expect(view.result.current.snapshot).toEqual({
+  expect(snapshot()).toEqual({
     status: "disconnected",
     topics: {},
   });
   act(() => clients[0].emit({ status: "connected", topics: { stale: true } }));
-  expect(view.result.current.snapshot.topics).toEqual({});
+  expect(snapshot().topics).toEqual({});
   act(() => view.result.current.connect());
   expect(clients[1].host).toBe("robot-b.local");
-  expect(view.result.current.snapshot.topics["/Robot/state"].value).toBe(
+  expect(snapshot().topics["/Robot/state"].value).toBe(
     "robot-b.local",
   );
   view.unmount();

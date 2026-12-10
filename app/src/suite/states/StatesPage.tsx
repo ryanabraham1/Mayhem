@@ -45,7 +45,8 @@ import {
 import type { Recording } from "../core/analysis.ts";
 import { unpackLog, type LogReply, type LogRequest } from "../logTransfer.ts";
 import { download } from "../storage";
-import { useRobot } from "../robot";
+import type { LiveSnapshot } from "../core/nt4.ts";
+import { useLive, useLiveStatus, useRobot } from "../robot";
 import { MAX_LOG_BYTES } from "../logLibrary";
 import { usePreview } from "../previewStore";
 import type { SuiteState } from "../useSuiteProject";
@@ -63,6 +64,7 @@ import { PriorityLadder } from "./PriorityLadder";
 import { PlainCondition, type InputInfo } from "./PlainCondition";
 
 type Source = "simulate" | "live" | "replay";
+const NOT_WATCHING: LiveSnapshot["topics"] = {};
 
 export function StatesPage({ s, openAutos }: { s: SuiteState; openAutos: () => void }) {
   const { project, notify } = s;
@@ -98,6 +100,11 @@ export function StatesPage({ s, openAutos }: { s: SuiteState; openAutos: () => v
   };
   const worker = useRef<Worker | null>(null);
 
+  // The machines the robot describes, and its values while it is being watched.
+  const schemas = useLive((l) => Object.entries(l.topics).flatMap(([name, { value }]) => (name.startsWith("/Mayhem/Schema/") && typeof value === "string" ? [value] : [])));
+  const liveTopics = useLive((l) => (source === "live" ? l.topics : NOT_WATCHING));
+  const liveError = useLive((l) => l.error);
+  const liveStatus = useLiveStatus();
   const manifests = useMemo(() => {
     const stored = Array.isArray(project.extensions.machines) ? project.extensions.machines : [];
     const byId = new Map<string, MachineManifest>();
@@ -106,14 +113,13 @@ export function StatesPage({ s, openAutos }: { s: SuiteState; openAutos: () => v
         const m = parseMachineManifest(value);
         byId.set(m.id, m);
       } catch {}
-    for (const [name, sample] of Object.entries(live.snapshot.topics))
-      if (name.startsWith("/Mayhem/Schema/") && typeof sample.value === "string")
-        try {
-          const m = parseMachineManifest(JSON.parse(sample.value));
-          byId.set(m.id, m);
-        } catch {}
+    for (const schema of schemas)
+      try {
+        const m = parseMachineManifest(JSON.parse(schema));
+        byId.set(m.id, m);
+      } catch {}
     return [...byId.values()];
-  }, [project.extensions, live.snapshot.topics]);
+  }, [project.extensions, schemas]);
   const showExample = manifests.length === 0;
   const allMachines = showExample ? [exampleMachine] : manifests;
 
@@ -121,7 +127,7 @@ export function StatesPage({ s, openAutos }: { s: SuiteState; openAutos: () => v
     ? allMachines.find((m) => m.id === choice.slice(8))
     : undefined;
   const auto = project.routines.find((r) => r.id === choice.slice(5)) ?? s.routine;
-  const graph = machine ? machineGraph(machine) : auto;
+  const graph = useMemo(() => (machine ? machineGraph(machine) : auto), [machine, auto]);
   // Edges use input keys, as robot code does; the Inputs list maps keys to names.
   const edgeInfo = useMemo(() => edgeLabels(graph.transitions), [graph.transitions]);
   const stateTopic = machine ? (machine.stateChannel ?? `/Mayhem/States/${machine.id}/state`) : "";
@@ -169,15 +175,15 @@ export function StatesPage({ s, openAutos }: { s: SuiteState; openAutos: () => v
     if (recording && cursor >= recording.duration) setPlaying(false);
   }, [recording, cursor]);
 
-  const connected = live.snapshot.status === "connected";
-  const liveActive = source === "live" && live.snapshot.status !== "disconnected";
+  const connected = liveStatus === "connected";
+  const liveActive = source === "live" && liveStatus !== "disconnected";
   // Robot code may publish a logged key directly, with a leading slash, or under AdvantageKit's NT prefix.
   const liveValue = (key: string) => {
     const slashed = key.startsWith("/") ? key : `/${key}`;
     return (
-      live.snapshot.topics[key]?.value ??
-      live.snapshot.topics[slashed]?.value ??
-      live.snapshot.topics[`/AdvantageKit${slashed}`]?.value
+      liveTopics[key]?.value ??
+      liveTopics[slashed]?.value ??
+      liveTopics[`/AdvantageKit${slashed}`]?.value
     );
   };
 
@@ -370,7 +376,7 @@ export function StatesPage({ s, openAutos }: { s: SuiteState; openAutos: () => v
                 label="Data source"
                 value={source}
                 onChange={(v) => {
-                  if (v === "live" && live.snapshot.status === "disconnected") live.connect();
+                  if (v === "live" && liveStatus === "disconnected") live.connect();
                   if (v !== "replay") setPlaying(false);
                   setSource(v);
                 }}
@@ -423,7 +429,7 @@ export function StatesPage({ s, openAutos }: { s: SuiteState; openAutos: () => v
             </Button>
             {source === "live" && machine && (
               <Badge tone={connected ? "good" : "warn"}>
-                {connected ? `Live · ${robot.host}` : live.snapshot.status === "disconnected" ? "Offline" : "Connecting…"}
+                {connected ? `Live · ${robot.host}` : liveStatus === "disconnected" ? "Offline" : "Connecting…"}
               </Badge>
             )}
           </div>
@@ -653,7 +659,7 @@ export function StatesPage({ s, openAutos }: { s: SuiteState; openAutos: () => v
           {liveActive && machine && (
             <section className="mx-insp-section">
               <h3>Published guard results</h3>
-              {Object.entries(live.snapshot.topics)
+              {Object.entries(liveTopics)
                 .filter(([key]) => key.startsWith(`/Mayhem/States/${machine.id}/guards/`))
                 .map(([key, sample]) => (
                   <div key={key} className="mx-input-row">
@@ -731,7 +737,7 @@ export function StatesPage({ s, openAutos }: { s: SuiteState; openAutos: () => v
               Autos to drive it.
             </p>
           )}
-          {source === "live" && live.snapshot.error && <p className="mx-help is-bad">{live.snapshot.error}</p>}
+          {source === "live" && liveError && <p className="mx-help is-bad">{liveError}</p>}
         </aside>
         )}
       </div>

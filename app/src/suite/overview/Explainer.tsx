@@ -6,7 +6,7 @@ import { EXPLAINER_FILE, MACHINES_FILE, settingsOf, WORKTREE, type Snapshot } fr
 import { parseExplainer, robotParts, serializeExplainer, type ExplainerFile } from "../core/review/explainer.ts";
 import { RobotDiagram } from "../changes/HardwareView";
 import { desktop, invoke } from "../native";
-import { useRobot } from "../robot";
+import { useLive, useRobot } from "../robot";
 import { chooseRepo, useRobotRepo } from "../robotRepo";
 import { Badge, Button, EmptyState, Panel } from "../ui";
 import "../changes/changes.css";
@@ -62,8 +62,9 @@ export function Explainer() {
   // Live state of this part's machines, from the robot when connected.
   const topics = useMemo(() => part?.machines.flatMap((m) => [`/Mayhem/States/${m.id}/state`, ...(m.stateChannel ? [`/AdvantageKit${m.stateChannel}`] : [])]) ?? [], [part]);
   useEffect(() => robot.live.setTopics(topics), [topics, robot.live]);
+  const liveTopics = useLive((l) => Object.fromEntries(topics.map((t) => [t, l.topics[t]])));
   const live = (id: string, channel?: string) => {
-    const t = robot.live.snapshot.topics[`/Mayhem/States/${id}/state`] ?? (channel ? robot.live.snapshot.topics[`/AdvantageKit${channel}`] : undefined);
+    const t = liveTopics[`/Mayhem/States/${id}/state`] ?? (channel ? liveTopics[`/AdvantageKit${channel}`] : undefined);
     return t ? String(t.value) : undefined;
   };
 

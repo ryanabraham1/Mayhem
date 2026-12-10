@@ -18,7 +18,7 @@ import { simulate } from "../core/runtime";
 import { desktop } from "../native";
 import { cppExportState, downloadCpp } from "../cppExport";
 import { useLogLibrary } from "../logLibrary";
-import { useRobot } from "../robot";
+import { useLiveStatus, useRobot } from "../robot";
 import type { SuiteState } from "../useSuiteProject";
 import { Badge, Button, Panel, Stat, timeAgo } from "../ui";
 import { BranchRow } from "../changes/ReviewParts";
@@ -124,7 +124,7 @@ export function OverviewPage({ s, go }: { s: SuiteState; go: (d: Destination) =>
   const warnings = s.issues.filter((i) => i.severity === "warning");
   const recent = lib.logs.filter((l) => !l.archived).slice(0, 5);
   const flagged = recent.filter((l) => l.summary?.errors).length;
-  const status = robot.live.snapshot.status;
+  const status = useLiveStatus();
   const [, refreshExport] = useState(0);
   const exportState = cppExportState(project);
   const [repo] = useRobotRepo();

@@ -151,9 +151,12 @@ function smoothPath(points: { x: number; y: number }[]) {
   return d;
 }
 
+/** The layout is redone when signalLabel changes, so the default is one function, not a new one per render. */
+const keyAsIs = (key: string) => key;
+
 export function StateGraph({
   graph: source,
-  signalLabel = (key: string) => key,
+  signalLabel = keyAsIs,
   signals,
   selected,
   active,
@@ -170,6 +173,7 @@ export function StateGraph({
   marks?: { states: Record<string, string>; edges: Record<string, string> };
   /** The machine's inputs (or project signals), for category glyphs on conditions. */
   inputs?: InputSource[];
+  /** A signal's name on the graph. Keep it the same function between renders: a new one redoes the layout. */
   signalLabel?: (key: string) => string;
   machine?: boolean;
   /** Highlighted transition, e.g. the one picked in the inspector. */
