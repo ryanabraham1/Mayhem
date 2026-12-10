@@ -13,7 +13,7 @@ import {
   Unplug,
 } from "lucide-react";
 import { desktop } from "../native";
-import { robotAddresses, useRobot } from "../robot";
+import { robotAddresses, useLive, useRobot } from "../robot";
 import { useLogLibrary } from "../logLibrary";
 import { teamSite } from "../logSync";
 import { SignalsEditor } from "../SignalsEditor";
@@ -55,9 +55,8 @@ const zeroAllowed = new Set(["minVelocity", "stopDeceleration", "stopLag"]);
 export function ConnectionPanel() {
   const robot = useRobot();
   const { live } = robot;
-  const status = live.snapshot.status;
+  const { status, error, topics } = useLive((l) => ({ status: l.status, error: l.error, topics: Object.keys(l.topics).length }));
   const [team, setTeam] = useState(String(robot.config.team));
-  const topics = Object.keys(live.snapshot.topics).length;
   return (
     <Panel title="Connection" icon={Cable} className="mx-connection">
       <div className="mx-connection-status">
@@ -114,7 +113,7 @@ export function ConnectionPanel() {
       </div>
       <p className="mx-help">
         Plug into the robot over Ethernet or USB. Live values are read-only: Mayhem never commands the robot.
-        {live.snapshot.error && <span className="is-bad"> {live.snapshot.error}</span>}
+        {error && <span className="is-bad"> {error}</span>}
       </p>
     </Panel>
   );

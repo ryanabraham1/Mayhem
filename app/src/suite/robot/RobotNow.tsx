@@ -3,7 +3,7 @@ import { BadgeCheck, GitCompare, HeartPulse, RefreshCw, RotateCcw, Rocket, Trian
 import { findAnomalies } from "../core/logquery.ts";
 import { useLogLibrary } from "../logLibrary";
 import { desktop, invoke } from "../native";
-import { useRobot } from "../robot";
+import { useLiveStatus, useRobot } from "../robot";
 import { requestCompare, useRobotRepo, useRobotStamp, type BuildStamp } from "../robotRepo";
 import { Badge, Button, Panel } from "../ui";
 
@@ -52,7 +52,7 @@ export function RobotNow({ openChanges }: { openChanges: () => void }) {
     }
   }, [robot.host, setStamp]);
   // Look as soon as the robot is reachable.
-  const connected = robot.live.snapshot.status === "connected";
+  const connected = useLiveStatus() === "connected";
   useEffect(() => {
     if (connected) void check();
   }, [connected, check]);

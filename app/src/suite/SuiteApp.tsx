@@ -16,7 +16,7 @@ import {
   FlaskConical,
 } from "lucide-react";
 import { useSuiteProject, type SuiteState } from "./useSuiteProject";
-import { RobotProvider, useRobot } from "./robot";
+import { RobotProvider, useLiveStatus, useRobot } from "./robot";
 import { samePath, useRepoProject, useRobotRepo } from "./robotRepo";
 import { LogLibraryProvider, useLogLibrary } from "./logLibrary";
 import { ProjectPicker } from "./ProjectPicker";
@@ -107,7 +107,7 @@ function WaitingCount() {
 function SidebarRobot({ go }: { go: () => void }) {
   const robot = useRobot();
   const { sync } = useLogLibrary();
-  const status = robot.live.snapshot.status;
+  const status = useLiveStatus();
   const tone = status === "connected" ? "good" : status === "disconnected" ? "neutral" : "warn";
   return (
     <button className="mx-side-robot" onClick={go} title="Robot connection and log collection">

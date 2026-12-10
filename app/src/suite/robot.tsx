@@ -6,6 +6,9 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { useStore } from "zustand";
+import { useShallow } from "zustand/react/shallow";
+import type { LiveSnapshot } from "./core/nt4.ts";
 import { useLiveRobot } from "./useLiveRobot";
 
 export interface RobotConfig {
@@ -74,3 +77,10 @@ export function useRobot() {
   if (!value) throw new Error("useRobot must be used inside RobotProvider.");
   return value;
 }
+
+/** Something from the robot's live values; redraws the caller only when it changes (compared one level deep). */
+export function useLive<T>(select: (snapshot: LiveSnapshot) => T): T {
+  return useStore(useRobot().live.values, useShallow(select));
+}
+/** The robot connection's state. */
+export const useLiveStatus = () => useLive((l) => l.status);
