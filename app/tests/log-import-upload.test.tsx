@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { analyze } from "../src/suite/core/analysis";
+import { packLog, type LogRequest } from "../src/suite/logTransfer";
 import type { StoredLog } from "../src/suite/storage";
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(async () => "/sim/match.wpilog") }));
 vi.mock("../src/suite/native", () => ({ desktop: true, invoke: vi.fn(), nativeRead: vi.fn(async () => new Uint8Array([1, 2, 3]).buffer) }));
@@ -14,8 +15,8 @@ import { SYNC_KEY, deletedSources } from "../src/suite/logSync";
 const recording = { name: "match.wpilog", duration: 2, channels: [], warnings: [] };
 class ParsedWorker {
   onmessage?: (event: { data: unknown }) => void;
-  postMessage({ id }: { id: number }) {
-    queueMicrotask(() => this.onmessage?.({ data: { id, recording, analysis: analyze(recording) } }));
+  postMessage({ id, buffer }: LogRequest) {
+    queueMicrotask(() => this.onmessage?.({ data: { id, buffer, log: packLog({ recording, analysis: analyze(recording) }).log } }));
   }
   terminate() {}
 }

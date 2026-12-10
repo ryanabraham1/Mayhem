@@ -70,6 +70,23 @@ test("imports WPILOG through its worker, persists it and replays it", async ({ p
   await expect(page.getByRole("button", { name: "Play log playback" })).toBeVisible();
 });
 
+test("replays a log on a state machine, following the state it recorded", async ({ page }) => {
+  await page.getByRole("button", { name: "State machines", exact: true }).click();
+  await page.getByRole("button", { name: /Intake state machine/ }).click();
+  const file = page.locator("label", { hasText: "Replay a log" }).locator("input");
+  // A file that isn't a log says why, and the reader still works after it.
+  await file.setInputFiles({ name: "broken.wpilog", mimeType: "application/octet-stream", buffer: Buffer.from("not a log") });
+  await expect(page.getByText("This file is not a WPILOG recording.")).toBeVisible();
+  await file.setInputFiles({ name: "practice.wpilog", mimeType: "application/octet-stream", buffer: demoLog() });
+  const status = page.locator(".mx-dock-bar.is-standalone .mx-dock-status");
+  const time = page.getByLabel("State recording time");
+  for (const [at, state] of [["1", "Idle"], ["5", "Acquiring"], ["9", "Holding"]]) {
+    await time.fill(at);
+    await expect(status).toHaveText(`State: ${state}`);
+    await expect(page.locator(".mx-state.is-active")).toContainText(state);
+  }
+});
+
 test("simulates state inputs and keeps offline setup across all pages and themes", async ({ page }) => {
   await page.getByRole("button", { name: "State machines", exact: true }).click();
   await page.getByRole("button", { name: /Intake state machine/ }).click();

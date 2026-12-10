@@ -10,9 +10,7 @@ import {
 import {
   analyze,
   parsePowerMapping,
-  type Analysis,
   type PowerMapping,
-  type Recording,
 } from "./core/analysis.ts";
 import {
   deleteLog,
@@ -28,10 +26,13 @@ import {
 import { desktop, invoke, nativeRead } from "./native";
 import { forgetSources, loadSyncConfig, teamSite, useLogSync } from "./logSync";
 import { buildOf } from "./core/review/build.ts";
+import { unpackLog, type LogReply, type LogRequest } from "./logTransfer.ts";
 
 /** Largest log read in the app (the robot download and disk limit in src-tauri/src/logs.rs match). */
 export const MAX_LOG_BYTES = 512 * 1024 * 1024;
-type Parsed = { recording: Recording; analysis: Analysis };
+type Parsed = ReturnType<typeof unpackLog>;
+/** A read log, with its file's bytes back from the log reader. */
+type Read = Parsed & { buffer: ArrayBuffer };
 
 export function summarize({ recording, analysis }: Parsed): LogSummary {
   const revision = buildOf(recording);
@@ -77,7 +78,7 @@ function useLogLibraryState({
   const requests = useRef(
     new Map<
       number,
-      { resolve: (result: Parsed) => void; reject: (error: Error) => void }
+      { resolve: (result: Read) => void; reject: (error: Error) => void }
     >(),
   );
 
@@ -91,12 +92,12 @@ function useLogLibraryState({
       type: "module",
     });
     worker.current = instance;
-    instance.onmessage = (event) => {
-      const pending = requests.current.get(event.data.id);
+    instance.onmessage = ({ data }: MessageEvent<LogReply>) => {
+      const pending = requests.current.get(data.id);
       if (!pending) return;
-      requests.current.delete(event.data.id);
-      if (event.data.error) pending.reject(new Error(event.data.error));
-      else pending.resolve(event.data);
+      requests.current.delete(data.id);
+      if ("error" in data) pending.reject(new Error(data.error));
+      else pending.resolve({ ...unpackLog(data.log), buffer: data.buffer });
     };
     instance.onerror = () => {
       for (const pending of requests.current.values())
@@ -114,31 +115,32 @@ function useLogLibraryState({
     };
   }, [notify]);
 
+  /** Reads a log. The reader takes `buffer` (it is empty afterwards); use the one in the result. */
   const parse = useCallback(
     (buffer: ArrayBuffer, name: string) =>
-      new Promise<Parsed>((resolve, reject) => {
+      new Promise<Read>((resolve, reject) => {
         if (!worker.current) {
           reject(new Error("The log reader is not ready yet."));
           return;
         }
         const id = ++sequence.current;
         requests.current.set(id, { resolve, reject });
-        const copy = buffer.slice(0);
-        worker.current.postMessage({ buffer: copy, name, id, policy }, [copy]);
+        const request: LogRequest = { id, buffer, name, policy };
+        worker.current.postMessage(request, [buffer]);
       }),
     [policy],
   );
 
   const received = useCallback(
     async (
-      buffer: ArrayBuffer,
+      file: ArrayBuffer,
       name: string,
       nativePath?: string,
       options: ReceiptOptions = {},
     ) => {
-      if (buffer.byteLength > MAX_LOG_BYTES)
+      if (file.byteLength > MAX_LOG_BYTES)
         throw new Error("Logs larger than 512 MB can't be imported yet.");
-      const result = await parse(buffer, name);
+      const { buffer, ...result } = await parse(file, name);
       const digest = await crypto.subtle.digest("SHA-256", buffer);
       const id = [...new Uint8Array(digest)]
         .map((b) => b.toString(16).padStart(2, "0"))
@@ -201,7 +203,7 @@ function useLogLibraryState({
   const open = async (log: StoredLog) => {
     setBusy(true);
     try {
-      const result = await parse(await bytesOf(log), log.name);
+      const { buffer: _, ...result } = await parse(await bytesOf(log), log.name);
       setCurrent({ ...withSavedMapping(log.id, result, policy), id: log.id });
       const summary = summarize(result);
       if (JSON.stringify(summary) !== JSON.stringify(log.summary))
