@@ -146,7 +146,7 @@ function PlacementGhost({ hover, height }: { hover: Hover; height: number }) {
 export function FieldView({
   project,
   routine,
-  pose,
+  robot,
   selected,
   tool,
   select,
@@ -159,7 +159,7 @@ export function FieldView({
   remove,
   duplicate,
   resetStart,
-  trail = [],
+  trail,
   speedPath,
   maxSpeed = 1,
   focus,
@@ -167,7 +167,8 @@ export function FieldView({
 }: {
   project: SuiteProject;
   routine: AutoRoutine;
-  pose: Pose;
+  /** Field-coordinate SVG for the robot, drawn on top (y is flipped). */
+  robot: ReactNode;
   selected: string;
   tool: FieldTool;
   select: (id: string) => void;
@@ -183,8 +184,8 @@ export function FieldView({
   duplicate: (id: string) => void;
   /** Clear the routine's own start so it follows the robot default. Omit when there is none. */
   resetStart?: () => void;
-  /** Poses already driven in the preview, drawn behind the robot. */
-  trail?: Pose[];
+  /** Field-coordinate SVG for the poses already driven, drawn when there is no `speedPath` to color. */
+  trail?: ReactNode;
   /** The whole previewed route with speed (m/s); drawn colored by speed instead of the trail. */
   speedPath?: SpeedPoint[];
   /** Speed drawn fully green. */
@@ -760,18 +761,7 @@ export function FieldView({
         })}
         {tool !== "select" && !drag && <PlacementGhost hover={hover} height={height} />}
         <SpeedRoute runs={speedRuns} height={height} />
-        {!speedRuns.length && trail.length > 1 && (
-          <polyline
-            className="mx-trail"
-            points={trail.map((p) => `${p.x},${height - p.y}`).join(" ")}
-            fill="none"
-            stroke="var(--mx-trail)"
-            strokeWidth=".09"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            pointerEvents="none"
-          />
-        )}
+        {!speedRuns.length && trail}
         {overlay}
         {stroke && (
           <g className="mx-sketch" pointerEvents="none">
@@ -797,32 +787,7 @@ export function FieldView({
             ))}
           </g>
         )}
-        <g
-          transform={`translate(${pose.x},${height - pose.y}) rotate(${(-pose.heading * 180) / Math.PI})`}
-          style={{ pointerEvents: "none" }}
-        >
-          <rect
-            x={-project.robot.length / 2}
-            y={-project.robot.width / 2}
-            width={project.robot.length}
-            height={project.robot.width}
-            rx=".1"
-            fill="var(--mx-path-soft)"
-            stroke="var(--mx-path)"
-            strokeWidth=".04"
-          />
-          <path
-            d="M-.12,-.17 L.15,0 L-.12,.17"
-            fill="none"
-            stroke="var(--mx-path)"
-            strokeWidth=".055"
-          />
-          <path
-            d={`M${project.robot.length / 2},${-project.robot.width / 2 + 0.1} V${project.robot.width / 2 - 0.1}`}
-            stroke="var(--mx-path)"
-            strokeWidth=".08"
-          />
-        </g>
+        {robot}
         {fan && (() => {
           const radius = 0.55 + 0.12 * fan.ids.length,
             cx = fan.x,

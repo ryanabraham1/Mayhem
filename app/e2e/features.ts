@@ -36,7 +36,7 @@ export const FEATURES: Feature[] = [
   { page: "Autonomous", feature: "Draw a route freehand into pass-throughs and a pose", reach: "go Autonomous; draw", proof: ["draw-path.spec.ts: draws a route freehand and turns it into pass-throughs and a pose"] },
   { page: "Autonomous", feature: "Pose controls and generated visual constraints", reach: "go Autonomous; a step", proof: ["constraints.spec.ts: keeps pose controls compact and provides generated visual constraints"] },
   { page: "Autonomous", feature: "Focus one leg of a route", reach: "go Autonomous; a leg", proof: ["legs.spec.ts: focuses one leg, ghosts the rest and fans out stacked goals"] },
-  { page: "Autonomous", feature: "Path playback: play, pause, scrub", reach: "go Autonomous; play", proof: ["path-playback.spec.ts: animates between fixed samples, pauses, scrubs and resumes without jumping"] },
+  { page: "Autonomous", feature: "Path playback: play, pause, scrub", reach: "go Autonomous; play", proof: ["path-playback.spec.ts: animates between fixed samples, pauses, scrubs and resumes without jumping", "path-playback.spec.ts: follows playback in the clock, the step list and the events"] },
   { page: "Autonomous", feature: "Field editor: pointer position, placement ghost, pan and zoom", reach: "go Autonomous; move, drag and zoom on the field", proof: ["field-editor.spec.ts: shows where the pointer is, and keeps the field under the route while panning and zooming"] },
   { page: "Autonomous", feature: "Trackpad zoom and pan on the field", reach: "go Autonomous; pinch", proof: ["trackpad.spec.ts: pinch zooms the field around the cursor and two-finger scroll pans it"] },
 

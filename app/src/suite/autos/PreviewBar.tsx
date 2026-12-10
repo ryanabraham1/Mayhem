@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   ArrowDownToLine,
   ChevronUp,
@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { PreviewInputs } from "../PreviewInputs";
 import { download } from "../storage";
+import { usePreview } from "../previewStore";
 import type { SuiteState } from "../useSuiteProject";
 import type { AutoRoutine } from "../core/model.ts";
 import { unmodeledLimits, type TraceEvent } from "../core/runtime.ts";
@@ -45,27 +46,35 @@ function timelineMarkers(routine: AutoRoutine, events: TraceEvent[]) {
 
 export function PreviewBar({ s }: { s: SuiteState }) {
   const [open, setOpen] = useState(false);
-  const { frame, routine, frames, previewMode, latest } = s;
+  const { routine, previewMode } = s;
+  // Only what the status line says: the clock and slider below follow the playhead themselves.
+  const frame = usePreview(s.preview, ({ frame }) => {
+    const action = routine.nodes.find((n) => n.id === frame.node)?.action;
+    return {
+      node: frame.node,
+      status: frame.status,
+      reached: frame.reached,
+      started: frame.time > 0,
+      waitingAction: previewMode === "routine" && !!action && frame.actions[action] !== "succeeded",
+      failure: frame.status === "failed" ? frame.events.at(-1)?.message : undefined,
+    };
+  });
   const activeNode = routine.nodes.find((n) => n.id === frame.node);
-  const waitingAction =
-    previewMode === "routine" &&
-    activeNode?.action &&
-    frame.actions[activeNode.action] !== "succeeded";
   const status =
     frame.status === "failed"
-      ? (frame.events.at(-1)?.message ?? "Preview failed")
+      ? (frame.failure ?? "Preview failed")
       : frame.status === "completed"
         ? "Preview completed"
-        : waitingAction
+        : frame.waitingAction
           ? `Waiting for ${activeNode!.action} to succeed`
           : previewMode === "routine" && frame.reached
             ? `Waiting for a condition on ${activeNode?.name}`
-            : `${s.playing ? "Running" : frame.time > 0 ? "Paused" : "Ready"} · ${activeNode?.name}`;
+            : `${s.playing ? "Running" : frame.started ? "Paused" : "Ready"} · ${activeNode?.name}`;
   const { forecast } = s;
   const runEnd = forecast.frame.time;
-  const total = Math.max(0.02, runEnd, latest.time);
+  const total = usePreview(s.preview, ({ frames }) => Math.max(0.02, runEnd, frames[frames.length - 1].time));
   // Steps where robot code limits the speed: the preview cannot show that, so say so.
-  const unmodeled = unmodeledLimits(routine, forecast.frames);
+  const unmodeled = useMemo(() => unmodeledLimits(routine, forecast.frames), [routine, forecast]);
   const estimate =
     forecast.status === "completed"
       ? unmodeled.length
@@ -80,7 +89,7 @@ export function PreviewBar({ s }: { s: SuiteState }) {
             label: `${runEnd.toFixed(0)}+ s`,
             title: `Still running after ${runEnd.toFixed(0)} s, usually waiting on an input or action. Set them under Inputs & events.`,
           };
-  const markers = timelineMarkers(routine, forecast.frame.events);
+  const markers = useMemo(() => timelineMarkers(routine, forecast.frame.events), [routine, forecast]);
   const tone =
     frame.status === "failed" ? "bad" : frame.status === "completed" ? "good" : s.playing ? "accent" : "neutral";
   return (
@@ -104,21 +113,11 @@ export function PreviewBar({ s }: { s: SuiteState }) {
           {s.playing ? <Pause size={16} /> : <Play size={16} />}
         </button>
         <code className="mx-clock" title={estimate.title}>
-          {frame.time.toFixed(2)}
+          <PreviewTime s={s} />
           <small> / {estimate.label}</small>
         </code>
         <div className="mx-timeline" style={{ position: "relative", flex: 1, minWidth: 80, display: "flex", alignItems: "center" }}>
-          <input
-            className="mx-range"
-            aria-label="Preview time"
-            type="range"
-            min="0"
-            max={total}
-            step="0.02"
-            value={Math.min(frame.time, total)}
-            style={{ width: "100%", margin: 0 }}
-            onChange={(e) => s.seek(Number(e.target.value))}
-          />
+          <PreviewSlider s={s} total={total} />
           {markers.map((m, i) => {
             const pct = Math.min(1, Math.max(0, m.time / total));
             return (
@@ -205,8 +204,8 @@ export function PreviewBar({ s }: { s: SuiteState }) {
                       routine: routine.id,
                       projectRevision: s.project.revision,
                       signals: s.signals,
-                      events: s.latest.events,
-                      frames: frames.map(
+                      events: s.preview.getState().frames.at(-1)!.events,
+                      frames: s.preview.getState().frames.map(
                         ({ events: _e, controller: _c, ...f }) => f,
                       ),
                     },
@@ -222,42 +221,80 @@ export function PreviewBar({ s }: { s: SuiteState }) {
           {previewMode === "routine" && (
             <div className="mx-dock-col is-wide">
               <h3>Simulated inputs</h3>
-              <PreviewInputs
-                routine={routine}
-                frame={frame}
-                definitions={s.project.signals}
-                signals={s.signals}
-                setSignals={s.setSignals}
-                actions={s.actions}
-                setActions={s.setActions}
-              />
+              <SimulatedInputs s={s} />
             </div>
           )}
           <div className="mx-dock-col is-wide">
-            <h3>
-              Events <Badge>{frame.events.length}</Badge>
-            </h3>
-            <div className="mx-events">
-              {frame.events.length === 0 && <p className="mx-help">Press play to run the routine.</p>}
-              {frame.events.slice(-40).map((event, i) => (
-                <button
-                  key={i}
-                  onClick={() => {
-                    s.setPlaying(false);
-                    const index = frames.findIndex((f) => f.time >= event.time);
-                    s.setCursor(Math.max(0, index));
-                    s.setSelected(event.node);
-                  }}
-                >
-                  <code>{event.time.toFixed(2)}s</code>
-                  <Dot tone={event.kind === "failure" ? "bad" : "accent"} />
-                  <span>{event.message}</span>
-                </button>
-              ))}
-            </div>
+            <PreviewEvents s={s} />
           </div>
         </div>
       )}
     </section>
+  );
+}
+
+/** The playhead's time on the clock. */
+function PreviewTime({ s }: { s: SuiteState }) {
+  return <>{usePreview(s.preview, (p) => p.frame.time).toFixed(2)}</>;
+}
+
+function PreviewSlider({ s, total }: { s: SuiteState; total: number }) {
+  const time = usePreview(s.preview, (p) => p.frame.time);
+  return (
+    <input
+      className="mx-range"
+      aria-label="Preview time"
+      type="range"
+      min="0"
+      max={total}
+      step="0.02"
+      value={Math.min(time, total)}
+      style={{ width: "100%", margin: 0 }}
+      onChange={(e) => s.seek(Number(e.target.value))}
+    />
+  );
+}
+
+function SimulatedInputs({ s }: { s: SuiteState }) {
+  const node = usePreview(s.preview, (p) => p.frame.node);
+  return (
+    <PreviewInputs
+      routine={s.routine}
+      nodeId={node}
+      definitions={s.project.signals}
+      signals={s.signals}
+      setSignals={s.setSignals}
+      actions={s.actions}
+      setActions={s.setActions}
+    />
+  );
+}
+
+function PreviewEvents({ s }: { s: SuiteState }) {
+  const events = usePreview(s.preview, (p) => p.frame.events);
+  return (
+    <>
+      <h3>
+        Events <Badge>{events.length}</Badge>
+      </h3>
+      <div className="mx-events">
+        {events.length === 0 && <p className="mx-help">Press play to run the routine.</p>}
+        {events.slice(-40).map((event, i) => (
+          <button
+            key={i}
+            onClick={() => {
+              s.setPlaying(false);
+              const index = s.preview.getState().frames.findIndex((f) => f.time >= event.time);
+              s.setCursor(Math.max(0, index));
+              s.setSelected(event.node);
+            }}
+          >
+            <code>{event.time.toFixed(2)}s</code>
+            <Dot tone={event.kind === "failure" ? "bad" : "accent"} />
+            <span>{event.message}</span>
+          </button>
+        ))}
+      </div>
+    </>
   );
 }

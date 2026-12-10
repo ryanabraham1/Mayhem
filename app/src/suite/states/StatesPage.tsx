@@ -46,6 +46,7 @@ import type { Recording } from "../core/analysis.ts";
 import { download } from "../storage";
 import { useRobot } from "../robot";
 import { MAX_LOG_BYTES } from "../logLibrary";
+import { usePreview } from "../previewStore";
 import type { SuiteState } from "../useSuiteProject";
 import {
   Badge,
@@ -179,13 +180,15 @@ export function StatesPage({ s, openAutos }: { s: SuiteState; openAutos: () => v
     );
   };
 
+  const previewSignals = usePreview(s.preview, (p) => p.frame.signals);
+  const previewNode = usePreview(s.preview, (p) => p.frame.node);
   const inputs = machine?.inputs ?? project.signals;
   let signals: Signals;
   let active: string;
   const observation = machine && recording && source === "replay" ? observedMachine(machine, recording, cursor) : null;
   if (!machine) {
-    signals = { ...s.frame.signals, ...s.signals };
-    active = s.frame.node;
+    signals = { ...previewSignals, ...s.signals };
+    active = previewNode;
   } else if (observation) {
     signals = observation.signals;
     active = observation.state ?? "";
