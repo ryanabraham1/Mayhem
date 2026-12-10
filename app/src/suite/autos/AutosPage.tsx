@@ -15,6 +15,7 @@ import {
   Undo2,
 } from "lucide-react";
 import { FieldView } from "../FieldView";
+import { PreviewRobot, PreviewTrail } from "./PreviewRobot";
 import { routineLegs } from "../core/legs.ts";
 import { resolveConstraints } from "../core/model.ts";
 import { type PlaceTool, type SuiteState } from "../useSuiteProject";
@@ -148,10 +149,6 @@ export function AutosPage({ s }: { s: SuiteState }) {
     return () => window.removeEventListener("keydown", handler);
   }, []);
 
-  const trail = useMemo(
-    () => s.frames.slice(0, s.cursor + 1).map((f) => f.pose),
-    [s.frames, s.cursor],
-  );
   // The whole forecast route, colored by speed on the field.
   const speedPath = useMemo(
     () =>
@@ -291,8 +288,8 @@ export function AutosPage({ s }: { s: SuiteState }) {
           <FieldView
             project={s.project}
             routine={s.routine}
-            pose={s.frame.pose}
-            trail={trail}
+            robot={<PreviewRobot s={s} />}
+            trail={<PreviewTrail s={s} />}
             speedPath={speedPath}
             maxSpeed={maxSpeed}
             focus={leg?.nodeIds}

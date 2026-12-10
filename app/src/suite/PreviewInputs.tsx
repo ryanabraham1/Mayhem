@@ -1,11 +1,11 @@
 import type { AutoRoutine, SignalDefinition, Signals } from "./core/model";
 import { evaluate } from "./core/model";
 import { compactCondition } from "./core/edgeLabels";
-import type { ActionStatus, Frame } from "./core/runtime";
+import type { ActionStatus } from "./core/runtime";
 
 export function PreviewInputs({
   routine,
-  frame,
+  nodeId,
   definitions,
   signals,
   setSignals,
@@ -13,14 +13,15 @@ export function PreviewInputs({
   setActions,
 }: {
   routine: AutoRoutine;
-  frame: Frame;
+  /** The step the preview is on. */
+  nodeId: string;
   definitions: SignalDefinition[];
   signals: Signals;
   setSignals: (signals: Signals) => void;
   actions: Record<string, ActionStatus>;
   setActions: (actions: Record<string, ActionStatus>) => void;
 }) {
-  const node = routine.nodes.find((node) => node.id === frame.node)!;
+  const node = routine.nodes.find((node) => node.id === nodeId)!;
   const callbacks = [
     ...new Set([...(node.during ?? []), ...(node.action ? [node.action] : [])]),
   ];
