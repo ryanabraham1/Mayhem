@@ -341,6 +341,16 @@ export function Replay3D({
     camera.position.set(-6, -6, 5);
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
+    // A still picture is not drawn again: that kept the GPU busy for as long as a replay was open.
+    // It is out of date when the models load, the camera moves, the canvas changes size or its GPU
+    // context comes back; and when the replay's time or view changes (`shown`).
+    let stale = true;
+    let shown = "";
+    const refresh = () => {
+      stale = true;
+    };
+    controls.addEventListener("change", refresh);
+    renderer.domElement.addEventListener("webglcontextrestored", refresh);
     state.current = { renderer, scene, camera, controls, rigs: {}, tracks: {}, offset: new THREE.Vector2() };
 
     (async () => {
@@ -357,6 +367,7 @@ export function Replay3D({
         if (Array.isArray(fieldConfig.position)) fieldModel.position.set(...(fieldConfig.position as [number, number, number]));
         matte(fieldModel, true, season.simLogsPieces ? season.gamePiece : undefined);
         scene.add(fieldModel);
+        refresh();
         const [before, after] = await Promise.all([logs.before ? loadTrack3D(logs.before) : undefined, logs.after ? loadTrack3D(logs.after) : undefined]);
         if (cancelled) return;
         if (!before && !after) throw new Error("These runs did not log a 3D robot pose (/RealOutputs/Sim/RobotPose).");
@@ -377,6 +388,7 @@ export function Replay3D({
           scene.add(rig.root, ...pieceMeshes(rig));
           if (rig.estimate) scene.add(rig.estimate);
           state.current!.rigs[side] = rig;
+          refresh();
         }
         // Start above the robot, looking at it from the middle of the field (never from inside a wall).
         // Where it is now, not where it spawned: opened mid-replay, or after the auto moved it to its
@@ -387,6 +399,7 @@ export function Replay3D({
         const toCenter = new THREE.Vector3(-at.x, -at.y * 0.4, 0).normalize();
         controls.target.copy(at);
         camera.position.set(at.x + toCenter.x * 3.6, at.y + toCenter.y * 3.6, 3.4);
+        refresh();
         setStatus("");
       } catch (e) {
         setStatus(String(e instanceof Error ? e.message : e));
@@ -399,7 +412,10 @@ export function Replay3D({
       const s = state.current!;
       const w = el.clientWidth,
         h = el.clientHeight;
-      if (renderer.domElement.width !== Math.floor(w * renderer.getPixelRatio()) || renderer.domElement.height !== Math.floor(h * renderer.getPixelRatio())) renderer.setSize(w, h, false);
+      if (renderer.domElement.width !== Math.floor(w * renderer.getPixelRatio()) || renderer.domElement.height !== Math.floor(h * renderer.getPixelRatio())) {
+        renderer.setSize(w, h, false);
+        stale = true;
+      }
       const t = timeRef.current;
       if (s.rigs.before && s.tracks.before) pose(s.rigs.before, s.tracks.before, t, s.offset);
       if (s.rigs.after && s.tracks.after) pose(s.rigs.after, s.tracks.after, t, s.offset);
@@ -415,6 +431,10 @@ export function Replay3D({
         followed = now;
       }
       controls.update();
+      const picture = `${t}|${viewRef.current}|${estimateRef.current}`;
+      if (!stale && picture === shown) return;
+      stale = false;
+      shown = picture;
       const side = viewRef.current === "side" && s.rigs.before && s.rigs.after;
       // Each run's own pieces and pose estimate; overlaid, only the after run's (the before
       // robot is the ghost there, and two sets of pieces in one place would read as one jumble).
