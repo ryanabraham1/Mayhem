@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Bookmark, ChevronDown, ChevronsLeft, ChevronsRight, Pause, Play, Repeat, ZoomIn } from "lucide-react";
+import { Bookmark, ChevronDown, ChevronsLeft, ChevronsRight, Lock, Pause, Play, Repeat, ZoomIn } from "lucide-react";
 import { openMenuAt } from "./Menu";
 import { formatLogTime } from "./prefs";
 import { useStudio } from "./store";
 import { matchPeriods } from "./core/match.ts";
 import { formatTime, useCanvas } from "./views/canvas";
 import { TimeReadout } from "./TimeReadout";
+import { TimelineAlerts } from "./TimelineAlerts";
 import { MOD } from "./shortcuts";
 
 const SPEEDS = [0.25, 0.5, 1, 2, 4, 8];
@@ -22,6 +23,7 @@ export function Timeline() {
   const hasSelection = useStudio((s) => !!s.selection && s.selection[1] > s.selection[0]);
   const time = useStudio((s) => s.time);
   const range = useStudio((s) => s.range);
+  const rangeLocked = useStudio((s) => s.rangeLocked);
   const periods = useMemo(() => (log ? matchPeriods(log) : []), [log]);
   const drag = useRef<{ mode: "seek" | "pending" | "pan" | "select"; t0: number; x0: number; r0: [number, number] } | null>(null);
   const { ref } = useCanvas(
@@ -232,6 +234,7 @@ export function Timeline() {
             s().setSelection(null);
           }}
         />
+        <TimelineAlerts />
       </div>
       <div className="st-transport">
         <button className="st-icon-btn" aria-label="Bookmark this moment" data-tip="Bookmark (B)" disabled={!log} onClick={() => s().addBookmark(s().time)}>
@@ -259,6 +262,16 @@ export function Timeline() {
           }
         >
           <ZoomIn size={14} aria-hidden /> Zoom <ChevronDown size={13} aria-hidden />
+        </button>
+        <button
+          className={`st-icon-btn ${rangeLocked ? "is-on" : ""}`}
+          aria-label="Lock the graphs' time range"
+          aria-pressed={rangeLocked}
+          data-tip={rangeLocked ? "The graphs' time range is locked: seeking and playback don't move it. Click to unlock." : "Lock the graphs' time range (seeking outside it, or playing past it, no longer moves it)"}
+          disabled={!log}
+          onClick={() => s().setRangeLocked(!rangeLocked)}
+        >
+          <Lock size={14} />
         </button>
       </div>
     </footer>

@@ -7,6 +7,7 @@ import { addSignalSmart, openUrl } from "./actions";
 import { moreStudioCommands } from "./moreCommands";
 import { analysisCommands } from "./analysisCommands";
 import { viewCommands } from "./viewCommands";
+import { doglogCommands } from "./doglogCommands";
 import type { HootConverter } from "./hoot";
 import type { WindowOpener } from "./popout";
 import type { VideoHost } from "./video/videoHost";
@@ -444,6 +445,6 @@ export function refusalsThrow(c: Command): Command {
 
 export function useStudioCommands(host: StudioHost) {
   useEffect(() => {
-    return registerCommands([...studioCommands(host), ...moreStudioCommands(host), ...analysisCommands({ need, resolveSignal }), ...viewCommands()].map(refusalsThrow));
+    return registerCommands([...studioCommands(host), ...moreStudioCommands(host), ...analysisCommands({ need, resolveSignal }), ...viewCommands(), ...doglogCommands({ need })].map(refusalsThrow));
   }, [host]);
 }

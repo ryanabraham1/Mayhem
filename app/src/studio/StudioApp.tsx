@@ -24,6 +24,8 @@ import { HootNotice } from "./HootNotice";
 import { formatTime } from "./views/canvas";
 import { ALT, MOD, NEW_VIEW_KEYS, useShortcuts, useShortcutCommands, type ShortcutHost } from "./shortcuts";
 import { ShortcutsHelp } from "./ShortcutsHelp";
+import { closeDashboard, reopenDashboard } from "./DashboardHistory";
+import { ComputedEditorHost } from "./ComputedEditor";
 import { popOut, setWindowOpener, useHubSync } from "./popout";
 import { setVideoHost } from "./video/videoHost";
 import "./studio.css";
@@ -125,7 +127,8 @@ function DashboardTabs({ editing, setEditing, importDashboards }: { editing: str
       { separator: true },
       ...PALETTE.slice(0, 8).map((c) => ({ label: "Color", swatch: c, checked: d.color === c, run: () => s().changeDashboard((x) => ({ ...x, color: c }), d.id) })),
       { separator: true },
-      { label: "Delete", danger: true, disabled: workspace.dashboards.length < 2, run: () => s().deleteDashboard(d.id) },
+      { label: "Reopen closed dashboard", disabled: !s().closed.length, run: reopenDashboard },
+      { label: "Delete", danger: true, disabled: workspace.dashboards.length < 2, run: () => closeDashboard(d.id) },
     ];
     openMenu(x, y, items);
   };
@@ -219,6 +222,7 @@ function DashboardTabs({ editing, setEditing, importDashboards }: { editing: str
           openMenu(e.clientX, e.clientY, [
             { label: "Empty dashboard", run: () => setEditing(useStudio.getState().newDashboard().id) },
             { label: "Built from this log", disabled: !hasLog, run: () => useStudio.getState().newDashboard(undefined, true) },
+            { label: "Reopen closed dashboard", disabled: !useStudio.getState().closed.length, run: reopenDashboard },
             { separator: true },
             { label: "Import dashboards…", run: importDashboards },
             { label: "Export all dashboards", run: () => download("mayhem-dashboards.json", JSON.stringify(useStudio.getState().workspace, null, 2)) },
@@ -660,6 +664,7 @@ export function StudioApp({ host = {}, brand, libraryExtra }: { host?: StudioHos
     >
       <MenuHost />
       <Notice />
+      <ComputedEditorHost />
       <CommandPalette open={palette} close={() => setPalette(false)} />
       {help && <ShortcutsHelp host={shortcutHost} close={() => setHelp(false)} />}
       <input ref={fileInput} type="file" accept={LOG_FILE_ACCEPT} multiple hidden aria-label="Open log file" onChange={(e) => (void open(e.target.files), (e.target.value = ""))} />
