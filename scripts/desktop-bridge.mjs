@@ -10,7 +10,7 @@ import { execFileSync } from "node:child_process";
 import { gzipSync } from "node:zlib";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { inflateRawSync } from "node:zlib";
 import { basename, delimiter, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -631,7 +631,7 @@ export function createBridge(state) {
     // 3D models: the robot repo's own (tools/sim/advantagescope), AdvantageScope's folders on this
     // computer, extra test folders and Mayhem's downloads.
     if (cmd === "ascope_assets")
-      return [...(args.repo ? [[join(args.repo, "tools/sim/advantagescope"), true]] : []), ...[...ascopeRoots(), MAYHEM_ASSETS, ...ascope.roots, ascopeCache].map((r) => [r, false])].flatMap(([root, team]) => {
+      return [...(args.repo ? [[join(args.repo, "tools/sim/advantagescope"), true]] : []), ...[...ascopeRoots(), ...ascope.roots, ascopeCache].map((r) => [r, false])].flatMap(([root, team]) => {
         try {
           return readdirSync(root).flatMap((n) => (n.endsWith(".partial") ? [] : (readAsset(join(root, n), basename(root) === "userAssets", team) ?? [])));
         } catch {
@@ -737,17 +737,18 @@ export function createBridge(state) {
     // it, else the real public file (as the desktop app gets it), so the app driver shows the real field.
     if (cmd === "ascope_fetch_field") {
       if (!/^Field3d_[A-Za-z0-9]+$/.test(args.name)) throw new Error(`${args.name} is not an AdvantageScope field asset.`);
-      if ([...ascopeRoots(), MAYHEM_ASSETS, ...ascope.roots, ascopeCache].some((r) => existsSync(join(r, args.name, "model.glb")))) return null;
+      if ([...ascopeRoots(), ...ascope.roots, ascopeCache].some((r) => existsSync(join(r, args.name, "model.glb")))) return null;
       if (ascope.offers.some((o) => o.name === args.name)) return (await handle("ascope_download", { name: args.name }), null);
       const reply = await fetch(`https://github.com/Mechanical-Advantage/AdvantageScopeAssets/releases/download/archive-v1/${args.name}.zip`);
       if (!reply.ok) throw new Error(`Could not download the field model (${args.name}): HTTP ${reply.status}`);
       const files = unzip(Buffer.from(await reply.arrayBuffer()));
-      const partial = join(MAYHEM_ASSETS, `${args.name}.partial`);
+      // Into this run's own folder (Mayhem's downloads on a real computer), so tests never see a real download.
+      const partial = join(ascopeCache, `${args.name}.partial`);
       rmSync(partial, { recursive: true, force: true });
       mkdirSync(partial, { recursive: true });
       for (const [name, bytes] of files) writeFileSync(join(partial, name), bytes);
-      rmSync(join(MAYHEM_ASSETS, args.name), { recursive: true, force: true });
-      renameSync(partial, join(MAYHEM_ASSETS, args.name));
+      rmSync(join(ascopeCache, args.name), { recursive: true, force: true });
+      renameSync(partial, join(ascopeCache, args.name));
       return null;
     }
     if (cmd === "save_replay_video") {
@@ -781,7 +782,6 @@ export function createBridge(state) {
   };
 }
 
-const MAYHEM_ASSETS = join(homedir(), ".mayhem/advantagescope-assets");
 /** The files of a flat zip (stored or deflated), as AdvantageScope publishes its assets. */
 function unzip(zip) {
   const end = zip.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
