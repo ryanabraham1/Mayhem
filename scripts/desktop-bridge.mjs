@@ -1,6 +1,7 @@
 // The desktop app's native commands (app/src-tauri), implemented in Node so the web build can run
 // every page the way the desktop app does: in the browser tests (app/e2e) and the agent's app driver
-// (scripts/app.mjs). Files, git and the sim proof are real; the robot, the team website and GitHub
+// (scripts/app.mjs). Files, git and the sim proof are real (a test repo with no Gradle wrapper gets a
+// scripted stand-in sim, scripts/fake-sim.mjs); the robot, the team website and GitHub
 // are fakes held in `state`, so nothing here reaches a real robot, website or pull request.
 //
 // Every command the app invokes must be handled here: an unknown one throws, and
@@ -9,7 +10,8 @@ import { execFileSync } from "node:child_process";
 import { gzipSync } from "node:zlib";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
+import { inflateRawSync } from "node:zlib";
 import { basename, delimiter, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gitSnapshot, reaches, readProofNotes, reviewBranches } from "./review-git.mjs";
@@ -284,10 +286,10 @@ export function createBridge(state) {
   const videoWaiting = new Map();
   let videoJobs = 0;
   let hootIds = 0;
-  const readAsset = (dir, user) => {
+  const readAsset = (dir, user, team = false) => {
     const name = basename(dir);
     if (!/^(Robot|Field3d)_/.test(name) || name.includes("_download") || !existsSync(join(dir, "config.json"))) return undefined;
-    return { kind: name.startsWith("Robot_") ? "robot" : "field", name, dir, user, config: readFileSync(join(dir, "config.json"), "utf8"), models: readdirSync(dir).filter((f) => /^model.*\.glb$/.test(f)).sort() };
+    return { kind: name.startsWith("Robot_") ? "robot" : "field", name, dir, user, config: readFileSync(join(dir, "config.json"), "utf8"), models: readdirSync(dir).filter((f) => /^model.*\.glb$/.test(f)).sort(), team };
   };
   return async function handle(cmd, args = {}) {
     // Tauri plugins.
@@ -438,9 +440,41 @@ export function createBridge(state) {
       writeFileSync(path, args.text);
       return null;
     }
-    // Sim proof: the CLI's runner (the robot's real Gradle build).
-    if (cmd === "review_sim_prepare") return (await nodeRunner(repo)).prepare(args.rev);
-    if (cmd === "review_sim_run") return (await nodeRunner(repo)).run(args.dir, args.id, args.scenario);
+    // Sim proof: the CLI's runner (the robot's real Gradle build). A test repo without a Gradle
+    // wrapper gets scripts/fake-sim.mjs instead, which plays the steps on a toy shooter.
+    if (cmd === "review_sim_prepare") {
+      if (existsSync(join(repo, "gradlew"))) return (await nodeRunner(repo)).prepare(args.rev);
+      const dir = join(state.dataDir, "fake-sim", String(args.rev).replace(/[^\w.-]/g, "_"));
+      mkdirSync(dir, { recursive: true });
+      return { dir, cached: false };
+    }
+    if (cmd === "review_sim_run") {
+      if (existsSync(join(repo, "gradlew"))) return (await nodeRunner(repo)).run(args.dir, args.id, args.scenario);
+      const { fakeRun } = await import("./fake-sim.mjs");
+      const out = join(args.dir, args.id);
+      mkdirSync(out, { recursive: true });
+      const { log, result } = fakeRun(JSON.parse(args.scenario));
+      writeFileSync(join(out, "run.wpilog"), log);
+      return { log: join(out, "run.wpilog"), result, ok: true, output: "" };
+    }
+    // Live sim (review_sim.rs sim_session_*): the same probe session the CLI drives, on a real build.
+    if (cmd === "sim_session_start") {
+      if (!existsSync(join(repo, "gradlew"))) throw new Error("The test app's toy robot (no Gradle build) has no live sim: open a real robot repo to drive one.");
+      const session = await (await import("./review-sim.mjs")).openSession(args.dir, { alliance: args.alliance, field: args.field });
+      (state.sessions ??= new Map()).set(session.id, session);
+      return { id: session.id, folder: session.dir, state: JSON.stringify(session.first) };
+    }
+    if (cmd === "sim_session_send") {
+      const session = state.sessions?.get(args.id);
+      if (!session) throw new Error("That live sim has stopped.");
+      return JSON.stringify(await session.request(JSON.parse(args.request)));
+    }
+    if (cmd === "sim_session_stop") {
+      const session = state.sessions?.get(args.id);
+      state.sessions?.delete(args.id);
+      const done = session ? await session.stop() : {};
+      return { log: done.log ?? null, result: done.result ? JSON.stringify(done.result) : null };
+    }
     // GitHub (github.rs): no pull request unless one is faked; merges and main updates are recorded, not done.
     if (cmd === "review_pr")
       return { kind: "found", prs: state.prs ?? [], repo: { nameWithOwner: "team/robot", mergeCommitAllowed: true, squashMergeAllowed: true, rebaseMergeAllowed: true, viewerDefaultMergeMethod: "MERGE" } };
@@ -594,11 +628,12 @@ export function createBridge(state) {
       copyFileSync(log.path, target);
       return target;
     }
-    // 3D models: AdvantageScope's folders on this computer, extra test folders and Mayhem's downloads.
+    // 3D models: the robot repo's own (tools/sim/advantagescope), AdvantageScope's folders on this
+    // computer, extra test folders and Mayhem's downloads.
     if (cmd === "ascope_assets")
-      return [...ascopeRoots(), ...ascope.roots, ascopeCache].flatMap((root) => {
+      return [...(args.repo ? [[join(args.repo, "tools/sim/advantagescope"), true]] : []), ...[...ascopeRoots(), MAYHEM_ASSETS, ...ascope.roots, ascopeCache].map((r) => [r, false])].flatMap(([root, team]) => {
         try {
-          return readdirSync(root).flatMap((n) => readAsset(join(root, n), basename(root) === "userAssets") ?? []);
+          return readdirSync(root).flatMap((n) => (n.endsWith(".partial") ? [] : (readAsset(join(root, n), basename(root) === "userAssets", team) ?? [])));
         } catch {
           return [];
         }
@@ -698,6 +733,23 @@ export function createBridge(state) {
       windows.push({ label: args.options?.label, url: args.options?.url, title: args.options?.title });
       return null;
     }
+    // A season's field for the Changes and Robot pages' 3D views: from the fake release when it offers
+    // it, else the real public file (as the desktop app gets it), so the app driver shows the real field.
+    if (cmd === "ascope_fetch_field") {
+      if (!/^Field3d_[A-Za-z0-9]+$/.test(args.name)) throw new Error(`${args.name} is not an AdvantageScope field asset.`);
+      if ([...ascopeRoots(), MAYHEM_ASSETS, ...ascope.roots, ascopeCache].some((r) => existsSync(join(r, args.name, "model.glb")))) return null;
+      if (ascope.offers.some((o) => o.name === args.name)) return (await handle("ascope_download", { name: args.name }), null);
+      const reply = await fetch(`https://github.com/Mechanical-Advantage/AdvantageScopeAssets/releases/download/archive-v1/${args.name}.zip`);
+      if (!reply.ok) throw new Error(`Could not download the field model (${args.name}): HTTP ${reply.status}`);
+      const files = unzip(Buffer.from(await reply.arrayBuffer()));
+      const partial = join(MAYHEM_ASSETS, `${args.name}.partial`);
+      rmSync(partial, { recursive: true, force: true });
+      mkdirSync(partial, { recursive: true });
+      for (const [name, bytes] of files) writeFileSync(join(partial, name), bytes);
+      rmSync(join(MAYHEM_ASSETS, args.name), { recursive: true, force: true });
+      renameSync(partial, join(MAYHEM_ASSETS, args.name));
+      return null;
+    }
     if (cmd === "save_replay_video") {
       writeFileSync(args.path, Buffer.from(args.bytes));
       return null;
@@ -727,6 +779,25 @@ export function createBridge(state) {
     }
     throw new Error(`The test app has no fake for the desktop command "${cmd}". Add it to scripts/desktop-bridge.mjs.`);
   };
+}
+
+const MAYHEM_ASSETS = join(homedir(), ".mayhem/advantagescope-assets");
+/** The files of a flat zip (stored or deflated), as AdvantageScope publishes its assets. */
+function unzip(zip) {
+  const end = zip.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  if (end < 0) throw new Error("The downloaded asset is not a valid zip file.");
+  const files = [];
+  for (let i = 0, at = zip.readUInt32LE(end + 16); i < zip.readUInt16LE(end + 10); i++) {
+    const [method, packed, nameLength, local] = [zip.readUInt16LE(at + 10), zip.readUInt32LE(at + 20), zip.readUInt16LE(at + 28), zip.readUInt32LE(at + 42)];
+    const name = zip.toString("utf8", at + 46, at + 46 + nameLength);
+    at += 46 + nameLength + zip.readUInt16LE(at + 30) + zip.readUInt16LE(at + 32);
+    if (name.endsWith("/")) continue;
+    if (/[\\/]/.test(name) || name.startsWith(".")) throw new Error(`The downloaded asset has an unexpected file: ${name}`);
+    const start = local + 30 + zip.readUInt16LE(local + 26) + zip.readUInt16LE(local + 28);
+    const data = zip.subarray(start, start + packed);
+    files.push([name, method === 8 ? inflateRawSync(data) : data]);
+  }
+  return files;
 }
 
 /**

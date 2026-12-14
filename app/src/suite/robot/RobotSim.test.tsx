@@ -21,8 +21,17 @@ beforeEach(() => {
 });
 
 describe("Robot → Simulation", () => {
+  it("drives live by default: Start builds the code on this computer and shows why it could not", async () => {
+    render(<RobotSim />);
+    fireEvent.click(await screen.findByRole("button", { name: "Start" }));
+    expect(await screen.findByText(/build failed: missing gradlew/)).toBeTruthy();
+    expect(calls.filter((c) => c.name === "review_sim_prepare")).toEqual([{ name: "review_sim_prepare", args: expect.objectContaining({ repo: "/robot", rev: WORKTREE }) }]);
+    expect(calls.some((c) => c.name === "sim_session_start")).toBe(false);
+  });
+
   it("builds only the code on this computer, with nothing to compare against", async () => {
     render(<RobotSim />);
+    fireEvent.click(await screen.findByRole("button", { name: "Scenarios" }));
     fireEvent.click(await screen.findByRole("button", { name: "Run simulation" }));
     expect(await screen.findByText(/build failed: missing gradlew/)).toBeTruthy();
     const builds = calls.filter((c) => c.name === "review_sim_prepare");

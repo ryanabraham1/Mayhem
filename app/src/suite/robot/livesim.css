@@ -1,0 +1,679 @@
+/* Simulation page. Drive live: a large view of the field (3D by default) with the robot's
+   controls floating on it, and a pane of controls beside it. */
+.mx-sim {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.mx-sim > .mx-page-head {
+  align-items: center;
+}
+.mx-sim .mx-page-title {
+  flex: 0 0 auto;
+  min-width: 0;
+}
+.mx-sim .mx-page-title h1 {
+  font-size: 19px;
+}
+.mx-sim > .mx-page-head .mx-page-actions {
+  margin-left: auto;
+}
+.mx-live-time {
+  font-family: var(--mx-mono);
+  font-variant-numeric: tabular-nums;
+}
+.mx-live-num {
+  font-variant-numeric: tabular-nums;
+  font-weight: 560;
+  min-width: 44px;
+}
+.mx-live-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--mx-muted);
+}
+.mx-live-hint code {
+  font: 11px var(--mx-mono);
+  overflow-wrap: anywhere;
+}
+
+/* Before it starts. */
+.mx-live-start {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
+}
+.mx-live-start .mx-empty {
+  margin: 0;
+}
+.mx-live-failure {
+  width: min(760px, 100%);
+}
+.mx-live-failure pre {
+  margin: 0;
+  max-height: 240px;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+
+/* Running: two panes with a small gutter. */
+.mx-live-ws {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 10px;
+  padding: 0 16px 16px;
+}
+.mx-live-ws.is-wide {
+  grid-template-columns: minmax(0, 1fr);
+}
+.mx-live-pane {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--mx-surface);
+  border: 1px solid var(--mx-line);
+  border-radius: var(--mx-r-lg);
+  overflow: hidden;
+}
+.mx-live-pane-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 6px 8px 6px 14px;
+  border-bottom: 1px solid var(--mx-line);
+  color: var(--mx-accent-ink);
+}
+.mx-live-pane-head h2 {
+  margin: 0;
+  flex: none;
+  padding-right: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--mx-ink);
+}
+.mx-live-pane-actions {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.mx-live-pane-actions .mx-segmented button {
+  height: 24px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+.mx-live-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* The view, with the dock and the controller card floating on it. */
+.mx-live-viewport {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  background: var(--mx-sunken);
+}
+.mx-live-2d {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  /* The field takes the largest size that fits, at its own shape (LiveField). */
+  container-type: size;
+}
+.mx-live-field {
+  display: block;
+  height: auto;
+  background: var(--mx-surface);
+  border: 1px solid var(--mx-line);
+  border-radius: var(--mx-r-md);
+}
+.mx-live-3d {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  background: #15161b;
+}
+.mx-live-3d canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.mx-live-3d-status {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  font-size: 13px;
+  color: var(--mx-muted);
+  text-align: center;
+}
+.mx-live-3d .mx-live-3d-status {
+  color: #a9adb8;
+}
+.mx-live-3d-slow {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 8px 8px 14px;
+  border-radius: var(--mx-r-lg);
+  background: var(--mx-surface);
+  box-shadow: var(--mx-shadow-float);
+  font-size: 12.5px;
+  color: var(--mx-ink-2);
+  white-space: nowrap;
+}
+/* The robot close-up: the canvas draws the robot inside this frame. */
+.mx-live-inset {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: clamp(180px, 26%, 300px);
+  aspect-ratio: 4 / 3;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: var(--mx-r-md);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+}
+.mx-live-inset > * {
+  pointer-events: auto;
+}
+.mx-live-inset-label {
+  position: absolute;
+  top: 8px;
+  left: 10px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: rgba(255, 255, 255, 0.82);
+}
+.mx-live-inset .mx-segmented {
+  position: absolute;
+  bottom: 6px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 2px;
+  background: rgba(10, 10, 14, 0.55);
+  backdrop-filter: blur(6px);
+}
+.mx-live-inset .mx-segmented button {
+  height: 20px;
+  padding: 0 8px;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.75);
+}
+.mx-live-inset .mx-segmented button.is-active {
+  background: rgba(255, 255, 255, 0.92);
+  color: #15161b;
+  box-shadow: none;
+}
+.mx-live-3d-note {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  max-width: 260px;
+  padding: 6px 9px;
+  border-radius: var(--mx-r-sm);
+  background: rgba(10, 10, 14, 0.55);
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+/* The robot's mode, auto and clock, in the view's title bar. */
+.mx-live-dock {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: auto;
+  white-space: nowrap;
+}
+.mx-live-padcard {
+  position: absolute;
+  background: var(--mx-surface);
+  border: 1px solid var(--mx-line);
+  border-radius: var(--mx-r-lg);
+  box-shadow: var(--mx-shadow-float);
+}
+.mx-live-clock {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  cursor: default;
+}
+.mx-live-speed {
+  color: var(--mx-muted);
+  min-width: 34px;
+}
+.mx-live-led {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--mx-good);
+}
+.mx-live-led.is-warn {
+  background: var(--mx-warn);
+}
+.mx-app .mx-live-auto {
+  flex: 0 1 220px;
+  min-width: 90px;
+  height: 28px;
+  text-overflow: ellipsis;
+}
+.mx-live-pane-head .mx-icon-btn {
+  width: 28px;
+  height: 28px;
+}
+.mx-live-flag {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--mx-bad);
+  padding: 0 4px;
+}
+.mx-live-padcard {
+  left: 14px;
+  bottom: 14px;
+  padding: 8px 10px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.mx-live-padcard-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 11.5px;
+  font-weight: 560;
+  color: var(--mx-ink-2);
+}
+.mx-live-padcard-head > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 200px;
+}
+.mx-live-keys-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--mx-line);
+  border-radius: var(--mx-r-sm);
+  background: var(--mx-surface);
+  font-size: 11.5px;
+  color: var(--mx-ink-2);
+  cursor: pointer;
+}
+.mx-live-keys-toggle[aria-expanded="true"] {
+  background: var(--mx-accent-soft);
+  border-color: var(--mx-accent-line);
+  color: var(--mx-accent-ink);
+}
+.mx-live-pad {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.mx-live-pad-name {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+.mx-live-pad-body {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.mx-live-stick {
+  width: 32px;
+  height: 32px;
+  flex: none;
+}
+.mx-live-stick circle {
+  fill: var(--mx-surface-2);
+  stroke: var(--mx-line-strong);
+  stroke-width: 0.08;
+}
+.mx-live-stick circle.is-knob {
+  fill: var(--mx-accent);
+  stroke: none;
+}
+.mx-live-buttons {
+  display: grid;
+  grid-template-columns: repeat(7, 24px);
+  gap: 3px;
+}
+.mx-live-buttons span {
+  height: 14px;
+  display: grid;
+  place-items: center;
+  font: 500 9.5px var(--mx-font);
+  border-radius: 4px;
+  background: var(--mx-surface-2);
+  color: var(--mx-muted);
+}
+.mx-live-buttons span.is-on {
+  background: var(--mx-accent);
+  color: var(--mx-surface);
+}
+.mx-live-keys {
+  display: grid;
+  grid-template-columns: max-content max-content;
+  gap: 5px 16px;
+  margin: 2px 0 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--mx-line);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+.mx-live-keys div {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.mx-live-keys dd {
+  margin: 0;
+  color: var(--mx-muted);
+}
+.mx-app .mx-live-keys kbd {
+  font: 500 10.5px var(--mx-font);
+  padding: 0 5px;
+  border: 1px solid var(--mx-line-strong);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  background: var(--mx-surface);
+  color: var(--mx-ink-2);
+}
+
+/* The controls pane: sections divided by hairlines. */
+.mx-live-section {
+  padding: 14px 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.mx-live-section + .mx-live-section {
+  border-top: 1px solid var(--mx-line);
+}
+.mx-live-section > header {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--mx-muted);
+}
+.mx-live-section h3 {
+  margin: 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--mx-muted);
+}
+.mx-live-aside {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--mx-faint);
+}
+.mx-live-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.mx-live-row.is-end {
+  align-items: flex-end;
+  flex-wrap: nowrap;
+}
+.mx-live-row.is-between {
+  justify-content: space-between;
+}
+.mx-live-row > .mx-field {
+  flex: 1 1 0;
+}
+.mx-live-row .mx-segmented button {
+  height: 26px;
+  padding: 0 10px;
+  font-size: 12.5px;
+}
+.mx-live-machines {
+  display: grid;
+  gap: 12px;
+}
+.mx-live-machine-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 13px;
+  font-weight: 560;
+}
+.mx-live-machine-head > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mx-live-machine-head code {
+  flex: none;
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font: 500 11px var(--mx-mono);
+  color: var(--mx-accent-ink);
+}
+.mx-live-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.mx-live-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  height: 24px;
+  padding: 0 8px;
+  font: 500 11px var(--mx-font);
+  border-radius: var(--mx-r-sm);
+  border: 1px solid var(--mx-line);
+  background: var(--mx-surface);
+  color: var(--mx-ink-2);
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mx-live-chip:hover {
+  border-color: var(--mx-accent-line);
+  color: var(--mx-accent-ink);
+}
+.mx-live-chip.is-on {
+  background: var(--mx-accent-soft);
+  border-color: var(--mx-accent-line);
+  color: var(--mx-accent-ink);
+}
+.mx-live-buttongrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+.mx-live-padbtn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--mx-line);
+  border-radius: var(--mx-r-sm);
+  background: var(--mx-surface);
+  color: var(--mx-ink-2);
+  font: 12px var(--mx-font);
+  text-align: left;
+  cursor: pointer;
+}
+.mx-live-padbtn strong {
+  flex: none;
+  min-width: 34px;
+  font-weight: 600;
+  color: var(--mx-ink);
+}
+.mx-live-padbtn span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mx-live-padbtn.is-unused span {
+  color: var(--mx-faint);
+}
+.mx-live-padbtn:hover {
+  border-color: var(--mx-accent-line);
+}
+.mx-live-padbtn.is-on {
+  background: var(--mx-accent-soft);
+  border-color: var(--mx-accent-line);
+  color: var(--mx-accent-ink);
+}
+.mx-live-held {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--mx-muted);
+}
+.mx-app .mx-live-find {
+  height: 30px;
+  font-size: 12.5px;
+}
+.mx-live-device {
+  border: 1px solid var(--mx-line);
+  border-radius: var(--mx-r-md);
+  font-size: 12px;
+}
+.mx-live-device summary {
+  padding: 7px 10px;
+  font-weight: 560;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.mx-live-device[open] summary {
+  border-bottom: 1px solid var(--mx-line);
+}
+.mx-live-device[open] {
+  padding-bottom: 6px;
+}
+.mx-live-device-value {
+  padding: 4px 10px 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 110px;
+  align-items: center;
+  gap: 8px;
+  color: var(--mx-ink-2);
+}
+.mx-live-device-value > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mx-live-device-value code {
+  font: 11px var(--mx-mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mx-app .mx-live-device-value input {
+  height: 26px;
+  font: 11px var(--mx-mono);
+}
+.mx-live-events {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 220px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--mx-ink-2);
+}
+.mx-live-events li {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.mx-live-events li .mx-live-time {
+  color: var(--mx-faint);
+  text-align: right;
+}
+.mx-live-events li.is-good {
+  color: var(--mx-good);
+}
+.mx-live-events li.is-bad {
+  color: var(--mx-bad);
+}
+.mx-live-events li.is-warn {
+  color: var(--mx-warn);
+}
+
+@media (max-width: 1400px) {
+  .mx-live-ws {
+    grid-template-columns: minmax(0, 1fr) 300px;
+  }
+}
+/* Narrow windows: the view above the controls, the page scrolls. */
+@media (max-width: 1240px) {
+  .mx-live-ws {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(420px, 62vh) auto;
+    overflow-y: auto;
+  }
+  .mx-live-inspector .mx-live-scroll {
+    overflow: visible;
+  }
+  .mx-live-auto {
+    max-width: 140px;
+  }
+}
+@media (max-width: 760px) {
+  .mx-live-padcard {
+    display: none;
+  }
+}

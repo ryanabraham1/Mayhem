@@ -1,32 +1,35 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { FlaskConical, FolderGit2, TriangleAlert } from "lucide-react";
-import { buildReport, WORKTREE, type Snapshot } from "../core/review/report.ts";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { FlaskConical, FolderGit2, Gamepad2, TriangleAlert } from "lucide-react";
+import { readProject } from "../core/review/autos.ts";
+import { parseMachineSpecs } from "../core/review/machines.ts";
+import { buildReport, MACHINES_FILE, projectFile, WORKTREE, type Snapshot } from "../core/review/report.ts";
+import { seasonOf } from "../core/seasons.ts";
 import { SimProofView } from "../changes/SimProofView";
 import { useSimProof } from "../changes/useSimProof";
 import { desktop, invoke } from "../native";
 import { chooseRepo, useRobotRepo } from "../robotRepo";
-import { Button, EmptyState, PageHeader } from "../ui";
+import { Button, EmptyState, PageHeader, Segmented } from "../ui";
+import { LiveActions, LiveBody } from "./LiveSim";
+import { useLiveSim } from "./useLiveSim";
 import "../changes/changes.css";
 
 /** The Simulation page: the sim run on its own, outside any comparison. */
 export function SimulationPage() {
-  return (
-    <div className="mx-page-scroll">
-      <PageHeader title="Simulation" />
-      <RobotSim />
-    </div>
-  );
+  return <RobotSim />;
 }
 
 /**
  * The robot code on this computer run in its own simulation, with nothing to compare against:
- * every auto driven on the field, every button, the team's scenarios and their checks.
+ * driven live, or every auto on the field, every button, the team's scenarios and their checks.
  */
 export function RobotSim() {
   const [repo, setRepo] = useRobotRepo();
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [error, setError] = useState<string>();
   const sim = useSimProof(repo, WORKTREE);
+  const [tab, setTab] = useState<"live" | "scenarios">("live");
+  // Owned here, so the live sim keeps running on the Scenarios tab (but only drives on its own).
+  const live = useLiveSim(repo, tab === "live");
 
   const load = useCallback(async () => {
     if (!desktop || !repo) return undefined;
@@ -47,6 +50,11 @@ export function RobotSim() {
 
   // The view's facts about the code (its autos, the field) come from the same snapshot, compared with itself.
   const report = useMemo(() => (snapshot ? buildReport(snapshot, snapshot) : undefined), [snapshot]);
+  const machines = useMemo(() => parseMachineSpecs(snapshot?.files[MACHINES_FILE]).machines, [snapshot]);
+  const autos = useMemo(() => {
+    const file = snapshot && projectFile(snapshot.files);
+    return file ? (readProject(snapshot.files[file]).project?.routines ?? []).map((r) => r.name) : [];
+  }, [snapshot]);
   const source = {
     sim: {
       ...sim,
@@ -59,29 +67,51 @@ export function RobotSim() {
     snapshots: snapshot ? { after: snapshot } : undefined,
   };
 
+  const tabs = (
+    <Segmented
+      label="Simulation view"
+      value={tab}
+      onChange={setTab}
+      options={[
+        { value: "live", label: "Drive live", icon: Gamepad2 },
+        { value: "scenarios", label: "Scenarios", icon: FlaskConical },
+      ]}
+    />
+  );
+  let body: ReactNode;
   if (!desktop)
-    return (
+    body = (
       <EmptyState icon={FlaskConical} title="Simulation needs the desktop app">
         You can also run <code>mayhem.mjs sim</code> from the command line.
       </EmptyState>
     );
-  if (!repo)
-    return (
+  else if (!repo)
+    body = (
       <EmptyState
         icon={FlaskConical}
         title="Choose the robot code folder"
         action={<Button variant="primary" icon={FolderGit2} onClick={() => void chooseRepo(setRepo)}>Choose robot code folder</Button>}
       >
-        Runs every auto, every controller button and the team's scenarios in the robot's own simulation.
+        Drive the robot code live, or run every auto, button and scenario in its own simulation.
       </EmptyState>
     );
-  if (error)
-    return (
+  else if (error)
+    body = (
       <div className="mx-callout is-bad" role="alert">
         <TriangleAlert size={16} />
         <pre>{error}</pre>
       </div>
     );
-  if (!report) return <p className="mx-help">Reading the robot code…</p>;
-  return <SimProofView report={report} review={source} />;
+  else if (!report) body = <p className="mx-help">Reading the robot code…</p>;
+  else if (tab === "live") body = <LiveBody live={live} machines={machines} autos={autos} season={seasonOf(report.field)} />;
+  else body = <SimProofView report={report} review={source} />;
+  const workspace = tab === "live" && !!report && desktop && !!repo && !error;
+  return (
+    <div className="mx-sim">
+      <PageHeader title="Simulation" actions={tab === "live" ? <LiveActions live={live} /> : undefined}>
+        {desktop && repo && tabs}
+      </PageHeader>
+      {workspace ? body : <div className="mx-page-scroll">{body}</div>}
+    </div>
+  );
 }

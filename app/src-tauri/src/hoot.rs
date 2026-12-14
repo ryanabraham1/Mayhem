@@ -102,7 +102,7 @@ pub fn platform() -> Option<&'static str> {
 
 /// Compares dotted version numbers numerically ("26.10.0" > "26.9.1").
 fn compare_versions(a: &str, b: &str) -> std::cmp::Ordering {
-    let parts = |v: &str| v.split(|c: char| c == '.' || c == '-').map(|p| p.parse::<u64>().unwrap_or(0)).collect::<Vec<_>>();
+    let parts = |v: &str| v.split(['.', '-']).map(|p| p.parse::<u64>().unwrap_or(0)).collect::<Vec<_>>();
     let (a, b) = (parts(a), parts(b));
     for i in 0..a.len().max(b.len()) {
         let ord = a.get(i).unwrap_or(&0).cmp(b.get(i).unwrap_or(&0));

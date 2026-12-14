@@ -710,6 +710,8 @@ pub struct Uploaded {
     stored_size: u64,
     already_uploaded: bool,
 }
+// A Tauri command's arguments are the fields of the object the app sends.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn upload_team_log(
     app: tauri::AppHandle,

@@ -7,7 +7,7 @@
 //   node scripts/app.mjs click "Open project file"     a button, tab, link, option… by its name
 //   node scripts/app.mjs fill "Team number" 3256       a field by its label
 //   node scripts/app.mjs select "Season" "REEFSCAPE 2025"
-//   node scripts/app.mjs press Escape
+//   node scripts/app.mjs press Escape [--hold <s>]          a key; --hold keeps it down (w+e: several at once)
 //   node scripts/app.mjs see ["<text>"]                what's on screen (accessibility tree)
 //   node scripts/app.mjs screenshot [file.png]         a picture of the window (read the PNG)
 //   node scripts/app.mjs wait "<text>" [--gone]        until a text appears (or goes away)
@@ -15,12 +15,14 @@
 //   node scripts/app.mjs answer "<button>"             the button the next confirm dialog clicks
 //   node scripts/app.mjs robot stamp|logs <value>      fake robot: build stamp JSON, or a folder of .wpilog files
 //   node scripts/app.mjs calls                         what the app asked the computer to do (deploys, opens, merges…)
+//   node scripts/app.mjs size 1100 [800]              resize the window (to check narrow layouts)
 //   node scripts/app.mjs reload | stop
 //
 // It runs the app's Vite dev server (so code edits show up without a restart) in a headless
 // Chromium with the desktop backend faked by scripts/desktop-bridge.mjs: files and git are real,
 // the robot, the team website and GitHub are fakes, so nothing reaches a real robot or PR.
-// Without --repo it makes a throwaway robot repo with the example project.
+// Without --repo it makes a throwaway robot repo with the example project. One driver runs per
+// computer; to run another beside it, set MAYHEM_APP_DRIVER=<folder> and pass --port.
 import "./suite-imports.mjs";
 import { spawn, execFileSync } from "node:child_process";
 import { createServer } from "node:http";
@@ -32,8 +34,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const APP = join(ROOT, "app");
-// MAYHEM_APP_HOME gives a second checkout (another worktree or agent) its own driver.
-const HOME = process.env.MAYHEM_APP_HOME ? resolve(process.env.MAYHEM_APP_HOME) : join(homedir(), ".mayhem", "app-driver");
+// One driver per folder: agents working side by side each set their own (and a --port).
+const HOME = process.env.MAYHEM_APP_DRIVER ? resolve(process.env.MAYHEM_APP_DRIVER) : join(homedir(), ".mayhem", "app-driver");
 const STATE = join(HOME, "state.json");
 const PAGES = ["Overview", "Changes", "Autonomous", "State machines", "Simulation", "Logs", "Studio", "Robot", "Settings"];
 
@@ -80,7 +82,10 @@ async function daemon(options) {
   const repo = options.repo ? resolve(options.repo) : fixtureRepo();
   const state = bridgeState(repo, join(HOME, "data"));
   if (options.robotLogs) state.robot.logs = resolve(options.robotLogs);
-  const browser = await chromium.launch();
+  // Draw with this computer's GPU (a laptop's built-in one counts), as the desktop app's window
+  // does; Chromium's default headless browser draws 3D in software, far slower than any laptop.
+  const gpu = { channel: "chromium", args: ["--enable-gpu", "--ignore-gpu-blocklist", ...(process.platform === "linux" ? ["--use-angle=gl-egl"] : [])] };
+  const browser = await chromium.launch(gpu).catch(() => chromium.launch());
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: url });
   const page = await context.newPage();
@@ -158,9 +163,17 @@ async function daemon(options) {
       await (await field(label)).click();
       return `Toggled “${label}”.`;
     },
-    async press([key]) {
-      await page.keyboard.press(key);
-      return `Pressed ${key}.`;
+    async press([key], flags) {
+      if (flags.hold === undefined) {
+        await page.keyboard.press(key);
+        return `Pressed ${key}.`;
+      }
+      // Held down, like a driver holding W to drive (keys joined with + are held together).
+      const keys = String(key).split("+");
+      for (const k of keys) await page.keyboard.down(k);
+      await page.waitForTimeout(Number(flags.hold) * 1000);
+      for (const k of keys.reverse()) await page.keyboard.up(k);
+      return `Held ${key} for ${flags.hold} s.`;
     },
     async see([within]) {
       let scope = page.locator("body");
@@ -200,6 +213,12 @@ async function daemon(options) {
     },
     async calls() {
       return JSON.stringify({ deploys: state.robot.deploys, opened: state.opened, merges: state.merges, mainUpdates: state.mainUpdates, pulls: state.pulls, teamLibrary: state.team.map((l) => l.name) }, null, 2);
+    },
+    async size([width, height]) {
+      const [w, h] = [Number(width), Number(height ?? 900)];
+      if (!(w >= 320 && h >= 320)) throw new Error("size <width> [height]: the window's size in pixels (1440 900 by default)");
+      await page.setViewportSize({ width: w, height: h });
+      return `The window is ${w} × ${h}.`;
     },
     async reload() {
       await page.reload();
@@ -253,7 +272,7 @@ function parse(argv) {
     if (argv[i].startsWith("--")) {
       const key = argv[i].slice(2);
       const next = argv[i + 1];
-      flags[key.replace(/-(\w)/g, (_, c) => c.toUpperCase())] = next && !next.startsWith("--") && ["repo", "project", "robot-logs", "nth", "timeout", "port"].includes(key) ? (i++, next) : true;
+      flags[key.replace(/-(\w)/g, (_, c) => c.toUpperCase())] = next && !next.startsWith("--") && ["repo", "project", "robot-logs", "nth", "timeout", "port", "hold"].includes(key) ? (i++, next) : true;
     } else args.push(argv[i]);
   }
   return { args, flags };

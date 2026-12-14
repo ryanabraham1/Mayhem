@@ -5,9 +5,13 @@
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{
+    collections::HashMap,
     fs,
+    io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Child, ChildStdin, Command, Stdio},
+    sync::{mpsc, Arc, Mutex, OnceLock},
+    time::{Duration, Instant},
 };
 
 const WORKTREE: &str = "WORKTREE";
@@ -144,6 +148,26 @@ impl Drop for DirLock {
     }
 }
 
+/// Compilers to run at once: each robot-code compile takes about 0.5–1 GB, so one per core can run
+/// a 16-core, 12 GB computer out of memory. Keeps 1.5 GB of RAM per compiler (scripts/review-sim.mjs
+/// does the same).
+fn build_workers(memory_bytes: u64, cores: usize) -> usize {
+    ((memory_bytes as f64 / 1.5e9).floor() as usize).clamp(1, cores.max(1))
+}
+
+/// Total RAM, when the system says.
+fn total_memory() -> Option<u64> {
+    if let Ok(text) = fs::read_to_string("/proc/meminfo") {
+        let kb = text.lines().find(|l| l.starts_with("MemTotal:"))?.split_whitespace().nth(1)?.parse::<u64>().ok()?;
+        return Some(kb * 1024);
+    }
+    if cfg!(target_os = "macos") {
+        let out = Command::new("sysctl").args(["-n", "hw.memsize"]).output().ok()?;
+        return String::from_utf8_lossy(&out.stdout).trim().parse().ok();
+    }
+    None
+}
+
 /// Builds the probe test program in `src`; returns the last lines of Gradle's output.
 fn gradle_build(src: &Path, sha: &str) -> Result<String, String> {
     let (task_platform, _) = platform();
@@ -158,6 +182,10 @@ fn gradle_build(src: &Path, sha: &str) -> Result<String, String> {
         cmd.current_dir(src).arg(&task).arg("-q").env("MAYHEM_BUILD_SHA", sha).env("MAYHEM_BUILD_BRANCH", "sim proof");
         if offline {
             cmd.arg("--offline");
+        }
+        if let Some(memory) = total_memory() {
+            let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
+            cmd.arg(format!("--max-workers={}", build_workers(memory, cores)));
         }
         if let Some(java) = java_home() {
             cmd.env("JAVA_HOME", java);
@@ -339,6 +367,11 @@ pub struct Run {
     output: String,
 }
 
+/// A build folder `review_sim_prepare` made: inside ~/.mayhem/review-sim, with no `..` to climb out.
+fn is_sim_dir(dir: &Path) -> bool {
+    dir.starts_with(home().join(".mayhem/review-sim")) && !dir.components().any(|c| matches!(c, std::path::Component::ParentDir))
+}
+
 #[tauri::command]
 pub async fn review_sim_run(dir: String, id: String, scenario: String) -> Result<Run, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -346,7 +379,7 @@ pub async fn review_sim_run(dir: String, id: String, scenario: String) -> Result
             return Err(format!("Bad scenario id {id}"));
         }
         let dir = PathBuf::from(dir);
-        if !dir.starts_with(home().join(".mayhem/review-sim")) {
+        if !is_sim_dir(&dir) {
             return Err("Not a sim proof folder".into());
         }
         let src = dir.join("src");
@@ -386,9 +419,224 @@ pub async fn review_sim_run(dir: String, id: String, scenario: String) -> Result
     .map_err(|e| e.to_string())?
 }
 
+// Live sim: the probe kept running (MAYHEM_SESSION) and driven one request at a time from the
+// Simulation page: the keyboard, a game controller, typed steps, "go to state".
+
+struct Session {
+    child: Child,
+    stdin: Option<ChildStdin>,
+    /// The probe's replies (the JSON after "@@mayhem "), in order.
+    replies: mpsc::Receiver<String>,
+    /// The program's last lines of other output, for errors.
+    tail: Arc<Mutex<String>>,
+    out: PathBuf,
+}
+
+impl Session {
+    fn reply(&self, timeout: Duration) -> Result<String, String> {
+        self.replies.recv_timeout(timeout).map_err(|e| {
+            let tail = self.tail.lock().map(|t| t.clone()).unwrap_or_default();
+            match e {
+                mpsc::RecvTimeoutError::Timeout => format!("The simulation did not answer within {} s.\n{tail}", timeout.as_secs()),
+                mpsc::RecvTimeoutError::Disconnected => format!("The simulation stopped.\n{tail}"),
+            }
+        })
+    }
+}
+
+type Sessions = Mutex<HashMap<String, Arc<Mutex<Session>>>>;
+/// The live sims running now, by id.
+fn live_sessions() -> &'static Sessions {
+    static SESSIONS: OnceLock<Sessions> = OnceLock::new();
+    SESSIONS.get_or_init(Default::default)
+}
+
+fn keep_tail(tail: &Mutex<String>, line: &str) {
+    if let Ok(mut t) = tail.lock() {
+        t.push_str(line);
+        t.push('\n');
+        let lines: Vec<&str> = t.lines().collect();
+        if lines.len() > 40 {
+            *t = lines[lines.len() - 40..].join("\n") + "\n";
+        }
+    }
+}
+
+/// Keeps the `keep` newest session folders in `sessions` (each holds a log), deleting the rest.
+fn prune_sessions(sessions: &Path, keep: usize) {
+    let Ok(entries) = fs::read_dir(sessions) else { return };
+    let mut dirs: Vec<(std::time::SystemTime, PathBuf)> = entries
+        .filter_map(|e| e.ok())
+        .filter(|e| e.path().is_dir())
+        .map(|e| (e.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH), e.path()))
+        .collect();
+    dirs.sort_by_key(|d| std::cmp::Reverse(d.0));
+    for (_, dir) in dirs.into_iter().skip(keep) {
+        let _ = fs::remove_dir_all(dir);
+    }
+}
+
+#[derive(Serialize)]
+pub struct Started {
+    id: String,
+    /// The session's folder: its .wpilog is written here.
+    folder: String,
+    /// The robot's state once it has started, as JSON text.
+    state: String,
+}
+
+#[tauri::command]
+pub async fn sim_session_start(dir: String, alliance: String, field: bool) -> Result<Started, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = PathBuf::from(dir);
+        if !is_sim_dir(&dir) {
+            return Err("Not a sim folder".into());
+        }
+        let src = dir.join("src");
+        if !exe_path(&src).exists() {
+            return Err(format!("The sim build in {} is gone. Start the live sim again.", dir.display()));
+        }
+        touch(&dir);
+        let id = format!("session-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0));
+        let sessions = dir.join("sessions");
+        prune_sessions(&sessions, 5);
+        let out = sessions.join(&id);
+        fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+        let input = out.join("scenario.json");
+        let alliance = if alliance == "red" { "red" } else { "blue" };
+        fs::write(&input, serde_json::json!({ "alliance": alliance, "field": field, "steps": [] }).to_string()).map_err(|e| e.to_string())?;
+        let mut child = Command::new(exe_path(&src))
+            .current_dir(&src)
+            .env("ROBOT_DEPLOY_DIR", src.join("src/main/deploy"))
+            .env("ROBOT_LOG_DIR", &out)
+            .env("MAYHEM_SCENARIO", &input)
+            .env("MAYHEM_RESULT", out.join("result.json"))
+            .env("MAYHEM_SESSION", "1")
+            .arg("--gtest_filter=MayhemReviewProbe.*")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("Could not start the simulation: {e}"))?;
+        let tail = Arc::new(Mutex::new(String::new()));
+        let (send, replies) = mpsc::channel();
+        let stdout = child.stdout.take().ok_or("No output from the simulation")?;
+        let stderr = child.stderr.take().ok_or("No output from the simulation")?;
+        let t = tail.clone();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                match line.strip_prefix("@@mayhem ") {
+                    Some(json) => {
+                        if send.send(json.to_string()).is_err() {
+                            break;
+                        }
+                    }
+                    None => keep_tail(&t, &line),
+                }
+            }
+        });
+        let t = tail.clone();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                keep_tail(&t, &line);
+            }
+        });
+        let session = Session { stdin: child.stdin.take(), child, replies, tail, out: out.clone() };
+        // The robot program starts (Phoenix's wait included) before it answers the first time.
+        let state = match session.reply(Duration::from_secs(180)) {
+            Ok(state) => state,
+            Err(e) => {
+                let mut session = session;
+                let _ = session.child.kill();
+                return Err(e);
+            }
+        };
+        live_sessions().lock().map_err(|e| e.to_string())?.insert(id.clone(), Arc::new(Mutex::new(session)));
+        Ok(Started { id, folder: out.display().to_string(), state })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn session(id: &str) -> Result<Arc<Mutex<Session>>, String> {
+    live_sessions().lock().map_err(|e| e.to_string())?.get(id).cloned().ok_or_else(|| "That live sim has stopped.".to_string())
+}
+
+/// Sends one request (`{ steps, read?, topics?, devices? }`, probe.cpp) and returns the robot's state after it.
+#[tauri::command]
+pub async fn sim_session_send(id: String, request: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let session = session(&id)?;
+        let mut s = session.lock().map_err(|e| e.to_string())?;
+        let line = request.replace('\n', " ");
+        let stdin = s.stdin.as_mut().ok_or("The simulation is stopping.")?;
+        stdin.write_all(format!("{line}\n").as_bytes()).and_then(|_| stdin.flush()).map_err(|e| format!("The simulation stopped: {e}"))?;
+        // A reply that comes late would answer the next request: a session that missed one is over.
+        s.reply(Duration::from_secs(300)).inspect_err(|_| {
+            let _ = s.child.kill();
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[derive(Serialize)]
+pub struct Stopped {
+    /// The session's .wpilog.
+    log: Option<String>,
+    /// The probe's summary (physics, waits), as JSON text.
+    result: Option<String>,
+}
+
+/// Ends the program: it disables the robot and closes its log.
+#[tauri::command]
+pub async fn sim_session_stop(id: String) -> Result<Stopped, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(session) = live_sessions().lock().map_err(|e| e.to_string())?.remove(&id) else {
+            return Ok(Stopped { log: None, result: None });
+        };
+        let mut s = session.lock().map_err(|e| e.to_string())?;
+        if let Some(mut stdin) = s.stdin.take() {
+            let _ = stdin.write_all(b"{\"quit\":true}\n");
+        }
+        let start = Instant::now();
+        while s.child.try_wait().map(|status| status.is_none()).unwrap_or(false) {
+            if start.elapsed() > Duration::from_secs(20) {
+                let _ = s.child.kill();
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let _ = s.child.wait();
+        let log = fs::read_dir(&s.out).ok().and_then(|d| {
+            d.filter_map(|e| e.ok()).map(|e| e.path()).find(|p| p.extension().is_some_and(|x| x == "wpilog")).map(|p| p.display().to_string())
+        });
+        Ok(Stopped { log, result: fs::read_to_string(s.out.join("result.json")).ok() })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Stops every live sim: the app is closing.
+pub fn stop_all_sessions() {
+    let sessions: Vec<_> = live_sessions().lock().map(|mut m| m.drain().map(|(_, s)| s).collect()).unwrap_or_default();
+    for session in sessions {
+        if let Ok(mut s) = session.lock() {
+            let _ = s.child.kill();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn build_workers_leave_room_for_each_compiler() {
+        assert_eq!(build_workers(12 * 1024 * 1024 * 1024, 16), 8);
+        assert_eq!(build_workers(64 * 1024 * 1024 * 1024, 16), 16);
+        assert_eq!(build_workers(1024 * 1024 * 1024, 8), 1);
+    }
 
     #[test]
     fn prune_leaves_folders_still_being_built() {
@@ -442,6 +690,29 @@ mod tests {
         fs::write(from.join("a.cpp"), "a2").unwrap();
         assert!(sync_files(&from, &["a.cpp"], &to, &manifest).unwrap());
         assert_eq!(fs::read_to_string(to.join("a.cpp")).unwrap(), "a2");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn sim_dirs_stay_inside_the_sim_folder() {
+        let root = home().join(".mayhem/review-sim");
+        assert!(is_sim_dir(&root.join("abc123")));
+        assert!(!is_sim_dir(&root.join("../../.ssh")));
+        assert!(!is_sim_dir(Path::new("/tmp/abc123")));
+    }
+
+    #[test]
+    fn prune_sessions_keeps_the_newest() {
+        let root = std::env::temp_dir().join(format!("mayhem-sessions-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        for i in 0..4 {
+            fs::create_dir_all(root.join(format!("session-{i}"))).unwrap();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        prune_sessions(&root, 2);
+        let mut left: Vec<String> = fs::read_dir(&root).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        left.sort();
+        assert_eq!(left, ["session-2", "session-3"]);
         let _ = fs::remove_dir_all(&root);
     }
 }

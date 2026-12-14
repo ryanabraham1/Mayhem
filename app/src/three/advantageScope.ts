@@ -14,8 +14,10 @@ export interface Asset {
   kind: "robot" | "field";
   name: string;
   dir: string;
-  /** From AdvantageScope's userAssets: the team's own model (its CAD), not a stock one. */
+  /** The team's own model (its CAD), not a stock one: from the robot repo or AdvantageScope's userAssets. */
   user?: boolean;
+  /** Committed in the robot repo (tools/sim/advantagescope). */
+  team?: boolean;
   config: string;
   models: string[];
 }
@@ -81,13 +83,21 @@ export function model(path: string) {
   return models.get(path)!;
 }
 
+/** The robot code folder the suite works on (robotRepo.ts), whose committed robot model comes first. */
+const robotRepo = () => {
+  try {
+    return localStorage.getItem("mayhem.review.repo") || null;
+  } catch {
+    return null;
+  }
+};
 let assetList: Promise<Asset[]> | undefined;
-/** Every field and robot asset on this computer (AdvantageScope's folders and Mayhem's downloads). */
+/** Every field and robot asset on this computer: the robot repo's, AdvantageScope's folders and Mayhem's downloads. */
 export const assets = () => {
   if (!assetList) {
-    const loading = invoke<Asset[]>("ascope_assets", {}).then((list) =>
+    const loading = invoke<Asset[]>("ascope_assets", { repo: robotRepo() }).then((list) =>
       // Older desktop builds don't say which are the team's own: AdvantageScope keeps those in userAssets.
-      list.map((a) => ({ ...a, user: a.user ?? /userAssets/.test(a.dir) })),
+      list.map((a) => ({ ...a, user: Boolean(a.team) || (a.user ?? /userAssets/.test(a.dir)) })),
     );
     loading.catch(() => assetList === loading && (assetList = undefined));
     assetList = loading;

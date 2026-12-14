@@ -28,8 +28,10 @@ export interface Season {
   field: FieldDrawing & { obstacles: SeasonObstacle[] };
   /** Length of the autonomous period, in seconds. */
   autoSeconds: number;
-  /** AdvantageScope field asset folder for the 3D replay. */
+  /** AdvantageScope field asset folders for the 3D views (any version of this game's FRC field). */
   advantageScopeField: RegExp;
+  /** The field asset fetched from AdvantageScope's asset release when this computer has none. */
+  advantageScopeAsset: string;
   /** Game piece names in that field model. */
   gamePiece: RegExp;
   /** The robot sim logs every game piece (Sim/Fuel), so the field model's own pieces are hidden. */
@@ -43,6 +45,7 @@ export const SEASONS: readonly Season[] = [
     field: rebuilt as Season["field"],
     autoSeconds: 20,
     advantageScopeField: /2026FRCField/,
+    advantageScopeAsset: "Field3d_2026FRCFieldV2",
     gamePiece: /fuel/i,
     simLogsPieces: true,
   },
@@ -52,6 +55,7 @@ export const SEASONS: readonly Season[] = [
     field: reefscape as Season["field"],
     autoSeconds: 15,
     advantageScopeField: /2025FRCField/,
+    advantageScopeAsset: "Field3d_2025FRCFieldWeldedV3",
     gamePiece: /algae|coral/i,
     simLogsPieces: false,
   },
