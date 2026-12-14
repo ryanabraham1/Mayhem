@@ -9,6 +9,8 @@ import {
   FolderGit2,
   GitCompare,
   Plus,
+  Play,
+  LayoutDashboard,
 } from "lucide-react";
 import { FieldArt } from "../FieldArt";
 import { seasonOf } from "../core/seasons.ts";
@@ -33,7 +35,7 @@ function MiniField({ project, routine }: { project: SuiteProject; routine: AutoR
   const seasonField = seasonOf(project.field).field;
   const start = routine.start ?? project.robot.start;
   const segments = routeSegments(project, routine);
-  const goals = routine.nodes.filter((n) => n.kind === "pose" && n.goal).map((n) => n.goal!);
+  const goals = routine.nodes.flatMap((n, i) => n.kind === "pose" && n.goal ? [{ ...n.goal, step: i + 1 }] : []);
   return (
     <svg className="mx-mini-field" viewBox={`-0.2 -0.2 ${width + 0.4} ${height + 0.4}`} aria-hidden="true">
       <g transform={`translate(0 ${height}) scale(${width / seasonField.length} ${-height / seasonField.width})`}>
@@ -50,7 +52,10 @@ function MiniField({ project, routine }: { project: SuiteProject; routine: AutoR
         />
       ))}
       {goals.map((g, i) => (
-        <circle key={i} cx={g.x} cy={height - g.y} r=".2" fill="var(--mx-halo)" stroke="var(--mx-path)" strokeWidth=".08" />
+        <g key={i} transform={`translate(${g.x} ${height - g.y})`}>
+          <circle r={goals.length <= 8 ? ".26" : ".13"} fill="var(--mx-halo)" stroke="var(--mx-path)" strokeWidth=".06" />
+          {goals.length <= 8 && <text y=".1" fontSize=".3" fill="white" textAnchor="middle">{g.step}</text>}
+        </g>
       ))}
       <circle cx={start.x} cy={height - start.y} r=".26" fill="var(--mx-start)" />
     </svg>
@@ -81,11 +86,12 @@ function ChangesToReview({ go }: { go: (d: Destination) => void }) {
     >
       {!desktop ? (
         <div className="mx-panel-empty">
-          <p>Reviewing a branch of the robot code needs the desktop app. In the browser, Changes opens saved review files.</p>
+          <p>Open a saved review here or use the desktop app to compare branches.</p>
+          <Button size="sm" onClick={() => go("changes")}>Open Changes</Button>
         </div>
       ) : !repo ? (
         <div className="mx-panel-empty">
-          <p>Choose the robot code folder. Branches that aren't in main yet show up here, with what they change on the robot.</p>
+          <p>Choose a repository to see branches awaiting review.</p>
           <Button size="sm" variant="primary" icon={FolderGit2} onClick={() => void chooseRepo(setRepo)}>
             Choose robot code folder
           </Button>
@@ -149,12 +155,12 @@ export function OverviewPage({ s, go }: { s: SuiteState; go: (d: Destination) =>
   const lastRevision = analyzed.find((l) => l.summary!.revision)?.summary!.revision;
   return (
     <div className="mx-page-scroll mx-overview">
+      <div className="mx-workspace-title"><LayoutDashboard size={17} /> Overview</div>
       <header className="mx-hello">
         <div>
           <h1>{project.name}</h1>
           <p>
-            Team {robot.config.team} · {project.robot.name} · {project.routines.length}{" "}
-            {project.routines.length === 1 ? "autonomous routine" : "autonomous routines"}
+            Team {robot.config.team} · {project.robot.name}
           </p>
         </div>
       </header>
@@ -170,57 +176,129 @@ export function OverviewPage({ s, go }: { s: SuiteState; go: (d: Destination) =>
           </Button>
         </p>
       )}
-      <section className="mx-gallery" aria-label="Autonomous routines">
-        {routines.map(({ routine: r, errors: routineIssues, seconds }) => {
-          const steps = r.nodes.filter((n) => n.kind !== "finish").length;
-          return (
-            <button
-              key={r.id}
-              className="mx-auto-card"
-              onClick={() => {
-                s.selectRoutine(r.id);
-                go("autos");
-              }}
-            >
-              <MiniField project={project} routine={r} />
-              <span className="mx-auto-card-text">
-                <strong>{r.name}</strong>
-                <small>
-                  <span>{steps} steps{seconds !== undefined ? ` · ${seconds.toFixed(1)} s` : ""}</span>
-                  {routineIssues.length ? (
-                    <Badge tone="bad">{routineIssues.length} errors</Badge>
-                  ) : seconds !== undefined && seconds <= seasonOf(project.field).autoSeconds ? (
-                    <Badge tone="good">Ready</Badge>
-                  ) : seconds !== undefined ? (
-                    <Badge tone="warn">Over by {(seconds - seasonOf(project.field).autoSeconds).toFixed(1)} s</Badge>
-                  ) : <Badge tone="warn">Doesn't finish</Badge>}
-                </small>
-              </span>
-            </button>
-          );
-        })}
-        <button
-          className="mx-auto-card is-new"
-          onClick={() => {
-            if (s.createRoutine()) go("autos");
-          }}
-        >
-          <Plus size={20} />
-          New routine
-        </button>
-      </section>
-
       <div className="mx-overview-grid">
         <div className="mx-col">
+          <div className="mx-gallery-head">
+            <h2>Autonomous routines</h2>
+            <Button variant="primary" icon={Plus} onClick={() => {
+              if (s.createRoutine()) go("autos");
+            }}>New routine</Button>
+          </div>
+          <section className="mx-gallery" aria-label="Autonomous routines">
+            {routines.map(({ routine: r, errors: routineIssues, seconds }) => {
+              const steps = r.nodes.filter((n) => n.kind !== "finish").length;
+              return (
+                <div key={r.id} className="mx-auto-card">
+                  <MiniField project={project} routine={r} />
+                  <span className="mx-auto-card-text">
+                    <strong>{r.name}</strong>
+                    <small>
+                      <span>{steps} steps{seconds !== undefined ? ` · ${seconds.toFixed(1)} s` : ""}</span>
+                      {routineIssues.length ? (
+                        <Badge tone="bad">{routineIssues.length} errors</Badge>
+                      ) : seconds !== undefined && seconds <= seasonOf(project.field).autoSeconds ? (
+                        <Badge tone="good">Ready</Badge>
+                      ) : seconds !== undefined ? (
+                        <Badge tone="warn">Over by {(seconds - seasonOf(project.field).autoSeconds).toFixed(1)} s</Badge>
+                      ) : <Badge tone="warn">Doesn't finish</Badge>}
+                    </small>
+                  </span>
+                  <button
+                    className="mx-open-editor"
+                    aria-label={`Open editor for ${r.name}`}
+                    onClick={() => {
+                      s.selectRoutine(r.id);
+                      go("autos");
+                    }}
+                  >
+                    Open editor <ArrowRight size={15} />
+                  </button>
+                  <Button
+                    icon={Play}
+                    title="Preview"
+                    aria-label={`Preview ${r.name}`}
+                    onClick={() => {
+                      s.selectRoutine(r.id);
+                      s.setPlaying(true);
+                      go("autos");
+                    }}
+                  >
+                    Preview
+                  </Button>
+                </div>
+              );
+            })}
+          </section>
+          <Panel
+            title="Autos and state machines"
+            icon={errors.length ? AlertOctagon : warnings.length ? AlertTriangle : CheckCircle2}
+            actions={
+              <Button size="sm" variant="ghost" onClick={() => go("autos")}>
+                Open Autos <ArrowRight size={14} />
+              </Button>
+            }
+          >
+            {errors.length || warnings.length ? (
+              <ul className="mx-issues">
+                {[...errors, ...warnings].slice(0, 6).map((i, n) => (
+                  <li key={n} className={`is-${i.severity}`}>
+                    {i.severity === "error" ? <AlertOctagon size={14} /> : <AlertTriangle size={14} />}
+                    {i.message}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="mx-summary-line is-good">
+                <CheckCircle2 size={16} />
+                No problems in {project.routines.length} {project.routines.length === 1 ? "routine" : "routines"}
+              </p>
+            )}
+            {exportState === "stale" && (
+              <p className="mx-summary-line is-warn mx-overview-note">
+                <AlertTriangle size={16} />
+                Routines changed since the last C++ export
+                <Button size="sm" onClick={() => { downloadCpp(project); refreshExport((n) => n + 1); }}>
+                  Export C++
+                </Button>
+              </p>
+            )}
+          </Panel>
+        </div>
+        <div className="mx-col">
+          <Panel title="Robot health" icon={Activity} actions={
+            <Button variant="ghost" size="sm" onClick={() => go("robot")}>View robot <ArrowRight size={14} /></Button>
+          }>
+            <div className="mx-stats">
+              <Stat
+                label="Connection"
+                value={status === "connected" ? "Connected" : status === "disconnected" ? "Offline" : "Connecting"}
+                tone={status === "connected" ? "good" : undefined}
+              />
+              {analyzed.length > 0 && <>
+                <Stat
+                  label="Lowest battery"
+                  value={lowestVoltage?.toFixed(1) ?? "—"}
+                  unit={lowestVoltage !== undefined ? "V" : undefined}
+                  tone={lowestVoltage === undefined ? undefined : lowestVoltage < 7 ? "bad" : lowestVoltage < 9 ? "warn" : "good"}
+                />
+                <Stat label="Peak draw" value={peakCurrent?.toFixed(0) ?? "—"} unit={peakCurrent !== undefined ? "A" : undefined} />
+                <Stat label="Time logged" value={loggedMinutes.toFixed(loggedMinutes < 10 ? 1 : 0)} unit="min" />
+              </>}
+            </div>
+            {analyzed.length > 0 && <p className="mx-help mx-overview-note">
+              From the last {analyzed.length} analyzed {analyzed.length === 1 ? "log" : "logs"}
+              {lastRevision && ` · Latest revision ${lastRevision.slice(0, 7)}`}
+            </p>}
+          </Panel>
           <ChangesToReview go={go} />
           <Panel
             title="Latest logs"
             icon={FileChartColumn}
-            actions={
+            actions={recent.length > 0 && (
               <Button size="sm" variant="ghost" onClick={() => go("logs")}>
                 All logs <ArrowRight size={14} />
               </Button>
-            }
+            )}
           >
             {recent.length ? (
               <>
@@ -263,7 +341,7 @@ export function OverviewPage({ s, go }: { s: SuiteState; go: (d: Destination) =>
               </>
             ) : (
               <div className="mx-panel-empty">
-                <p>No logs yet. Turn on collection and plug into the robot, or import a .wpilog.</p>
+                <p>Import a log to see battery voltage and current draw.</p>
                 <Button size="sm" onClick={() => go("logs")}>
                   Open Logs
                 </Button>
@@ -271,69 +349,8 @@ export function OverviewPage({ s, go }: { s: SuiteState; go: (d: Destination) =>
             )}
           </Panel>
         </div>
-
-        <div className="mx-col">
-          <Panel title="Robot health" icon={Activity}>
-            <div className="mx-stats">
-              <Stat
-                label="Robot"
-                value={status === "connected" ? "Connected" : status === "disconnected" ? "Offline" : "Connecting"}
-                tone={status === "connected" ? "good" : undefined}
-              />
-              <Stat
-                label="Lowest battery"
-                value={lowestVoltage?.toFixed(1) ?? "—"}
-                unit={lowestVoltage !== undefined ? "V" : undefined}
-                tone={lowestVoltage === undefined ? undefined : lowestVoltage < 7 ? "bad" : lowestVoltage < 9 ? "warn" : "good"}
-              />
-              <Stat label="Peak draw" value={peakCurrent?.toFixed(0) ?? "—"} unit={peakCurrent !== undefined ? "A" : undefined} />
-              <Stat label="Time logged" value={analyzed.length ? loggedMinutes.toFixed(loggedMinutes < 10 ? 1 : 0) : "—"} unit={analyzed.length ? "min" : undefined} />
-            </div>
-            <p className="mx-help mx-overview-note">
-              {analyzed.length
-                ? `From the last ${analyzed.length} analyzed ${analyzed.length === 1 ? "log" : "logs"}${lastRevision ? ` · newest code logged: ${lastRevision.slice(0, 7)}` : ""}.`
-                : status === "connected"
-                  ? `Connected to ${robot.host}. Battery and current show up here once a log is analyzed.`
-                  : "Battery and current show up here once a log is analyzed."}
-            </p>
-          </Panel>
-          <Panel
-            title="Autos and state machines"
-            icon={errors.length ? AlertOctagon : warnings.length ? AlertTriangle : CheckCircle2}
-            actions={
-              <Button size="sm" variant="ghost" onClick={() => go("autos")}>
-                Open Autos <ArrowRight size={14} />
-              </Button>
-            }
-          >
-            {errors.length || warnings.length ? (
-              <ul className="mx-issues">
-                {[...errors, ...warnings].slice(0, 6).map((i, n) => (
-                  <li key={n} className={`is-${i.severity}`}>
-                    {i.severity === "error" ? <AlertOctagon size={14} /> : <AlertTriangle size={14} />}
-                    {i.message}
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="mx-summary-line is-good">
-                <CheckCircle2 size={16} />
-                No problems in {project.routines.length} {project.routines.length === 1 ? "routine" : "routines"}
-              </p>
-            )}
-            {exportState === "stale" && (
-              <p className="mx-summary-line is-warn mx-overview-note">
-                <AlertTriangle size={16} />
-                Routines changed since the last C++ export
-                <Button size="sm" onClick={() => { downloadCpp(project); refreshExport((n) => n + 1); }}>
-                  Export C++
-                </Button>
-              </p>
-            )}
-          </Panel>
-        </div>
       </div>
-      <Explainer />
+      {desktop && <Explainer />}
     </div>
   );
 }

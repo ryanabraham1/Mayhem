@@ -1,6 +1,8 @@
 # Mayhem suite user guide
 
-The rebuilt app combines pose-based autonomous editing, state-machine inspection, and log analysis. It opens to **Overview**; the top bar switches between Autonomous, State machines, Logs, Robot and Agents. The gear opens Settings, including Light / Dark / Match system themes.
+Use the sidebar to switch tools. In **Overview**, select a routine to edit it or choose **Preview** to start playback. **Autonomous** and **State machines** start with compact navigation to leave more room for the field and graph.
+
+In **Settings → Appearance**, choose Purple (default), Blue, Teal or Rose. The accent color is saved on this device independently of Light, Dark or Match system.
 
 This guide describes the development suite in this checkout. See [suite status](SUITE_STATUS.md) for verification history and release gaps.
 
@@ -16,7 +18,7 @@ pnpm dev
 
 Open `http://localhost:5173`. Pose editing, preview, state simulation and imported-log analysis do not require Python or a robot. See [building](BUILDING.md) for desktop setup.
 
-Click the **project name** in the top bar to create, rename, duplicate, open, or switch saved projects. Each project contains its robot limits, routines, typed inputs and state-machine manifests. Local copies are saved on this computer; use **Autonomous → Export project** for a portable JSON backup.
+Click **Switch project** at the top of the sidebar to create, rename, duplicate, open, or switch saved projects. Each project contains its robot limits, routines, typed inputs and state-machine manifests. Local copies are saved on this computer; use **Autonomous → Export project** for a portable JSON backup.
 
 Suite files use the `mayhem-suite` version 1 JSON format, conventionally `name.mayhem.json`.
 

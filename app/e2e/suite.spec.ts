@@ -147,3 +147,48 @@ test("simulates state inputs and keeps offline setup across all pages and themes
   await page.getByRole("button", { name: "Robot", exact: true }).click();
   await expect(page.getByLabel("Team number")).toHaveValue("254");
 });
+
+test("opens a preview from Overview and keeps navigation accessible in compact mode", async ({ page }) => {
+  const toggle = page.getByRole("button", { name: "Toggle navigation" });
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await page.getByRole("button", { name: "Preview Collect & score", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Pause simulation" })).toBeVisible();
+  await page.getByRole("button", { name: "Logs", exact: true }).click();
+  await page.getByRole("button", { name: "Hide library" }).click();
+  const library = page.getByRole("complementary", { name: "Recordings" });
+  await expect(library).toBeHidden();
+  await page.getByRole("button", { name: "Show library" }).click();
+  await expect(library).toBeVisible();
+});
+
+test("keeps editor controls clear of the inspector on a small laptop", async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await page.getByRole("button", { name: "Autonomous", exact: true }).click();
+  const inspector = await page.getByRole("complementary", { name: "Inspector", exact: true }).boundingBox();
+  const field = await page.getByLabel("Autonomous field editor").boundingBox();
+  expect(field!.x + field!.width).toBeLessThanOrEqual(inspector!.x);
+  await page.getByRole("button", { name: "Draw", exact: true }).click();
+  await expect(page.getByText("Drag along the route")).toBeVisible();
+});
+
+test("persists accent color independently of brightness", async ({ page }) => {
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const accents = page.getByRole("group", { name: "Accent color" });
+  const color = () => page.locator(".mx-brand-mark")
+    .evaluate((el) => getComputedStyle(el).backgroundColor);
+  await expect(accents.getByRole("button", { name: "Purple" })).toHaveAttribute("aria-pressed", "true");
+  const initial = await color();
+  expect(initial).toBe("rgb(106, 61, 240)");
+  for (const name of ["Blue", "Rose", "Teal"]) {
+    await accents.getByRole("button", { name }).click();
+    await expect.poll(color).not.toBe(initial);
+  }
+  await page.getByRole("button", { name: "Dark", exact: true }).click();
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(accents.getByRole("button", { name: "Teal" })).toHaveAttribute("aria-pressed", "true");
+  await accents.getByRole("button", { name: "Purple" }).click();
+  await page.getByRole("button", { name: "Light", exact: true }).click();
+  await expect.poll(color).toBe(initial);
+});

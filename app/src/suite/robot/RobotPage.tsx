@@ -363,13 +363,28 @@ function savedTab(): RobotTab {
 
 function LimitsPanel({ s }: { s: SuiteState }) {
   const { project } = s;
+  const fields = (keys: string[]) => Object.entries(resolveConstraints(project.robot.constraints)).flatMap(([key, value]) => {
+    if (!keys.includes(key) || typeof value !== "number") return [];
+    const [label, unit] = constraintLabels[key] ?? [key, ""];
+    return (
+      <NumberField
+        key={key}
+        label={label}
+        unit={unit}
+        value={value}
+        digits={4}
+        step={0.05}
+        min={zeroAllowed.has(key) ? 0 : 0.001}
+        change={(v) =>
+          s.commit((p) => {
+            (p.robot.constraints as unknown as Record<string, number>)[key] = v;
+          })
+        }
+      />
+    );
+  });
   return (
-    <Panel title="Drive limits and size" icon={SlidersHorizontal}>
-      <p className="mx-help">
-        Speed and acceleration limits shape the path preview and are exported to the C++ follower.
-        PID gains tune robot feedback; the ideal path preview does not use them.
-        Handoff radius is how close the robot must get to a pass-through point before moving on.
-      </p>
+    <Panel title="Robot dimensions" icon={SlidersHorizontal}>
       <div className="mx-grid-fields">
         <NumberField
           label="Robot length"
@@ -393,29 +408,22 @@ function LimitsPanel({ s }: { s: SuiteState }) {
             })
           }
         />
-        {Object.entries(resolveConstraints(project.robot.constraints)).flatMap(([key, value]) => {
-          if (typeof value !== "number") return [];
-          const [label, unit] = constraintLabels[key] ?? [key, ""];
-          return (
-            <NumberField
-              key={key}
-              label={label}
-              unit={unit}
-              value={value}
-              digits={4}
-              step={0.05}
-              min={zeroAllowed.has(key) ? 0 : 0.001}
-              change={(v) =>
-                s.commit((p) => {
-                  (p.robot.constraints as unknown as Record<string, number>)[key] = v;
-                })
-              }
-            />
-          );
-        })}
+      </div>
+      <h3 className="mx-subhead">Drive limits</h3>
+      <div className="mx-grid-fields">
+        {fields(["maxVelocity", "maxAcceleration", "maxAngularVelocity", "maxAngularAcceleration", "minVelocity", "handoffRadius"])}
+      </div>
+      <details className="mx-limit-group">
+        <summary>Feedback gains</summary>
+        <p className="mx-help">Gains affect the robot, not the ideal preview.</p>
+        <div className="mx-grid-fields">{fields(["translationKp", "rotationKp", "crossTrackKp"])}</div>
+      </details>
+      <details className="mx-limit-group">
+        <summary>Braking</summary>
+        <div className="mx-grid-fields">{fields(["stopDeceleration", "stopLag"])}</div>
         <Toggle
           label="Slow down before slower steps"
-          hint="Decelerate toward a slower step ahead (v² = cap² + 2·a·d) instead of braking after its handoff. Off matches BLine."
+          hint="Start braking before the handoff."
           checked={!!project.robot.constraints.anticipateSpeedCaps}
           onChange={(on) =>
             s.commit((p) => {
@@ -423,7 +431,7 @@ function LimitsPanel({ s }: { s: SuiteState }) {
             })
           }
         />
-      </div>
+      </details>
     </Panel>
   );
 }
@@ -437,20 +445,7 @@ export function RobotPage({ s, openChanges }: { s: SuiteState; openChanges: () =
   };
   return (
     <div className="mx-page-scroll">
-      <PageHeader
-        title="Robot"
-        subtitle={
-          tab === "now"
-            ? "What code the robot is running, what changed since the last good version, and how the latest log looks."
-            : tab === "values"
-            ? "Every value in the robot code: CAN IDs, current limits, ratios, gains. Pick a kind or a part to narrow it down."
-            : tab === "specs"
-            ? `${project.robot.name} · the size and limits every auto is planned with.`
-            : tab === "connection"
-              ? "Live values from the robot. Mayhem never commands it."
-              : "Pull new logs off the robot and share them with the team."
-        }
-      />
+      <PageHeader title="Robot" subtitle={tab === "connection" ? "Read-only connection" : project.name} />
       <div className="mx-robot-tabs">
         <Segmented
           label="Robot section"
@@ -469,7 +464,7 @@ export function RobotPage({ s, openChanges }: { s: SuiteState; openChanges: () =
       {tab === "values" && <RobotValues />}
       {tab === "specs" && (
         <>
-          <div className="mx-robot-grid">
+          <div className="mx-robot-grid mx-specs">
             <LimitsPanel s={s} />
             <SignalsEditor project={project} commit={s.commit} />
           </div>

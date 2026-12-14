@@ -314,7 +314,6 @@ export function StatesPage({ s, openAutos }: { s: SuiteState; openAutos: () => v
     <div className="mx-states">
       <PageHeader
         title="State machines"
-        subtitle="See how states connect, which inputs drive each transition, and what the robot is doing right now."
         actions={
           <>
             <FileButton accept=".json" icon={FileUp} onFile={(f) => void importManifest(f)}>
@@ -363,10 +362,6 @@ export function StatesPage({ s, openAutos }: { s: SuiteState; openAutos: () => v
               </button>
             ))}
           </div>
-          <p className="mx-rail-note">
-            Robot code publishes its machines under <code>/Mayhem/Schema</code>, or an agent adds a
-            manifest to the project.
-          </p>
         </nav>
 
         <section className="mx-stage" aria-label="State graph">
@@ -389,7 +384,7 @@ export function StatesPage({ s, openAutos }: { s: SuiteState; openAutos: () => v
             ) : (
               <span className="mx-stage-note">
                 <Dot tone={s.playing ? "accent" : "neutral"} />
-                Mirrors the autonomous preview
+                Synced with autonomous preview
                 <button className="mx-link" onClick={openAutos}>
                   Open in Autos
                 </button>
@@ -721,7 +716,7 @@ export function StatesPage({ s, openAutos }: { s: SuiteState; openAutos: () => v
                 );
               })}
             {!graph.transitions.some((t) => leaves(t, node.id)) && (
-              <p className="mx-help">Terminal state. Nothing leaves it.</p>
+              <p className="mx-help">Final state</p>
             )}
             {graph.transitions.filter((t) => leaves(t, node.id)).length > 1 && (
               <p className="mx-help">

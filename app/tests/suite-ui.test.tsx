@@ -174,7 +174,7 @@ it("opens on the overview by default with a card per routine that leads into the
   localStorage.removeItem("mayhem.page.v1");
   render(<SuiteApp />);
   expect(screen.getByRole("heading", { name: "Competition robot", level: 1 })).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: /Collect & score/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Open editor for Collect & score" }));
   expect(screen.getByRole("complementary", { name: "Autonomous routines" })).toBeTruthy();
   expect(localStorage.getItem("mayhem.page.v1")).toBe("autos");
 });
