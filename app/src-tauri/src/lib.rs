@@ -30,10 +30,10 @@ pub fn run() {
         .run(|_app, _event| {
             // Files (`open -a Mayhem robot.mayhem.json`) and mayhem:// links reach the running app.
             #[cfg(any(target_os = "macos", target_os = "ios"))]
-            if let tauri::RunEvent::Opened { urls } = _event {
+            if let tauri::RunEvent::Opened { urls } = &_event {
                 opener::open_paths(_app, urls.iter().filter_map(opener::project_path).collect());
             }
-            if let tauri::RunEvent::Exit = _event {
+            if let tauri::RunEvent::Exit = &_event {
                 review_sim::stop_all_sessions();
             }
         });
