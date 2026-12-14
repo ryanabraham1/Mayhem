@@ -261,14 +261,14 @@ export function ResizeHandle() {
       role="separator"
       aria-orientation="vertical"
       aria-label="Resize signal list"
-      aria-valuenow={width}
+      aria-valuenow={width ?? undefined}
       aria-valuemin={200}
       aria-valuemax={640}
       tabIndex={0}
       onPointerDown={(e) => {
         e.preventDefault();
         const startX = e.clientX;
-        const start = width;
+        const start = width ?? e.currentTarget.parentElement?.getBoundingClientRect().width ?? 256;
         setActive(true);
         const el = e.currentTarget;
         el.setPointerCapture(e.pointerId);
@@ -283,11 +283,12 @@ export function ResizeHandle() {
         el.addEventListener("pointerup", up);
         el.addEventListener("pointercancel", up);
       }}
-      onDoubleClick={() => usePrefs.getState().set({ sidebarWidth: 280 })}
+      onDoubleClick={() => usePrefs.getState().set({ sidebarWidth: null })}
       onKeyDown={(e) => {
         const step = e.shiftKey ? 40 : 10;
-        if (e.key === "ArrowLeft") usePrefs.getState().set({ sidebarWidth: clampWidth(width + step) });
-        else if (e.key === "ArrowRight") usePrefs.getState().set({ sidebarWidth: clampWidth(width - step) });
+        const now = width ?? e.currentTarget.parentElement?.getBoundingClientRect().width ?? 256;
+        if (e.key === "ArrowLeft") usePrefs.getState().set({ sidebarWidth: clampWidth(now + step) });
+        else if (e.key === "ArrowRight") usePrefs.getState().set({ sidebarWidth: clampWidth(now - step) });
         else return;
         e.preventDefault();
       }}

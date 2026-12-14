@@ -37,12 +37,24 @@ async function dropOn(page: Page, signal: string, target: Locator) {
   await page.getByLabel("Search signals").fill("");
 }
 
+/** A source in the pane's list; its data-type is what it is drawn as. */
+const source = (field: Locator, name: string) => field.getByRole("list", { name: "Field sources" }).getByRole("listitem", { name: new RegExp(`^${name.replace("/", "\\/")}, `) });
+/** Opens a source's dropdown: what it is drawn as, its options, visibility and color. */
+async function sourceMenu(page: Page, field: Locator, name: string) {
+  await field.getByRole("button", { name: `${name} options`, exact: true }).click();
+  return page.getByRole("menu");
+}
+/** Picks what a source is drawn as from its dropdown's "Show as" group. */
+async function showAs(page: Page, field: Locator, name: string, label: string) {
+  await (await sourceMenu(page, field, name)).getByRole("group", { name: "Show as" }).getByRole("menuitemradio", { name: label, exact: true }).click();
+}
+
 /** How many canvas pixels a source paints: the difference between the field with it and without it. */
 async function painted(page: Page, field: Locator, canvas: Locator, name: string) {
   const grab = () => canvas.evaluate((c: HTMLCanvasElement) => ((window as unknown as { shown?: Uint8ClampedArray }).shown = c.getContext("2d")!.getImageData(0, 0, c.width, c.height).data).length);
   await page.waitForTimeout(80);
   await grab();
-  await field.getByRole("button", { name: `Hide ${name}` }).click();
+  await (await sourceMenu(page, field, name)).getByRole("menuitem", { name: "Hide", exact: true }).click();
   await page.waitForTimeout(80);
   const n = await canvas.evaluate((c: HTMLCanvasElement) => {
     const shown = (window as unknown as { shown: Uint8ClampedArray }).shown;
@@ -51,7 +63,7 @@ async function painted(page: Page, field: Locator, canvas: Locator, name: string
     for (let i = 0; i < shown.length; i += 4) if (Math.abs(shown[i] - hidden[i]) + Math.abs(shown[i + 1] - hidden[i + 1]) + Math.abs(shown[i + 2] - hidden[i + 2]) > 30) n++;
     return n;
   });
-  await field.getByRole("button", { name: `Show ${name}` }).click();
+  await (await sourceMenu(page, field, name)).getByRole("menuitem", { name: "Show", exact: true }).click();
   return n;
 }
 
@@ -89,45 +101,46 @@ test("draws every AdvantageScope 2D field object, each source with a one-click t
   const canvas = field.getByLabel("2D field view");
   const sources = field.getByRole("list", { name: "Field sources" });
   await expect(sources.getByRole("listitem")).toHaveCount(1);
-  await expect(field.getByLabel("Show Odometry/Robot as")).toHaveValue("robot");
+  await expect(source(field, "Odometry/Robot")).toHaveAttribute("data-type", "robot");
   await expect(canvas).toHaveAttribute("aria-description", /Odometry\/Robot \(robot\) at x 3\.00 m {2}y 2\.00 m {2}0°/);
 
   // Vision targets, swerve states and a gyro heading dropped under the robot attach to it: lines to the
   // targets, an arrow per module, and the robot turned to the gyro's 90°.
   await dropOn(page, "/RealOutputs/Vision/Targets", canvas);
-  await expect(field.getByLabel("Show Vision/Targets as")).toHaveValue("vision");
+  await expect(source(field, "Vision/Targets")).toHaveAttribute("data-type", "vision");
   await dropOn(page, "/RealOutputs/Drive/ModuleStates", canvas);
-  await expect(field.getByLabel("Show Drive/ModuleStates as")).toHaveValue("swerve");
+  await expect(source(field, "Drive/ModuleStates")).toHaveAttribute("data-type", "swerve");
   await dropOn(page, "/RealOutputs/Gyro/Heading", canvas);
-  await expect(field.getByLabel("Show Gyro/Heading as")).toHaveValue("rotation");
+  await expect(source(field, "Gyro/Heading")).toHaveAttribute("data-type", "rotation");
   await expect(canvas).toHaveAttribute("aria-description", /Odometry\/Robot \(robot\) at x 3\.00 m {2}y 2\.00 m {2}90°/);
   expect(await painted(page, field, canvas, "Vision/Targets")).toBeGreaterThan(150);
   expect(await painted(page, field, canvas, "Drive/ModuleStates")).toBeGreaterThan(60);
 
   // A second pose becomes a ghost, an array of poses a trajectory; a pose picked as a robot is a second robot.
   await dropOn(page, "/RealOutputs/Auto/Setpoint", canvas);
-  await expect(field.getByLabel("Show Auto/Setpoint as")).toHaveValue("ghost");
+  await expect(source(field, "Auto/Setpoint")).toHaveAttribute("data-type", "ghost");
   await dropOn(page, "/RealOutputs/Auto/Trajectory", canvas);
-  await expect(field.getByLabel("Show Auto/Trajectory as")).toHaveValue("trajectory");
+  await expect(source(field, "Auto/Trajectory")).toHaveAttribute("data-type", "trajectory");
   await dropOn(page, "/RealOutputs/Partner/Pose", canvas);
-  await expect(field.getByLabel("Show Partner/Pose as")).toHaveValue("ghost");
-  await field.getByLabel("Show Partner/Pose as").selectOption("robot");
+  await expect(source(field, "Partner/Pose")).toHaveAttribute("data-type", "ghost");
+  await showAs(page, field, "Partner/Pose", "Robot");
   await dropOn(page, "/RealOutputs/Alliance/Poses", canvas);
-  await expect(field.getByLabel("Show Alliance/Poses as")).toHaveValue("trajectory");
-  await field.getByLabel("Show Alliance/Poses as").selectOption("robot");
+  await expect(source(field, "Alliance/Poses")).toHaveAttribute("data-type", "trajectory");
+  await showAs(page, field, "Alliance/Poses", "Robot");
   await dropOn(page, "/RealOutputs/Aim/Point", canvas);
-  await field.getByLabel("Show Aim/Point as").selectOption("arrow");
+  await showAs(page, field, "Aim/Point", "Arrow");
   await expect(canvas).toHaveAttribute("aria-description", /Auto\/Setpoint \(ghost\) at x 4\.50 m {2}y 3\.00 m/);
   await expect(canvas).toHaveAttribute("aria-description", /Partner\/Pose \(robot\) at x 13\.00 m {2}y 6\.00 m {2}180°/);
   await expect(canvas).toHaveAttribute("aria-description", /Alliance\/Poses \(robot\) at x 10\.00 m {2}y 1\.50 m.*Alliance\/Poses \(robot\) at x 10\.00 m {2}y 6\.50 m/);
   for (const name of ["Auto/Setpoint", "Auto/Trajectory", "Partner/Pose", "Aim/Point"]) expect(await painted(page, field, canvas, name), name).toBeGreaterThan(80);
   // The type picker only offers what the value can be: swerve states are only swerve states.
-  await expect(field.getByLabel("Show Drive/ModuleStates as").getByRole("option")).toHaveText(["Swerve states"]);
-  await expect(field.getByLabel("Show Vision/Targets as").getByRole("option")).toHaveText(["Trajectory", "Vision target", "Heatmap", "Points"]);
+  await expect((await sourceMenu(page, field, "Drive/ModuleStates")).getByRole("group", { name: "Show as" }).getByRole("menuitemradio")).toHaveText(["Swerve states"]);
+  await page.keyboard.press("Escape");
+  await expect((await sourceMenu(page, field, "Vision/Targets")).getByRole("group", { name: "Show as" }).getByRole("menuitemradio")).toHaveText(["Trajectory", "Vision target", "Heatmap", "Points"]);
+  await page.keyboard.press("Escape");
 
   // Per-source options: the robot's bumpers in the alliance color, a bold path, the arrow's pose at its back.
-  await field.getByRole("button", { name: "Color of Odometry/Robot" }).click();
-  await page.getByRole("menuitemcheckbox", { name: "Alliance color (red or blue)" }).click();
+  await (await sourceMenu(page, field, "Odometry/Robot")).getByRole("group", { name: "Color" }).getByRole("menuitemcheckbox", { name: "Alliance color (red or blue)" }).click();
   await expect.poll(async () => (await pixels(canvas, "#6b3fe6")).n).toBeLessThan(20);
   const thin = await painted(page, field, canvas, "Auto/Trajectory");
   await field.getByRole("button", { name: "Auto/Trajectory options" }).click();
@@ -159,7 +172,7 @@ test("draws every AdvantageScope 2D field object, each source with a one-click t
   await page.screenshot({ path: test.info().outputPath("field-objects-turned.png") });
 
   // The partner as a heatmap: a patch where it sat, no robot.
-  await field.getByLabel("Show Partner/Pose as").selectOption("heatmap");
+  await showAs(page, field, "Partner/Pose", "Heatmap");
   await expect.poll(() => painted(page, field, canvas, "Partner/Pose")).toBeGreaterThan(400);
   await expect(canvas).not.toHaveAttribute("aria-description", /Partner\/Pose/);
   await field.getByRole("button", { name: "Partner/Pose options" }).click();

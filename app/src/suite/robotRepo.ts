@@ -1,10 +1,19 @@
 import { useEffect, useMemo, useState } from "react";
 import { desktop, invoke } from "./native";
 
-/** The robot code folder (a git repo) the Changes and Tasks pages work on, shared by every page. */
+/**
+ * The robot code folder (a git repo) every page works on: Changes, Simulation, Robot values, the
+ * 3D robot model. It follows the open project: a project file inside a git repository makes that
+ * repository the folder (SuiteApp, useRepoFollowsProject). Only a project outside any repository
+ * keeps a folder chosen by hand, remembered for that project alone.
+ */
 const REPO_KEY = "mayhem.review.repo";
+/** Folders chosen by hand, by project id (for projects that are not in a git repository). */
+const CHOSEN_KEY = "mayhem.review.repoByProject.v1";
 const AUTHOR_KEY = "mayhem.review.author";
 const EVENT = "mayhem-robot-repo";
+/** A person chose a folder (not the project switching it): SuiteApp opens that folder's own project. */
+const CHOSEN_EVENT = "mayhem-robot-repo-chosen";
 
 const read = (key: string) => {
   try {
@@ -32,7 +41,92 @@ function useShared(key: string) {
   return [value, (next: string) => write(key, next)] as const;
 }
 
-export const useRobotRepo = () => useShared(REPO_KEY);
+/** The project open now (its id), whose folder a choice by hand is remembered for. */
+let openProject = "";
+
+function choices(): Record<string, string> | undefined {
+  try {
+    const raw = localStorage.getItem(CHOSEN_KEY);
+    if (raw === null) return undefined;
+    const all = JSON.parse(raw);
+    return all && typeof all === "object" && !Array.isArray(all) ? all : {};
+  } catch {
+    return {};
+  }
+}
+function remember(project: string, path: string) {
+  const all = choices() ?? {};
+  if (path) all[project] = path;
+  else delete all[project];
+  try {
+    localStorage.setItem(CHOSEN_KEY, JSON.stringify(all));
+  } catch {
+    /* a convenience only */
+  }
+}
+/**
+ * The folder chosen by hand for this project, or "". The first time (an older Mayhem kept one
+ * folder for every project), that folder becomes the choice of the project open now.
+ */
+export function chosenRepo(project: string): string {
+  const all = choices();
+  if (all) return typeof all[project] === "string" ? all[project] : "";
+  const legacy = read(REPO_KEY);
+  remember(project, legacy);
+  return legacy;
+}
+
+/**
+ * The robot code folder and the way a person chooses one by hand ("Choose robot code folder").
+ * A choice is remembered for the open project, and opens the folder's own project when it has one.
+ */
+export function useRobotRepo() {
+  const [repo, set] = useShared(REPO_KEY);
+  const choose = (path: string) => {
+    if (openProject) remember(openProject, path);
+    set(path);
+    window.dispatchEvent(new CustomEvent<string>(CHOSEN_EVENT, { detail: path }));
+  };
+  return [repo, choose] as const;
+}
+
+/** Calls `chosen` with each folder a person chooses by hand. Returns the unsubscribe. */
+export function onRepoChosen(chosen: (path: string) => void) {
+  const listen = (e: Event) => chosen((e as CustomEvent<string>).detail);
+  window.addEventListener(CHOSEN_EVENT, listen);
+  return () => window.removeEventListener(CHOSEN_EVENT, listen);
+}
+
+const slashes = (path: string) => path.replace(/\\/g, "/").replace(/\/+$/, "");
+/** `path` is `folder` or inside it. */
+const inside = (path: string, folder: string) => !!folder && (slashes(path) + "/").startsWith(slashes(folder) + "/");
+
+/**
+ * Keeps the robot code folder on the open project: the git repository its file is in, else the
+ * folder chosen by hand for it, else none. A switch clears the last project's folder at once
+ * (unless the new file is inside it), so no page goes on building, simulating or drawing the
+ * last project's robot while the new one's repository is looked up.
+ */
+export function useRepoFollowsProject(project: string, projectPath: string | null) {
+  useEffect(() => {
+    openProject = project;
+    if (!desktop) return;
+    const choice = chosenRepo(project);
+    const follow = (path: string) => {
+      if (read(REPO_KEY) !== path) write(REPO_KEY, path);
+    };
+    if (!projectPath) return follow(choice);
+    if (!inside(projectPath, read(REPO_KEY))) follow("");
+    let current = true;
+    invoke<string | null>("review_git_root", { path: projectPath })
+      .then((root) => current && follow(root || choice))
+      .catch(() => current && follow(choice));
+    return () => {
+      current = false;
+    };
+  }, [project, projectPath]);
+}
+
 /** The name feedback is signed with on this computer. */
 export const useAuthor = () => useShared(AUTHOR_KEY);
 
@@ -70,8 +164,15 @@ export async function chooseRepo(set: (path: string) => void) {
   if (typeof picked === "string") set(picked);
 }
 
-const slashes = (path: string) => path.replace(/\\/g, "/").replace(/\/+$/, "");
 export const samePath = (a?: string | null, b?: string | null) => !!a && !!b && slashes(a) === slashes(b);
+
+/** The robot repo's own project file (`robot.mayhem.json`), or undefined when it has none. */
+export async function repoProjectFile(repo: string): Promise<string | undefined> {
+  if (!desktop || !repo) return undefined;
+  const path = `${slashes(repo)}/robot.mayhem.json`;
+  const project = await invoke<unknown>("read_suite_project", { path, allowMissing: true }).catch(() => undefined);
+  return project ? path : undefined;
+}
 
 /**
  * The robot repo's own Mayhem project (`robot.mayhem.json`: its autos and state machines), once
@@ -82,10 +183,7 @@ export function useRepoProject(repo: string): string | undefined {
   useEffect(() => {
     if (!desktop || !repo) return;
     let current = true;
-    const path = `${slashes(repo)}/robot.mayhem.json`;
-    invoke<unknown>("read_suite_project", { path, allowMissing: true })
-      .then((project) => current && setFound({ repo, path: project ? path : undefined }))
-      .catch(() => current && setFound({ repo }));
+    void repoProjectFile(repo).then((path) => current && setFound({ repo, path }));
     return () => {
       current = false;
     };

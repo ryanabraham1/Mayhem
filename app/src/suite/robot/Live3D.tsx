@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
-import { fieldModel, hidden, IN, pieceMesh, pieceModel, ROBOT_MODEL_HINT, robotModel, rotations, seasonField, teamRobot } from "../changes/Replay3D";
+import { fieldModel, hidden, IN, pieceMesh, pieceModel, placeComponent, ROBOT_MODEL_HINT, robotModel, rotations, seasonField, teamRobot } from "../changes/Replay3D";
 import { useRobotRepo } from "../robotRepo";
 import type { LiveScene } from "../core/review/livesim.ts";
 import type { Season } from "../core/seasons.ts";
@@ -143,8 +143,8 @@ export function Live3D({
         m.applyQuaternion(rotations(config.rotations));
         if (Array.isArray(config.position)) m.position.set(...(config.position as [number, number, number]));
         fieldRoot = m;
-        // The team's robot: the robot repo's own, or one in AdvantageScope's userAssets (another team's robot would mislead).
-        const team = teamRobot(list);
+        // The open project's robot: the one its robot code commits (another robot would mislead).
+        const team = teamRobot(list, repo);
         robot = team ? await robotModel(team) : { root: standIn(red), components: [] };
         pieces = pieceMesh(await pieceModel(field, season.gamePiece), 1500);
         if (cancelled) return;
@@ -207,12 +207,7 @@ export function Live3D({
           robot.root.position.set(p2.x - offset.x, p2.y - offset.y, 0);
           robot.root.quaternion.setFromAxisAngle(new THREE.Vector3(0, 0, 1), p2.heading);
         }
-        s.components.forEach((c, i) => {
-          const g = robot!.components[i];
-          if (!g) return;
-          g.position.set(...c.p);
-          g.quaternion.set(...c.q);
-        });
+        robot.components.forEach((g, i) => placeComponent(g, s.components[i]));
         // Follow the robot, keeping the angle the person chose.
         const now = robot.root.position.clone().setZ(0.4);
         if (followed) {

@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight, Copy, Folder, Search, SlidersHorizontal, X } from "lucide-react";
+import { ChevronRight, Copy, Folder, GripVertical, Plus, Search, SlidersHorizontal, X } from "lucide-react";
 import type { LogData } from "./core/source.ts";
-import { PANE_LABEL, type PaneKind } from "./core/layout.ts";
+import { activeDashboard, PANE_LABEL, type PaneKind } from "./core/layout.ts";
+import { toggleBranch, useSignalTree } from "./signalTree";
 import { useStudio } from "./store";
 import { addSignalSmart } from "./actions";
-import { openMenu } from "./Menu";
+import { openMenu, openMenuAt, type MenuItem } from "./Menu";
 import { usePrefs } from "./prefs";
 import { setSidebarWanted } from "./liveControl";
 import { EntryTipBody, latestValue, ResizeHandle, sendTuned, setDragCount, SIGNALS_MIME, TuneBool, TuneInput, tunable, tunedText, tuner, useCanTune, useHoverCard, useTuning } from "./EntryExtras";
@@ -62,10 +63,39 @@ function buildTree(log: LogData): Node {
 
 const realFolderPath = (path: string) => path.replace(/^DS:\/?/, "DS:");
 
+/** The folder rows (and, for a struct field, the struct's row) to open so `id` shows in the tree. */
+export function branchesTo(log: LogData, id: string): string[] {
+  const key = id.split("#")[0];
+  const entry = log.entries.find((e) => e.key === key);
+  if (!entry) return [];
+  const name = entry.name.replace(/^(DS|NT):/, "$1:/");
+  const parts = name.split("/").filter(Boolean);
+  const out: string[] = [];
+  let path = "";
+  parts.slice(0, -1).forEach((part, i) => {
+    path = i === 0 && !name.startsWith("/") ? part : `${path}/${part}`;
+    out.push(realFolderPath(path));
+  });
+  if (key !== id) out.push(key);
+  return out;
+}
+
+const ADD_KINDS: PaneKind[] = ["graph", "field2d", "field3d", "table", "stats", "swerve", "mechanism", "points", "console"];
+
 export function EntryBrowser() {
   const log = useStudio((s) => s.log);
   const [query, setQuery] = useState("");
-  const [open, setOpen] = useState<Set<string>>(() => new Set());
+  // Kept outside the sidebar, so hiding and showing it keeps the branches that were open.
+  const open = useSignalTree((t) => t.open);
+  const reveal = useSignalTree((t) => t.reveal);
+  const [focusId, setFocusId] = useState<string | null>(null);
+  const workspace = useStudio((s) => s.workspace);
+  // Each signal's color where a view of this dashboard draws it, so the list matches the plots.
+  const plotted = useMemo(() => {
+    const out = new Map<string, string>();
+    for (const pane of Object.values(activeDashboard(workspace).panes)) for (const sig of pane.signals) if (sig.color && !sig.hidden && !out.has(sig.id)) out.set(sig.id, sig.color);
+    return out;
+  }, [workspace]);
   const [scrollTop, setScrollTop] = useState(0);
   const [height, setHeight] = useState(400);
   const list = useRef<HTMLDivElement>(null);
@@ -113,14 +143,28 @@ export function EntryBrowser() {
     walk(tree, 0);
     return out;
   }, [log, tree, query, open]);
-  const toggle = (id: string) =>
-    setOpen((o) => {
-      const n = new Set(o);
-      if (n.has(id)) n.delete(id);
-      else n.add(id);
-      return n;
-    });
-  const ROW = 26;
+  const toggle = (id: string) => toggleBranch(id);
+  const ROW = 29;
+  // Reveal in Signals (from a view's chip): clear the search, open its branches, select it, scroll it into view.
+  const revealing = useRef<string | null>(null);
+  useEffect(() => {
+    if (!reveal || !log) return;
+    setQuery("");
+    useSignalTree.setState((t) => ({ open: new Set([...t.open, ...branchesTo(log, reveal.id)]) }));
+    setSelected(new Set([reveal.id]));
+    revealing.current = reveal.id;
+  }, [reveal, log]);
+  useEffect(() => {
+    const id = revealing.current;
+    if (!id || !list.current) return;
+    const index = rows.findIndex((r) => r.id === id);
+    if (index < 0) return;
+    revealing.current = null;
+    const el = list.current;
+    el.scrollTop = Math.max(0, index * ROW - el.clientHeight / 2);
+    setScrollTop(el.scrollTop);
+    requestAnimationFrame(() => el.querySelector<HTMLElement>(`[data-row="${index}"]`)?.focus());
+  });
   const first = Math.max(0, Math.floor(scrollTop / ROW) - 8);
   const last = Math.min(rows.length, first + Math.ceil(height / ROW) + 16);
   // Tunable signals on screen show the robot's value, so low-bandwidth mode receives them too.
@@ -171,13 +215,25 @@ export function EntryBrowser() {
     const text = tunedText();
     if (text) void navigator.clipboard?.writeText(text);
   };
+  const addMenu = (r: Row): MenuItem[] => {
+    const ids = targets(r);
+    return [
+      { label: ids.length > 1 ? `Add ${ids.length} signals to dashboard` : "Add to dashboard", run: () => addAll(ids), hint: "↵" },
+      { separator: true },
+      ...ADD_KINDS.map((k) => ({ label: `New ${PANE_LABEL[k].toLowerCase()}`, run: () => addAll(ids, k) })),
+    ];
+  };
   return (
-    <aside className="st-entries" aria-label="Signals" style={{ "--st-entries-w": `${width}px` } as React.CSSProperties}>
+    <aside className="st-entries" aria-label="Signals" style={width === null ? undefined : ({ "--st-entries-w": `${width}px` } as React.CSSProperties)}>
       <ResizeHandle />
+      <div className="st-entries-title">
+        <h2>Signals</h2>
+        {log && <span className="st-lib-count">{log.entries.length.toLocaleString()}</span>}
+      </div>
       <div className="st-entries-head">
         <label className="st-search">
-          <Search size={13} />
-          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={log ? `Search ${log.entries.length.toLocaleString()} signals` : "Search signals"} aria-label="Search signals" disabled={!log} />
+          <Search size={14} />
+          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search signals" aria-label="Search signals" disabled={!log} />
           {query && (
             <button className="st-icon-btn" aria-label="Clear search" onClick={() => setQuery("")}>
               <X size={12} />
@@ -219,13 +275,18 @@ export function EntryBrowser() {
             return (
               <div
                 key={`${r.id}:${index}`}
+                data-row={index}
                 role="treeitem"
                 aria-expanded={r.expandable ? open.has(r.id) : undefined}
                 aria-label={r.label}
                 tabIndex={0}
                 aria-selected={selected.has(r.id)}
                 className={`st-entry ${r.folder ? "is-folder" : ""} ${selected.has(r.id) ? "is-selected" : ""}`}
-                style={{ top: index * ROW, paddingLeft: 8 + r.depth * 14 }}
+                style={{ top: index * ROW, paddingLeft: 6 + r.depth * 14 }}
+                onFocus={() => setFocusId(r.id)}
+                onBlur={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Element | null)) setFocusId((f) => (f === r.id ? null : f));
+                }}
                 draggable
                 onDragStart={(e) => {
                   hover.leave();
@@ -260,9 +321,7 @@ export function EntryBrowser() {
                   const many = ids.length > 1;
                   const t = tuningOn && log && !many ? tunable(log, r.id) : null;
                   openMenu(e.clientX, e.clientY, [
-                    { label: many ? `Add ${ids.length} signals to dashboard` : "Add to dashboard", run: () => addAll(ids), hint: "↵" },
-                    { separator: true },
-                    ...(["graph", "field2d", "field3d", "table", "stats", "swerve", "mechanism", "points", "console"] as PaneKind[]).map((k) => ({ label: `New ${PANE_LABEL[k].toLowerCase()}`, run: () => addAll(ids, k) })),
+                    ...addMenu(r),
                     { separator: true },
                     { label: many ? "Copy names" : "Copy name", run: () => void navigator.clipboard?.writeText(ids.map((id) => id.replace("\u0000", " ")).join("\n")) },
                     ...(t && tuned.has(t.name) ? [{ label: "Stop sending this value", run: () => void sendTuned(t.name, t.ntType, null) }] : []),
@@ -270,9 +329,26 @@ export function EntryBrowser() {
                   ]);
                 }}
               >
-                <span className="st-entry-caret">{r.expandable && <ChevronRight size={12} className={open.has(r.id) ? "is-open" : ""} />}</span>
-                {r.folder && <Folder size={13} className="st-entry-folder" />}
+                <span className="st-entry-caret">{r.expandable && <ChevronRight size={13} className={open.has(r.id) ? "is-open" : ""} />}</span>
+                {r.folder ? <Folder size={14} className="st-entry-folder" /> : <GripVertical size={12} className="st-entry-grip" aria-hidden />}
+                {!r.folder && plotted.has(r.id) && <i className="st-entry-dot" style={{ background: plotted.get(r.id) }} aria-hidden />}
                 <span className="st-entry-name">{r.label}</span>
+                {!r.folder && focusId === r.id && (
+                  <button
+                    type="button"
+                    className="st-entry-add"
+                    aria-label={`Add ${r.label} to a view`}
+                    aria-haspopup="menu"
+                    title="Add to a view"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openMenuAt(e.currentTarget, addMenu(r), "right");
+                    }}
+                    onKeyDown={(e) => e.stopPropagation()}
+                  >
+                    <Plus size={13} /> Add
+                  </button>
+                )}
                 {tune ? (
                   tune.ntType === "boolean" ? (
                     <TuneBool name={tune.name} current={current} tuned={tuned.get(tune.name)} label={r.label} />
@@ -294,6 +370,7 @@ export function EntryBrowser() {
         )}
         {log && !rows.length && <div className="st-empty-hint is-static">No signals match “{query}”</div>}
       </div>
+      {log && <p className="st-entries-foot">Drag a signal to a view. Double-click to add it.</p>}
     </aside>
   );
 }

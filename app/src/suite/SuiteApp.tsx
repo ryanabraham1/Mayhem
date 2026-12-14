@@ -19,14 +19,14 @@ import {
 } from "lucide-react";
 import { useSuiteProject, type SuiteState } from "./useSuiteProject";
 import { RobotProvider, useLiveStatus, useRobot } from "./robot";
-import { samePath, useRepoProject, useRobotRepo } from "./robotRepo";
+import { onRepoChosen, repoProjectFile, samePath, useRepoFollowsProject } from "./robotRepo";
 import { LogLibraryProvider, useLogLibrary } from "./logLibrary";
 import { ProjectPicker } from "./ProjectPicker";
 import { seasonOf } from "./core/seasons.ts";
 import { setRobotTab } from "./robot/robotTab";
 import { ReviewProvider, useReviews } from "./changes/reviewList";
 import { accents, type Accent, type ThemeChoice } from "./settings/theme";
-import { desktop, invoke } from "./native";
+import { desktop } from "./native";
 import { ContextMenuHost } from "./ContextMenu";
 import { installUpdate, startUpdateChecks, useUpdater } from "../updater";
 import { useStudioLink } from "./studio/studioLink";
@@ -229,45 +229,30 @@ function Shell({
     } catch {}
   }, [collapsed]);
   const [projectPicker, setProjectPicker] = useState(false);
-  // Picking the robot code folder shows that robot: its own project file (autos, state machines)
-  // opens and stays linked. A folder already chosen at launch is left to the Overview's prompt.
-  const [repo, setRepo] = useRobotRepo();
-  const repoProject = useRepoProject(repo);
-  const shownRepo = useRef(repo);
-  // And the other way: opening a project file that lives in a git repository makes that repository
-  // the robot code folder, so Changes, Robot values and the rest follow the project. A project
-  // outside any repository leaves the chosen folder alone.
-  const repoRef = useRef(repo);
-  repoRef.current = repo;
-  useEffect(() => {
-    const path = s.projectPath;
-    if (!desktop || !path) return;
-    let current = true;
-    invoke<string | null>("review_git_root", { path })
-      .then((root) => {
-        if (!current || !root || samePath(root, repoRef.current)) return;
-        shownRepo.current = root; // the project is already open; don't reopen the repo's own
-        setRepo(root);
-      })
-      .catch(() => undefined);
-    return () => {
-      current = false;
-    };
-  }, [s.projectPath]);
+  // The robot code folder follows the open project (the git repository its file is in), so
+  // Changes, Simulation, Robot values and the 3D robot all work on the robot this project is for.
+  useRepoFollowsProject(s.project.id, s.projectPath);
+  // And choosing a folder by hand shows that robot: its own project file (autos, state machines) opens.
   const openProjectFile = useRef(s.openProjectFile);
   openProjectFile.current = s.openProjectFile;
   const projectPath = useRef(s.projectPath);
   projectPath.current = s.projectPath;
-  useEffect(() => {
-    if (!repoProject || shownRepo.current === repo) return;
-    shownRepo.current = repo;
-    if (!samePath(projectPath.current, repoProject)) void openProjectFile.current(repoProject);
-  }, [repo, repoProject]);
+  useEffect(
+    () =>
+      onRepoChosen((repo) =>
+        void repoProjectFile(repo).then((file) => {
+          if (file && !samePath(projectPath.current, file)) void openProjectFile.current(file);
+        }),
+      ),
+    [],
+  );
   const [visited, setVisited] = useState(() => new Set<Page>([page]));
   if (!visited.has(page)) setVisited(new Set(visited).add(page));
   useEffect(() => {
-    preloadAllWhenIdle();
-  }, []);
+    // The other pages' code waits for the page the app opened on, so it never competes with it.
+    const first = chunks[page].preload();
+    void first.then(preloadAllWhenIdle, preloadAllWhenIdle);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const setPage = (p: Page) => {
     setPageState(p);
     if (p !== "autos") s.setPlaying(false);
@@ -279,6 +264,12 @@ function Shell({
   useEffect(() => {
     if (studioRequest) setPage("studio");
   }, [studioRequest]);
+  const logsRequest = useStudioLink((x) => x.logsRequested);
+  useEffect(() => {
+    if (logsRequest) setPage("logs");
+  }, [logsRequest]);
+  // Studio's open log, named beside the file status so it stays in view with Studio's library closed.
+  const studioLog = useStudioLink((x) => x.openLog);
   useAppControl({ page, setPage, theme, setTheme, accent, setAccent, s });
 
   return (
@@ -392,6 +383,12 @@ function Shell({
                 : s.reloadedAt
                   ? `Reloaded from disk · ${s.reloadedAt.toLocaleTimeString()}`
                   : "Watching file"}
+            {page === "studio" && studioLog && <span className="mx-disk-status-log" title={`Open in Studio: ${studioLog}`}> · {studioLog}</span>}
+          </span>
+        )}
+        {!s.projectPath && page === "studio" && studioLog && (
+          <span className="mx-disk-status" role="status" title={`Open in Studio: ${studioLog}`}>
+            {studioLog}
           </span>
         )}
         {visited.has("overview") && <KeptPage active={page === "overview"}><OverviewPage s={s} go={setPage} /></KeptPage>}
