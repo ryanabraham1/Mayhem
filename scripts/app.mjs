@@ -170,7 +170,19 @@ async function daemon(options) {
       await (await find(name)).locator.hover(await at((await find(name)).locator, flags));
       return `Hovering “${name}”${flags.x !== undefined || flags.y !== undefined ? ` at ${flags.x ?? 0.5}, ${flags.y ?? 0.5}` : ""}.`;
     },
-    async drag([name], flags) {
+    async drag([name, dx, dy], flags) {
+      if (dx !== undefined) {
+        // A 3D view's camera: drag by dx, dy pixels from the middle of the named element; --right pans instead of orbiting.
+        const box = await (await area(name)).boundingBox();
+        if (!box) throw new Error(`“${name}” is not on screen.`);
+        const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+        const button = flags.right ? "right" : "left";
+        await page.mouse.move(x, y);
+        await page.mouse.down({ button });
+        for (let i = 1; i <= 10; i++) await page.mouse.move(x + (Number(dx) * i) / 10, y + (Number(dy ?? 0) * i) / 10);
+        await page.mouse.up({ button });
+        return `Dragged “${name}” by ${dx}, ${dy ?? 0}${flags.right ? " (pan)" : ""}.`;
+      }
       // Drag across an element from --x to --to (fractions of its width), at --y; --shift holds Shift.
       const l = (await find(name)).locator;
       const box = await l.boundingBox();
@@ -210,18 +222,7 @@ async function daemon(options) {
       for (const k of keys.reverse()) await page.keyboard.up(k);
       return `Held ${key} for ${flags.hold} s.`;
     },
-    // A 3D view's camera: drag orbits (--right pans), wheel zooms, from the middle of the named element.
-    async drag([name, dx, dy], flags) {
-      const box = await (await area(name)).boundingBox();
-      if (!box) throw new Error(`“${name}” is not on screen.`);
-      const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
-      const button = flags.right ? "right" : "left";
-      await page.mouse.move(x, y);
-      await page.mouse.down({ button });
-      for (let i = 1; i <= 10; i++) await page.mouse.move(x + (Number(dx) * i) / 10, y + (Number(dy) * i) / 10);
-      await page.mouse.up({ button });
-      return `Dragged “${name}” by ${dx}, ${dy}${flags.right ? " (pan)" : ""}.`;
-    },
+    // A 3D view's camera: wheel zooms, from the middle of the named element.
     async wheel([name, dy]) {
       const box = await (await area(name)).boundingBox();
       if (!box) throw new Error(`“${name}” is not on screen.`);
