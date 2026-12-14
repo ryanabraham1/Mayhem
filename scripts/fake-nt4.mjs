@@ -5,7 +5,8 @@
 // 50 Hz, and answers time sync. `startFakeNT4({ port })` does the same from a test.
 // It honors subscriptions (topic names or prefixes, "topicsonly", unsubscribe) and takes values clients publish;
 // `tunables: true` adds /Tuning/Kp, /Tuning/Enabled and /Tuning/Mode for trying tuning mode, and `value(name)`
-// reads any topic's latest value (what a client set, for example).
+// reads any topic's latest value (what a client set, for example). `orions: [{ name, conn }]` puts Orion vision
+// coprocessors in the server's `$clients` list (as NetworkTables clients `orion-<name>` connected from `conn`).
 import { createServer } from "node:http";
 import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
@@ -41,6 +42,13 @@ function pack(value, out = []) {
     h[0] = 0xc6;
     h.writeUInt32BE(value.length, 1);
     out.push(...h, ...value);
+  } else if (value && typeof value === "object" && !Array.isArray(value)) {
+    const entries = Object.entries(value);
+    const h = Buffer.alloc(5);
+    h[0] = 0xdf;
+    h.writeUInt32BE(entries.length, 1);
+    out.push(...h);
+    for (const [k, v] of entries) pack(v, pack(k, out));
   } else if (Array.isArray(value)) {
     const h = Buffer.alloc(5);
     h[0] = 0xdd;
@@ -160,7 +168,7 @@ const TUNABLES = [
   { name: "/Tuning/Mode", type: "string", value: "Auto" },
 ];
 
-export function startFakeNT4({ port = 5810, host = "127.0.0.1", hz = 50, tunables = false } = {}) {
+export function startFakeNT4({ port = 5810, host = "127.0.0.1", hz = 50, tunables = false, orions = [] } = {}) {
   const started = performance.now();
   const now = () => Math.round((performance.now() - started) * 1000) + 5_000_000; // robot clock, µs
   const clients = new Set();
@@ -169,7 +177,11 @@ export function startFakeNT4({ port = 5810, host = "127.0.0.1", hz = 50, tunable
   const last = new Map();
   for (const [name, text] of Object.entries(SCHEMAS)) last.set(topics.findIndex((x) => x.name === name), [5, new Uint8Array(Buffer.from(text))]);
   if (tunables) for (const t of TUNABLES) last.set(topics.push({ name: t.name, type: t.type }) - 1, [TYPE_IDS[t.type], t.value]);
-  const matches = (sub, name) => sub.topics.some((x) => (sub.prefix ? name.startsWith(x) : name === x));
+  // The server's meta topic: every client connected, as MessagePack [{ id, conn }].
+  const clientsTopic = topics.push({ name: "$clients", type: "msgpack" }) - 1;
+  last.set(clientsTopic, [5, new Uint8Array(pack(orions.map((o) => ({ id: `orion-${o.name}`, conn: o.conn }))))]);
+  // As in ntcore, a prefix only reaches the server's `$` meta topics if it starts with `$` itself.
+  const matches = (sub, name) => sub.topics.some((x) => (sub.prefix ? name.startsWith(x) && (x.startsWith("$") || !name.startsWith("$")) : name === x));
   const sees = (c, i) => [...c.subs.values()].some((sub) => matches(sub, topics[i].name));
   const wants = (c, i) => [...c.subs.values()].some((sub) => !sub.topicsonly && matches(sub, topics[i].name));
   /** Announces newly visible topics to a client and sends the latest values of newly wanted ones. */

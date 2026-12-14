@@ -105,6 +105,11 @@ Studio is the log viewer. Open a file (WPILOG, `.dslog`/`.dsevents`, CSV, RLOG, 
 - **Timeline:** click or drag to seek, scroll to zoom, drag to pan, and zoom to the enabled period or a selection. `?` lists the keyboard shortcuts.
 - **Live:** under Robot, **Connect** to the robot (team number, `sim` or an address) and Studio streams NetworkTables; **Back to live** returns to the newest data after you scrub. Each live session is saved as it records, so it survives a closed app; the last three are under **Recent live sessions**.
 - **Video:** load a file, a YouTube link or the match video from The Blue Alliance, then sync it to the log.
+- **Cameras (desktop):** a log with Orion camera recordings on this computer opens with a **Cameras** view (Alt+O) playing every camera together, lined up by the robot clock. **Add camera** adds a recording the log doesn't name.
+
+## Download Orion camera recordings
+
+On **Logs → Cameras** (desktop), Mayhem asks the robot which Orion coprocessors are connected (they show up as NetworkTables clients `orion-<name>`), so every Orion is found without typing an address. Each one's recordings are listed under its name. Download one, use **Download all**, or turn on **Download new recordings automatically** to check every minute while Mayhem is open. Orion converts a recording to MP4 before it is sent. Add an Orion that isn't connected to the robot under **Other Orions**. Recordings are stored per Orion in the app's `cameras` folder; delete them from the **On this computer** list.
 
 ## Connect and collect recordings
 

@@ -28,6 +28,7 @@ import { closeDashboard, reopenDashboard } from "./DashboardHistory";
 import { ComputedEditorHost } from "./ComputedEditor";
 import { popOut, setWindowOpener, useHubSync } from "./popout";
 import { setVideoHost } from "./video/videoHost";
+import { setCameraHost } from "./video/cameraHost";
 import "./studio.css";
 
 function download(name: string, text: string) {
@@ -549,6 +550,10 @@ export function StudioApp({ host = {}, brand, libraryExtra }: { host?: StudioHos
     setVideoHost(host.video ?? null);
     return () => setVideoHost(null);
   }, [host.video]);
+  useEffect(() => {
+    setCameraHost(host.cameras ?? null);
+    return () => setCameraHost(null);
+  }, [host.cameras]);
   const popOutFocused = () => {
     const st = useStudio.getState();
     const dash = activeDashboard(st.workspace);

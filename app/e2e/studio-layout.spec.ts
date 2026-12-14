@@ -33,7 +33,7 @@ test("the toolbar's Add view menu lists every view with its shortcut, and a lock
   await emptyDashboard(page);
   await page.getByRole("button", { name: "Add view" }).click();
   const menu = page.getByRole("menu");
-  await expect(menu.getByRole("menuitem")).toHaveText([/Line graph/, /2D field/, /3D field/, /Table/, /Console/, /Statistics/, /Swerve/, /Mechanism/, /Joysticks/, /Metadata/, /Video/, /Points/]);
+  await expect(menu.getByRole("menuitem")).toHaveText([/Line graph/, /2D field/, /3D field/, /Table/, /Console/, /Statistics/, /Swerve/, /Mechanism/, /Joysticks/, /Metadata/, /Video/, /Cameras/, /Points/]);
   await expect(menu.getByRole("menuitem", { name: "Statistics" })).toContainText("Alt+S");
   // Keyboard: the menu opens focused on its first view; arrows move, Enter adds.
   await expect(menu.getByRole("menuitem", { name: "Line graph" })).toBeFocused();

@@ -48,6 +48,7 @@ export const NEW_VIEW_KEYS: [string, PaneKind, string][] = [
   ["KeyC", "console", "C"],
   ["KeyS", "stats", "S"],
   ["KeyV", "video", "V"],
+  ["KeyO", "cameras", "O"],
   ["KeyJ", "joysticks", "J"],
   ["KeyD", "swerve", "D"],
   ["KeyM", "mechanism", "M"],
