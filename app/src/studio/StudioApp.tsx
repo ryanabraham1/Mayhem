@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight, Command, Download, FilePlus2, FileText, FolderOpen, Keyboard, Lock, MoreHorizontal, PanelLeft, PanelRight, PictureInPicture2, Plus, Radio, Search, Settings, TriangleAlert, Unplug, X } from "lucide-react";
 import { useStudio } from "./store";
-import { activeDashboard, PANE_KINDS, PANE_LABEL, PALETTE, parseWorkspace, type Dashboard } from "./core/layout.ts";
+import { activeDashboard, duplicateDashboard, PANE_KINDS, PANE_LABEL, PALETTE, parseWorkspace, type Dashboard } from "./core/layout.ts";
 import { EntryBrowser } from "./EntryBrowser";
 import { DashboardView, PANE_ICON } from "./Tiles";
 import { Timeline } from "./Timeline";
 import { LiveSessions } from "./LiveSessions";
 import { CommandPalette } from "./CommandPalette";
 import { MenuHost, openMenu, openMenuAt, type MenuItem } from "./Menu";
+import { Notice } from "./Notice";
 import { useStudioCommands, type StudioHost } from "./commands";
 import { addFiles, openFiles } from "./actions";
 import { addLibraryLog, OpenLogTools } from "./LogTools";
@@ -107,7 +108,7 @@ function DashboardTabs({ editing, setEditing, importDashboards }: { editing: str
     const items: MenuItem[] = [
       { label: "Rename", run: () => setEditing(d.id) },
       { label: d.locked ? "Unlock" : "Lock", run: () => s().changeDashboard((x) => ({ ...x, locked: !d.locked }), d.id) },
-      { label: "Duplicate", run: () => s().setWorkspace({ ...s().workspace, dashboards: [...s().workspace.dashboards, { ...structuredClone(d), id: `dash-${Date.now().toString(36)}`, name: `${d.name} copy`, locked: false }] }) },
+      { label: "Duplicate", run: () => s().setWorkspace({ ...s().workspace, dashboards: [...s().workspace.dashboards, duplicateDashboard(d)] }) },
       { label: "Export…", run: () => download(`${d.name}.dashboard.json`, JSON.stringify({ version: 1, dashboards: [d], active: d.id }, null, 2)) },
       { separator: true },
       ...folders.filter((f) => f !== d.folder).map((f) => ({ label: `Move to ${f}`, run: () => s().changeDashboard((x) => ({ ...x, folder: f }), d.id) })),
@@ -658,6 +659,7 @@ export function StudioApp({ host = {}, brand, libraryExtra }: { host?: StudioHos
       }}
     >
       <MenuHost />
+      <Notice />
       <CommandPalette open={palette} close={() => setPalette(false)} />
       {help && <ShortcutsHelp host={shortcutHost} close={() => setHelp(false)} />}
       <input ref={fileInput} type="file" accept={LOG_FILE_ACCEPT} multiple hidden aria-label="Open log file" onChange={(e) => (void open(e.target.files), (e.target.value = ""))} />

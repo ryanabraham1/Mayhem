@@ -3,17 +3,17 @@ import { ChevronDown, Crosshair, EyeOff, Maximize, RotateCw } from "lucide-react
 import { PALETTE, type Pane, type PaneSignal } from "../core/layout.ts";
 import type { LogData } from "../core/source.ts";
 import { matchPeriods, type Period } from "../core/match.ts";
-import { moduleStates, poses2, type Pose2 } from "../core/geometry.ts";
+import { moduleStates, poses2, type ModuleState, type Pose2 } from "../core/geometry.ts";
 import { useStudio } from "../store";
 import { useCanvas, type Theme } from "./canvas";
 import { openMenu, openMenuAt, type MenuItem } from "../Menu";
 import { AssignFooter, POSE_GROUPS } from "./AssignFooter";
 import { DEFAULT_SEASON, SEASONS, type Season } from "../../suite/core/seasons.ts";
-import { PROJECT_KEY } from "../../suite/storage.ts";
 import { FIELD_IMAGES, INCHES, fieldImageFor, useImage, type FieldImage } from "../fieldAssets";
 import { usePrefs } from "../prefs";
 import { coordinateMenuItem } from "./fieldMenus.ts";
 import { frameOf, fromBlue, systemFor, toBlue as toBlueFrame, type CoordinateSystem } from "./coordinates";
+import { robotSizeFor, robotSizes } from "./robotSize.ts";
 import {
   APRILTAG_VARIANTS,
   CHILD_TYPES,
@@ -119,29 +119,6 @@ export function toBlueWall(p: Pose2, system: CoordinateSystem, red: boolean, len
   return toBlueFrame(p, frameOf(system, red, length, width));
 }
 
-/** The robot's bumper size from the open Mayhem project, meters (length along its heading, width), if there is one. */
-function projectRobot(): [number, number] | null {
-  try {
-    const robot = (JSON.parse(localStorage.getItem(PROJECT_KEY) ?? "null") as { robot?: { length?: unknown; width?: unknown } } | null)?.robot;
-    return typeof robot?.length === "number" && typeof robot.width === "number" && robot.length > 0 && robot.width > 0 ? [robot.length, robot.width] : null;
-  } catch {
-    return null;
-  }
-}
-/** Robot size choices: the project's robot, then AdvantageScope's large, medium and small (30, 27, 24 in). */
-function robotSizes() {
-  const project = projectRobot();
-  return [
-    ...(project ? [{ id: "project", label: `This project's robot (${project[0].toFixed(2)} × ${project[1].toFixed(2)} m)`, size: project }] : []),
-    { id: "30", label: "30 in (large)", size: [30 * INCHES, 30 * INCHES] as [number, number] },
-    { id: "27", label: "27 in (medium)", size: [27 * INCHES, 27 * INCHES] as [number, number] },
-    { id: "24", label: "24 in (small)", size: [24 * INCHES, 24 * INCHES] as [number, number] },
-  ];
-}
-const robotSizeFor = (pane: Pane) => {
-  const sizes = robotSizes();
-  return sizes.find((s) => s.id === String(pane.options?.robotSize)) ?? sizes[0];
-};
 
 const HEAT = [
   [0, 0.15, 0.4, 1],
@@ -249,7 +226,7 @@ export function Field2D({ pane }: { pane: Pane }) {
   const orientation = (pane.options?.orientation as Orientation | undefined) ?? "auto";
   const coordinatePref = usePrefs((p) => p.coordinateSystem);
   const system = systemFor(pane, coordinatePref, field.coordinateSystem);
-  const [robotLength, robotWidth] = robotSizeFor(pane).size;
+  const [robotLength, robotWidth] = robotSizeFor(pane.options).size;
   const trail = Number(pane.options?.trail ?? 3);
   const camera = fieldCameraOf(pane);
   const follow = camera !== "unlocked";
@@ -857,7 +834,7 @@ function drawModules(
   p: Pose2,
   length: number,
   width: number,
-  states: { speed: number; angle: number }[],
+  states: ModuleState[],
   order: string,
   color: string,
   px: (x: number, y: number) => [number, number],
@@ -869,7 +846,7 @@ function drawModules(
   states.slice(0, corners.length).forEach((m, i) => {
     let speed = m.speed,
       angle = m.angle;
-    if (Math.abs(speed) < 0.05) return;
+    if (Math.abs(speed) < 0.05 && !m.angleOnly) return;
     if (speed < 0) {
       speed = -speed;
       angle += Math.PI;
@@ -880,6 +857,14 @@ function drawModules(
       rot: p.rot + angle,
     };
     const at = onRobot(base, px);
+    if (m.angleOnly) {
+      // A module position: the wheel's direction, the same length at any speed, no arrowhead.
+      ctx.beginPath();
+      ctx.moveTo(...at(-0.1, 0));
+      ctx.lineTo(...at(0.1, 0));
+      ctx.stroke();
+      return;
+    }
     const len = (speed / 5) * 0.9,
       head = Math.min(0.1, len * 0.4);
     ctx.beginPath();
@@ -922,7 +907,7 @@ export function field2dMenu(pane: Pane, at: [number, number]): MenuItem[] {
   const camera = fieldCameraOf(pane);
   const trail = Number(pane.options?.trail ?? 3);
   const units: Units = (pane.options?.units as Units | undefined) ?? "m";
-  const size = robotSizeFor(pane);
+  const size = robotSizeFor(pane.options);
   const sub = (items: MenuItem[]) => () => openMenu(at[0], at[1], items);
   return [
     { label: `Field: ${field.name}`, hint: "›", run: sub(FIELD_IMAGES.map((f) => ({ label: f.name, checked: f.id === field.id, run: () => update(fieldChoice(f.id)) }))) },

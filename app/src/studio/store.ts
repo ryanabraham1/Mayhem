@@ -23,6 +23,7 @@ import {
   parseWorkspace,
   removePane,
   resizeSplit,
+  editDashboard,
   updateDashboard,
   updatePane,
   type Dashboard,
@@ -34,6 +35,7 @@ import {
 } from "./core/layout.ts";
 
 const WORKSPACE_KEY = "mayhem.studio.workspace.v1";
+export const LOCKED_NOTICE = "This dashboard is locked. Unlock it from its tab menu to change its panes.";
 /** The index each opened log was read with, so another window (a pop-out) can show the same log without reading it again. */
 export const logIndexes = new WeakMap<LogData, LogIndex>();
 export const MAX_STUDIO_BYTES = 1024 * 1024 * 1024;
@@ -103,6 +105,8 @@ export interface StudioState {
   focused: string | null;
   bookmarks: Bookmark[];
   hover: number | null;
+  /** A short message shown for a moment (a change a locked dashboard refused); `at` tells repeats apart. */
+  notice: { text: string; at: number } | null;
 
   /** `extra`: files opened with this one (the other half of a .dslog/.dsevents pair). */
   openBuffer(name: string, buffer: ArrayBuffer, extra?: { name: string; buffer: ArrayBuffer }[]): Promise<LogData>;
@@ -133,7 +137,10 @@ export interface StudioState {
   setSelection(sel: [number, number] | null): void;
   setHover(t: number | null): void;
   setWorkspace(w: Workspace): void;
-  changeDashboard(f: (d: Dashboard) => Dashboard, id?: string): void;
+  /** Changes a dashboard. A locked one refuses changes to its panes and layout (not its name, color, folder,
+   * lock or view settings) and says so; returns whether the change was made. */
+  changeDashboard(f: (d: Dashboard) => Dashboard, id?: string): boolean;
+  notify(text: string): void;
   selectDashboard(id: string): void;
   newDashboard(name?: string, auto?: boolean): Dashboard;
   deleteDashboard(id: string): void;
@@ -277,6 +284,7 @@ export const useStudio = create<StudioState>((set, get) => {
     focused: null,
     bookmarks: [],
     hover: null,
+    notice: null,
 
     async openBuffer(name, buffer, extra) {
       get().setPlaying(false);
@@ -481,7 +489,16 @@ export const useStudio = create<StudioState>((set, get) => {
     },
     changeDashboard(f, id) {
       const w = get().workspace;
-      commitWorkspace(updateDashboard(w, id ?? w.active, f));
+      const r = editDashboard(w, id ?? w.active, f);
+      if (r.refused) {
+        get().notify(LOCKED_NOTICE);
+        return false;
+      }
+      if (r.workspace !== w) commitWorkspace(r.workspace);
+      return true;
+    },
+    notify(text) {
+      set({ notice: { text, at: Date.now() } });
     },
     selectDashboard(id) {
       const w = get().workspace;
@@ -516,7 +533,11 @@ export const useStudio = create<StudioState>((set, get) => {
       const w = get().workspace;
       const d = activeDashboard(w);
       const r = addPane(d, kind, opts);
-      if (!d.locked) commitWorkspace(updateDashboard(w, d.id, () => r.dashboard));
+      if (d.locked) {
+        get().notify(LOCKED_NOTICE);
+        return r.pane;
+      }
+      commitWorkspace(updateDashboard(w, d.id, () => r.dashboard));
       set({ focused: r.pane.id });
       return r.pane;
     },
