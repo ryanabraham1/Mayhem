@@ -10,7 +10,7 @@ use std::{
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
-    sync::{mpsc, Arc, LazyLock, Mutex},
+    sync::{mpsc, Arc, Mutex, OnceLock},
     time::{Duration, Instant},
 };
 
@@ -439,7 +439,12 @@ impl Session {
     }
 }
 
-static SESSIONS: LazyLock<Mutex<HashMap<String, Arc<Mutex<Session>>>>> = LazyLock::new(Default::default);
+type Sessions = Mutex<HashMap<String, Arc<Mutex<Session>>>>;
+/// The live sims running now, by id.
+fn live_sessions() -> &'static Sessions {
+    static SESSIONS: OnceLock<Sessions> = OnceLock::new();
+    SESSIONS.get_or_init(Default::default)
+}
 
 fn keep_tail(tail: &Mutex<String>, line: &str) {
     if let Ok(mut t) = tail.lock() {
@@ -460,7 +465,7 @@ fn prune_sessions(sessions: &Path, keep: usize) {
         .filter(|e| e.path().is_dir())
         .map(|e| (e.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH), e.path()))
         .collect();
-    dirs.sort_by(|a, b| b.0.cmp(&a.0));
+    dirs.sort_by_key(|d| std::cmp::Reverse(d.0));
     for (_, dir) in dirs.into_iter().skip(keep) {
         let _ = fs::remove_dir_all(dir);
     }
@@ -541,7 +546,7 @@ pub async fn sim_session_start(dir: String, alliance: String, field: bool) -> Re
                 return Err(e);
             }
         };
-        SESSIONS.lock().map_err(|e| e.to_string())?.insert(id.clone(), Arc::new(Mutex::new(session)));
+        live_sessions().lock().map_err(|e| e.to_string())?.insert(id.clone(), Arc::new(Mutex::new(session)));
         Ok(Started { id, folder: out.display().to_string(), state })
     })
     .await
@@ -549,7 +554,7 @@ pub async fn sim_session_start(dir: String, alliance: String, field: bool) -> Re
 }
 
 fn session(id: &str) -> Result<Arc<Mutex<Session>>, String> {
-    SESSIONS.lock().map_err(|e| e.to_string())?.get(id).cloned().ok_or_else(|| "That live sim has stopped.".to_string())
+    live_sessions().lock().map_err(|e| e.to_string())?.get(id).cloned().ok_or_else(|| "That live sim has stopped.".to_string())
 }
 
 /// Sends one request (`{ steps, read?, topics?, devices? }`, probe.cpp) and returns the robot's state after it.
@@ -582,7 +587,7 @@ pub struct Stopped {
 #[tauri::command]
 pub async fn sim_session_stop(id: String) -> Result<Stopped, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let Some(session) = SESSIONS.lock().map_err(|e| e.to_string())?.remove(&id) else {
+        let Some(session) = live_sessions().lock().map_err(|e| e.to_string())?.remove(&id) else {
             return Ok(Stopped { log: None, result: None });
         };
         let mut s = session.lock().map_err(|e| e.to_string())?;
@@ -609,7 +614,7 @@ pub async fn sim_session_stop(id: String) -> Result<Stopped, String> {
 
 /// Stops every live sim: the app is closing.
 pub fn stop_all_sessions() {
-    let sessions: Vec<_> = SESSIONS.lock().map(|mut m| m.drain().map(|(_, s)| s).collect()).unwrap_or_default();
+    let sessions: Vec<_> = live_sessions().lock().map(|mut m| m.drain().map(|(_, s)| s).collect()).unwrap_or_default();
     for session in sessions {
         if let Ok(mut s) = session.lock() {
             let _ = s.child.kill();
