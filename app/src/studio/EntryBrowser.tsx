@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, CircleAlert, Copy, Folder, GripVertical, Plus, Search, SlidersHorizontal, Sigma, TriangleAlert, X } from "lucide-react";
 import { formatValue, isExpandableType, structuredType, type LogData } from "./core/source.ts";
 import { saveFile } from "./saveFile";
@@ -11,6 +11,7 @@ import { addSignalSmart } from "./actions";
 import { openMenu, openMenuAt, type MenuItem } from "./Menu";
 import { usePrefs } from "./prefs";
 import { setSidebarWanted } from "./liveControl";
+import { viewTime } from "./timeSelection";
 import { EntryTipBody, latestValue, ResizeHandle, sendTuned, setDragCount, SIGNALS_MIME, TuneBool, TuneInput, tunable, tunedText, tuner, useCanTune, useHoverCard, useTuning } from "./EntryExtras";
 
 export const SIGNAL_MIME = "application/x-mayhem-signal";
@@ -102,18 +103,30 @@ export function shortValue(log: LogData, id: string, value: unknown): string {
 
 const isStruct = (v: unknown) => !!v && typeof v === "object" && !Array.isArray(v) && !(v instanceof Uint8Array);
 
-/** The signal's value at the cursor (or where the pointer is on a graph), as DogLog's entry list shows it. */
-function EntryValue({ log, id }: { log: LogData; id: string }) {
-  const time = useStudio((s) => s.hover ?? s.time);
-  const value = log.valueAt(id, time);
+/** A row's value at a time as one string, so a row re-renders only when what it shows changes: a flag (t/f for a
+ * boolean, o for a struct, - otherwise), then the short text, a tab, and the full value for the tooltip. */
+function rowValue(log: LogData, id: string, t: number): string {
+  const value = log.valueAt(id, t);
   const text = shortValue(log, id, value);
-  if (!text) return null;
+  if (!text) return "";
+  return `${value === true ? "t" : value === false ? "f" : isStruct(value) ? "o" : "-"}${text}\t${formatValue(value)}`;
+}
+
+/** The signal's value at the hovered (or selected) time, as DogLog's entry list and AdvantageScope's sidebar show
+ * it: numbers with units, text, struct fields, and booleans with a green/red dot. Each row subscribes to its own
+ * value, so moving the time re-renders only rows whose value changed (and only rows on screen exist). */
+const EntryValue = memo(function EntryValue({ log, id }: { log: LogData; id: string }) {
+  const shown = useStudio((s) => (s.log === log ? rowValue(log, id, viewTime(s)) : ""));
+  if (!shown) return null;
+  const flag = shown[0];
+  const [text, full] = shown.slice(1).split("\t");
   return (
-    <span className={`st-entry-value ${value === true ? "is-true" : value === false ? "is-false" : ""} ${isStruct(value) ? "is-struct" : ""}`} title={formatValue(value)} data-value>
+    <span className={`st-entry-value ${flag === "t" ? "is-true" : flag === "f" ? "is-false" : ""} ${flag === "o" ? "is-struct" : ""}`} title={full} data-value>
+      {(flag === "t" || flag === "f") && <i className="st-entry-bool" role="img" aria-label={flag === "t" ? "true" : "false"} />}
       {text}
     </span>
   );
-}
+});
 
 /** The folder rows (and, for a struct field, the struct's row) to open so `id` shows in the tree. */
 export function branchesTo(log: LogData, id: string): string[] {

@@ -7,6 +7,7 @@ import { openMenu } from "../Menu";
 import { SignalChips, moveSignal, shortName } from "./SignalChips";
 import { formatLogTime } from "../prefs";
 import { parseLogTime } from "./timeInput";
+import { selectedTime } from "../timeSelection";
 
 const ROW = 24;
 const COLUMN_MIME = "application/x-mayhem-column";
@@ -72,6 +73,8 @@ function rowAt(times: Float64Array, t: number) {
 export function TableView({ pane }: { pane: Pane }) {
   const log = useStudio((s) => s.log);
   const time = useStudio((s) => s.time);
+  const selected = useStudio((s) => selectedTime(s) !== null);
+  const hover = useStudio((s) => s.hover);
   const playing = useStudio((s) => s.playing);
   const scroller = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
@@ -89,6 +92,7 @@ export function TableView({ pane }: { pane: Pane }) {
     return mergedTimes(signals.map((s) => changeTimes(log, s.id)));
   }, [log, key, everySample]);
   const cursorRow = useMemo(() => rowAt(times, time), [times, time]);
+  const hoverRow = useMemo(() => (hover === null ? -1 : rowAt(times, hover)), [times, hover]);
   useEffect(() => {
     const el = scroller.current;
     if (!el) return;
@@ -132,7 +136,19 @@ export function TableView({ pane }: { pane: Pane }) {
   for (let i = first; i < last; i++) {
     const t = times[i];
     rows.push(
-      <div key={i} role="row" className={`st-table-row ${i === cursorRow ? "is-cursor" : ""}`} style={{ top: i * ROW }} onClick={() => useStudio.getState().seek(t)}>
+      <div
+        key={i}
+        role="row"
+        className={`st-table-row ${selected && i === cursorRow ? "is-cursor" : ""} ${i === hoverRow && i !== cursorRow ? "is-hover" : ""}`}
+        style={{ top: i * ROW }}
+        onClick={() => useStudio.getState().seek(t)}
+        // Hovering a row previews its time in every view; right-click deselects the time (AdvantageScope).
+        onPointerEnter={() => useStudio.getState().setHover(t)}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          useStudio.getState().deselect();
+        }}
+      >
         <span role="cell" className="st-table-time">
           {formatLogTime(t, log, 3)}
         </span>
@@ -213,7 +229,7 @@ export function TableView({ pane }: { pane: Pane }) {
             </span>
           ))}
         </div>
-        <div className="st-table-body" ref={scroller} onScroll={(e) => setScrollTop((e.target as HTMLDivElement).scrollTop)}>
+        <div className="st-table-body" ref={scroller} onScroll={(e) => setScrollTop((e.target as HTMLDivElement).scrollTop)} onPointerLeave={() => useStudio.getState().setHover(null)}>
           <div style={{ height: times.length * ROW, position: "relative" }}>{rows}</div>
         </div>
       </div>
