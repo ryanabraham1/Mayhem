@@ -32,9 +32,21 @@ import {
   type PaneSignal,
   type Side,
   type Workspace,
+  newId,
 } from "./core/layout.ts";
+import type { ComputedDef } from "./core/computed.ts";
 
 const WORKSPACE_KEY = "mayhem.studio.workspace.v1";
+const CLOSED_KEY = "mayhem.studio.closedDashboards.v1";
+/** How many closed dashboards can be reopened (DogLog keeps 25). */
+const MAX_CLOSED = 25;
+/** Edits closer together than this are one undo step (dragging a divider, typing an axis range). */
+const UNDO_MERGE_MS = 500;
+const MAX_UNDO = 100;
+export interface NoticeAction {
+  label: string;
+  run: () => void;
+}
 export const LOCKED_NOTICE = "This dashboard is locked. Unlock it from its tab menu to change its panes.";
 /** The index each opened log was read with, so another window (a pop-out) can show the same log without reading it again. */
 export const logIndexes = new WeakMap<LogData, LogIndex>();
@@ -53,16 +65,82 @@ function loadWorkspace(): Workspace {
 }
 
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
-function saveWorkspace(w: Workspace) {
+let unsaved: Workspace | null = null;
+function writeWorkspace() {
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    try {
-      localStorage.setItem(WORKSPACE_KEY, JSON.stringify({ ...w, blankStart: true }));
-    } catch {
-      /* storage full or blocked: the workspace stays in memory */
-    }
-  }, 250);
+  if (!unsaved) return;
+  try {
+    localStorage.setItem(WORKSPACE_KEY, JSON.stringify({ ...unsaved, blankStart: true }));
+  } catch {
+    /* storage full or blocked: the workspace stays in memory */
+  }
+  unsaved = null;
 }
+function saveWorkspace(w: Workspace) {
+  unsaved = w;
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(writeWorkspace, 250);
+}
+// An edit made just before the window closes or reloads is kept.
+if (typeof window !== "undefined") window.addEventListener("pagehide", writeWorkspace);
+
+/** A closed dashboard, kept to reopen where it was. */
+export interface ClosedDashboard {
+  dashboard: Dashboard;
+  index: number;
+}
+
+function loadClosed(): ClosedDashboard[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(CLOSED_KEY) ?? "[]");
+    return Array.isArray(raw) ? raw.filter((c) => c && typeof c.index === "number" && c.dashboard && typeof c.dashboard.id === "string" && typeof c.dashboard.panes === "object") : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveClosed(list: ClosedDashboard[]) {
+  try {
+    localStorage.setItem(CLOSED_KEY, JSON.stringify(list));
+  } catch {
+    /* storage full or blocked: reopening works until the app closes */
+  }
+}
+
+/** Per dashboard: earlier versions to undo to, versions undone, and when the last edit was recorded. */
+interface History {
+  undo: Dashboard[];
+  redo: Dashboard[];
+  at: number;
+  /** What the last recorded edit changed (see changeKind), to merge a run of the same edit. */
+  kind: string;
+}
+const histories = new Map<string, History>();
+const historyOf = (id: string) => {
+  let h = histories.get(id);
+  if (!h) histories.set(id, (h = { undo: [], redo: [], at: 0, kind: "" }));
+  return h;
+};
+/** When a dashboard was last closed: Undo right after closing one reopens it. */
+let closedAt = 0;
+
+/** What an edit changed: the layout, which panes, which settings. Quick edits of the same layout or panes (a
+ * drag) are one step. */
+function changeKind(a: Dashboard, b: Dashboard): string {
+  const parts: string[] = [];
+  if (a.root !== b.root) parts.push("layout");
+  if (a.panes !== b.panes) {
+    const ids = new Set([...Object.keys(a.panes), ...Object.keys(b.panes)]);
+    parts.push(...[...ids].filter((id) => a.panes[id] !== b.panes[id]).sort());
+  }
+  // Settings changed with one action each are never merged.
+  for (const k of ["name", "color", "folder", "computed"] as const) if (a[k] !== b[k]) parts.push(`${k}:${performance.now()}`);
+  return parts.join(" ");
+}
+
+/** Whether `b` differs from `a` only in being locked or unlocked (not an undo step, as in DogLog). */
+const onlyLockChanged = (a: Dashboard, b: Dashboard) =>
+  a.locked !== b.locked && a.root === b.root && a.panes === b.panes && a.name === b.name && a.color === b.color && a.folder === b.folder && a.computed === b.computed;
 
 export interface Bookmark {
   id: string;
@@ -101,12 +179,17 @@ export interface StudioState {
   /** Visible time range shared by every graph. */
   range: [number, number];
   selection: [number, number] | null;
+  /** The graphs' time range stays put: seeking outside it and playing past it don't move it. */
+  rangeLocked: boolean;
   workspace: Workspace;
+  /** Closed dashboards, most recent last (they survive restarts). */
+  closed: ClosedDashboard[];
   focused: string | null;
   bookmarks: Bookmark[];
   hover: number | null;
   /** A short message shown for a moment (a change a locked dashboard refused); `at` tells repeats apart. */
-  notice: { text: string; at: number } | null;
+  /** A short message at the bottom of the window; `action` is a button on it (Undo, Unlock). */
+  notice: { text: string; at: number; locked: boolean; action?: NoticeAction } | null;
 
   /** `extra`: files opened with this one (the other half of a .dslog/.dsevents pair). */
   openBuffer(name: string, buffer: ArrayBuffer, extra?: { name: string; buffer: ArrayBuffer }[]): Promise<LogData>;
@@ -127,6 +210,7 @@ export interface StudioState {
   setSpeed(speed: number): void;
   setLoop(loop: boolean): void;
   setRange(t0: number, t1: number): void;
+  setRangeLocked(locked: boolean): void;
   zoomAll(): void;
   /** Zooms to when the robot was enabled (AdvantageScope's Ctrl+\\); false when the log has no enabled data. */
   zoomEnabled(): boolean;
@@ -140,10 +224,20 @@ export interface StudioState {
   /** Changes a dashboard. A locked one refuses changes to its panes and layout (not its name, color, folder,
    * lock or view settings) and says so; returns whether the change was made. */
   changeDashboard(f: (d: Dashboard) => Dashboard, id?: string): boolean;
-  notify(text: string): void;
+  notify(text: string, opts?: { action?: NoticeAction; locked?: boolean }): void;
   selectDashboard(id: string): void;
   newDashboard(name?: string, auto?: boolean): Dashboard;
+  /** Closes (deletes) a dashboard; it can be reopened with `reopenDashboard` or undone. */
   deleteDashboard(id: string): void;
+  /** Reopens the most recently closed dashboard where it was; null when none is closed. */
+  reopenDashboard(): Dashboard | null;
+  /** Undoes the active dashboard's last edit (or reopens a dashboard closed just now). "locked" when the
+   * dashboard is locked, false when there is nothing to undo. */
+  undo(): boolean | "locked";
+  redo(): boolean | "locked";
+  /** Whether the active dashboard has edits to undo / redo. */
+  canUndo(): boolean;
+  canRedo(): boolean;
   /** Moves a dashboard tab to `index` in the tab order (Ctrl+[ / Ctrl+] or dragging a tab). */
   moveDashboard(id: string, index: number): void;
   addPane(kind: PaneKind, opts?: { target?: string; side?: Side; signals?: PaneSignal[]; title?: string }): Pane;
@@ -237,14 +331,42 @@ function stopLive() {
 }
 
 export const useStudio = create<StudioState>((set, get) => {
-  const commitWorkspace = (w: Workspace) => {
+  const commitWorkspace = (w: Workspace, record = true) => {
+    const prev = get().workspace;
+    if (record && w !== prev) {
+      const now = performance.now();
+      for (const d of w.dashboards) {
+        const old = prev.dashboards.find((x) => x.id === d.id);
+        if (!old || old === d || onlyLockChanged(old, d)) continue;
+        const h = historyOf(d.id);
+        const kind = changeKind(old, d);
+        // A run of quick edits of the same thing (dragging a divider or an axis) is one step: keep the version
+        // from before the first.
+        if (!h.undo.length || now - h.at > UNDO_MERGE_MS || kind !== h.kind) {
+          h.undo.push(old);
+          if (h.undo.length > MAX_UNDO) h.undo.shift();
+        }
+        h.at = now;
+        h.kind = kind;
+        h.redo = [];
+      }
+    }
     saveWorkspace(w);
     set({ workspace: w });
+  };
+  /** Puts `d` in place of the dashboard with its id, keeping its lock, without recording an undo step. */
+  const restore = (d: Dashboard) => {
+    const w = get().workspace;
+    const current = w.dashboards.find((x) => x.id === d.id);
+    commitWorkspace({ ...w, dashboards: w.dashboards.map((x) => (x.id === d.id ? { ...d, locked: current?.locked } : x)) }, false);
+    const focused = get().focused;
+    if (focused && !d.panes[focused]) set({ focused: null });
   };
   const fitToLog = (log: LogData) => {
     const w = get().workspace;
     const next = fitWorkspace(w, (id) => !!log.signal(id));
-    if (next !== w) commitWorkspace(next);
+    // Studio switching dashboards to fit a new log isn't an edit to undo.
+    if (next !== w) commitWorkspace(next, false);
   };
   const tick = (now: number) => {
     const s = get();
@@ -265,8 +387,8 @@ export const useStudio = create<StudioState>((set, get) => {
       return;
     }
     const [r0, r1] = s.range;
-    // Keep the cursor in view: page the graphs along when it runs off the right edge.
-    const range: [number, number] = t > r1 ? [t - (r1 - r0) * 0.1, t + (r1 - r0) * 0.9] : s.range;
+    // Keep the cursor in view: page the graphs along when it runs off the right edge (unless the range is locked).
+    const range: [number, number] = t > r1 && !s.rangeLocked ? [t - (r1 - r0) * 0.1, t + (r1 - r0) * 0.9] : s.range;
     set({ time: t, range });
     frame = requestAnimationFrame(tick);
   };
@@ -280,7 +402,9 @@ export const useStudio = create<StudioState>((set, get) => {
     loop: false,
     range: [0, 1],
     selection: null,
+    rangeLocked: false,
     workspace: loadWorkspace(),
+    closed: loadClosed(),
     focused: null,
     bookmarks: [],
     hover: null,
@@ -344,6 +468,7 @@ export const useStudio = create<StudioState>((set, get) => {
         if (live.seen === log.version && !s.live.following) return;
         live.seen = log.version;
         const next = log.snapshot(end, { keepEmpty: prefs.liveMode === "lowBandwidth" });
+        next.define(definitions(s.workspace));
         if (s.log && sameLiveEpoch(s.log, next)) next.adoptCaches(s.log);
         const first = !s.log;
         if (first) fitToLog(next);
@@ -418,10 +543,16 @@ export const useStudio = create<StudioState>((set, get) => {
       set({ log: null, status: "empty", error: undefined, selection: null, bookmarks: [] });
     },
     seek(t) {
-      const log = get().log;
+      const s = get();
+      const log = s.log;
       if (!log) return;
-      get().followLive(false);
-      set({ time: Math.min(log.end, Math.max(log.start, t)) });
+      s.followLive(false);
+      const time = Math.min(log.end, Math.max(log.start, t));
+      set({ time });
+      // Seeking outside the graphs' range pans it to center the cursor, keeping its width (DogLog and
+      // AdvantageScope); seeking inside it leaves it alone.
+      const [r0, r1] = s.range;
+      if (!s.rangeLocked && (time < r0 || time > r1)) s.setRange(time - (r1 - r0) / 2, time + (r1 - r0) / 2);
     },
     setPlaying(playing) {
       const s = get();
@@ -449,6 +580,9 @@ export const useStudio = create<StudioState>((set, get) => {
       let a = t0;
       a = Math.max(log.start - full * 0.01, Math.min(a, log.end + full * 0.01 - width));
       set({ range: [a, a + width] });
+    },
+    setRangeLocked(rangeLocked) {
+      set({ rangeLocked });
     },
     setLoop(loop) {
       set({ loop });
@@ -497,8 +631,8 @@ export const useStudio = create<StudioState>((set, get) => {
       if (r.workspace !== w) commitWorkspace(r.workspace);
       return true;
     },
-    notify(text) {
-      set({ notice: { text, at: Date.now() } });
+    notify(text, opts = {}) {
+      set({ notice: { text, at: Date.now(), locked: opts.locked ?? text === LOCKED_NOTICE, ...(opts.action ? { action: opts.action } : {}) } });
     },
     selectDashboard(id) {
       const w = get().workspace;
@@ -525,9 +659,68 @@ export const useStudio = create<StudioState>((set, get) => {
     },
     deleteDashboard(id) {
       const w = get().workspace;
+      const index = w.dashboards.findIndex((d) => d.id === id);
+      if (index < 0) return;
       const rest = w.dashboards.filter((d) => d.id !== id);
       if (!rest.length) rest.push(emptyDashboard("Main"));
-      commitWorkspace({ ...w, dashboards: rest, active: w.active === id ? rest[0].id : w.active });
+      // The neighbor takes its place, as closing a tab does.
+      const next = rest[Math.min(index, rest.length - 1)];
+      const closed = [...get().closed, { dashboard: w.dashboards[index], index }].slice(-MAX_CLOSED);
+      saveClosed(closed);
+      closedAt = performance.now();
+      set({ closed });
+      commitWorkspace({ ...w, dashboards: rest, active: w.active === id ? next.id : w.active });
+    },
+    reopenDashboard() {
+      const closed = [...get().closed];
+      const last = closed.pop();
+      if (!last) return null;
+      saveClosed(closed);
+      set({ closed });
+      closedAt = 0;
+      const w = get().workspace;
+      // Reopened under a new id if another dashboard took its id meanwhile (an import).
+      const d = w.dashboards.some((x) => x.id === last.dashboard.id) ? { ...last.dashboard, id: newId("dash") } : last.dashboard;
+      const list = [...w.dashboards];
+      list.splice(Math.max(0, Math.min(list.length, last.index)), 0, d);
+      commitWorkspace({ ...w, dashboards: list, active: d.id });
+      return d;
+    },
+    undo() {
+      const w = get().workspace;
+      const d = activeDashboard(w);
+      const h = histories.get(d.id);
+      // Undo right after closing a dashboard reopens it.
+      if (closedAt && get().closed.length && closedAt > (h?.at ?? 0)) return !!get().reopenDashboard();
+      if (!h?.undo.length) return false;
+      if (d.locked) return "locked";
+      const prev = h.undo.pop()!;
+      h.redo.push(d);
+      // Not merged with the next edit; and newer than any dashboard closed before, so Undo keeps undoing here.
+      h.at = performance.now();
+      h.kind = "undo";
+      restore(prev);
+      return true;
+    },
+    redo() {
+      const d = activeDashboard(get().workspace);
+      const h = histories.get(d.id);
+      if (!h?.redo.length) return false;
+      if (d.locked) return "locked";
+      const next = h.redo.pop()!;
+      h.undo.push(d);
+      // Not merged with the next edit; and newer than any dashboard closed before, so Undo keeps undoing here.
+      h.at = performance.now();
+      h.kind = "undo";
+      restore(next);
+      return true;
+    },
+    canUndo() {
+      const d = activeDashboard(get().workspace);
+      return !!histories.get(d.id)?.undo.length || (!!closedAt && get().closed.length > 0);
+    },
+    canRedo() {
+      return !!histories.get(activeDashboard(get().workspace).id)?.redo.length;
     },
     addPane(kind, opts = {}) {
       const w = get().workspace;
@@ -574,3 +767,20 @@ export const useStudio = create<StudioState>((set, get) => {
 });
 
 export const currentDashboard = () => activeDashboard(useStudio.getState().workspace);
+
+/** The computed entries the active dashboard defines. */
+function definitions(w: Workspace): ComputedDef[] {
+  return activeDashboard(w).computed ?? [];
+}
+
+// The log on screen has the active dashboard's computed entries: a new log (opened, merged, from a pop-out's
+// main window) or a dashboard change that defines other ones gives the views a log that has them.
+useStudio.subscribe((s, prev) => {
+  if (!s.log || (s.log === prev.log && s.workspace === prev.workspace)) return;
+  const defs = definitions(s.workspace);
+  if (s.log.definedKey === (defs.length ? JSON.stringify(defs) : "")) return;
+  const next = s.log.withDefinitions(defs);
+  const index = logIndexes.get(s.log);
+  if (index) logIndexes.set(next, index);
+  useStudio.setState({ log: next });
+});

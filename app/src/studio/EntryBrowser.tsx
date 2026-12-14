@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight, Copy, Folder, GripVertical, Plus, Search, SlidersHorizontal, X } from "lucide-react";
-import type { LogData } from "./core/source.ts";
+import { ChevronRight, CircleAlert, Copy, Folder, GripVertical, Plus, Search, SlidersHorizontal, Sigma, X } from "lucide-react";
+import { formatValue, type LogData } from "./core/source.ts";
+import { signalUnit, unitLabel } from "./core/graphData.ts";
+import { deleteDefinition, openComputedEditor } from "./ComputedEditor";
 import { activeDashboard, PANE_LABEL, type PaneKind } from "./core/layout.ts";
 import { toggleBranch, useSignalTree } from "./signalTree";
 import { useStudio } from "./store";
@@ -62,6 +64,44 @@ function buildTree(log: LogData): Node {
 }
 
 const realFolderPath = (path: string) => path.replace(/^DS:\/?/, "DS:");
+
+/** A value as short text for a signal-list row: numbers with their unit, struct fields in a row, array sizes. */
+export function shortValue(log: LogData, id: string, value: unknown): string {
+  if (value === undefined || value === null) return "";
+  if (typeof value === "number") {
+    const unit = unitLabel(signalUnit(log, id));
+    const text = Math.abs(value) >= 1e5 || (value !== 0 && Math.abs(value) < 1e-3) ? value.toExponential(2) : formatValue(value, 3);
+    return unit ? `${text} ${unit}` : text;
+  }
+  if (typeof value === "string") return JSON.stringify(value);
+  if (Array.isArray(value)) return value.length > 3 || value.some((x) => typeof x === "object") ? `[${value.length} items]` : formatValue(value, 2);
+  if (value instanceof Uint8Array) return `${value.length} bytes`;
+  if (typeof value === "object") {
+    const leaves: string[] = [];
+    const walk = (v: unknown) => {
+      if (v && typeof v === "object" && !(v instanceof Uint8Array)) Object.values(v).forEach(walk);
+      else leaves.push(formatValue(v, 2));
+    };
+    walk(value);
+    return `(${leaves.join(", ")})`;
+  }
+  return formatValue(value, 3);
+}
+
+const isStruct = (v: unknown) => !!v && typeof v === "object" && !Array.isArray(v) && !(v instanceof Uint8Array);
+
+/** The signal's value at the cursor (or where the pointer is on a graph), as DogLog's entry list shows it. */
+function EntryValue({ log, id }: { log: LogData; id: string }) {
+  const time = useStudio((s) => s.hover ?? s.time);
+  const value = log.valueAt(id, time);
+  const text = shortValue(log, id, value);
+  if (!text) return null;
+  return (
+    <span className={`st-entry-value ${value === true ? "is-true" : value === false ? "is-false" : ""} ${isStruct(value) ? "is-struct" : ""}`} title={formatValue(value)} data-value>
+      {text}
+    </span>
+  );
+}
 
 /** The folder rows (and, for a struct field, the struct's row) to open so `id` shows in the tree. */
 export function branchesTo(log: LogData, id: string): string[] {
@@ -272,6 +312,7 @@ export function EntryBrowser() {
             const index = first + i;
             const tune = tuningOn && log && !r.folder ? tunable(log, r.id) : null;
             const current = tune && log ? latestValue(log, r.id) : undefined;
+            const computed = !r.folder && log ? log.computed.get(r.id) : undefined;
             return (
               <div
                 key={`${r.id}:${index}`}
@@ -281,7 +322,7 @@ export function EntryBrowser() {
                 aria-label={r.label}
                 tabIndex={0}
                 aria-selected={selected.has(r.id)}
-                className={`st-entry ${r.folder ? "is-folder" : ""} ${selected.has(r.id) ? "is-selected" : ""}`}
+                className={`st-entry ${r.folder ? "is-folder" : ""} ${selected.has(r.id) ? "is-selected" : ""} ${computed?.problem ? "has-problem" : ""}`}
                 style={{ top: index * ROW, paddingLeft: 6 + r.depth * 14 }}
                 onFocus={() => setFocusId(r.id)}
                 onBlur={(e) => {
@@ -324,6 +365,18 @@ export function EntryBrowser() {
                     ...addMenu(r),
                     { separator: true },
                     { label: many ? "Copy names" : "Copy name", run: () => void navigator.clipboard?.writeText(ids.map((id) => id.replace("\u0000", " ")).join("\n")) },
+                    ...(computed && !many
+                      ? [
+                          { separator: true as const },
+                          ...(computed.defined
+                            ? [
+                                { label: "Edit computed entry…", run: () => openComputedEditor({ name: computed.name, formula: computed.formula, unit: computed.unit }, computed.name) },
+                                { label: "Delete computed entry", danger: true, run: () => void deleteDefinition(computed.name) },
+                              ]
+                            : []),
+                          { label: "Copy as new computed entry…", run: () => openComputedEditor({ name: `${computed.name} copy`, formula: computed.formula, unit: computed.unit }) },
+                        ]
+                      : []),
                     ...(t && tuned.has(t.name) ? [{ label: "Stop sending this value", run: () => void sendTuned(t.name, t.ntType, null) }] : []),
                     ...(tuningOn ? [{ label: "Copy tuned values", run: copyTuned, disabled: !tuned.size }] : []),
                   ]);
@@ -332,7 +385,10 @@ export function EntryBrowser() {
                 <span className="st-entry-caret">{r.expandable && <ChevronRight size={13} className={open.has(r.id) ? "is-open" : ""} />}</span>
                 {r.folder ? <Folder size={14} className="st-entry-folder" /> : <GripVertical size={12} className="st-entry-grip" aria-hidden />}
                 {!r.folder && plotted.has(r.id) && <i className="st-entry-dot" style={{ background: plotted.get(r.id) }} aria-hidden />}
+                {computed && <Sigma size={12} className="st-entry-computed" aria-label={computed.defined ? "Computed entry defined in this dashboard" : "Computed entry"} />}
                 <span className="st-entry-name">{r.label}</span>
+                {computed?.problem && <CircleAlert size={13} className="st-entry-problem" aria-label={`Can't be calculated: ${computed.problem}`} />}
+                {!tune && !r.folder && log && <EntryValue log={log} id={r.id} />}
                 {!r.folder && focusId === r.id && (
                   <button
                     type="button"
@@ -370,7 +426,15 @@ export function EntryBrowser() {
         )}
         {log && !rows.length && <div className="st-empty-hint is-static">No signals match “{query}”</div>}
       </div>
-      {log && <p className="st-entries-foot">Drag a signal to a view. Double-click to add it.</p>}
+      <div className="st-entries-foot">
+        {log && <p>Drag a signal to a view. Double-click to add it.</p>}
+        <div className="st-entries-actions">
+          <button className="st-btn st-btn-sm" disabled={!log} onClick={() => openComputedEditor()} title="Calculate an entry from others with a formula, saved with this dashboard">
+            <Plus size={12} /> New computed entry
+          </button>
+          {log && log.computed.size > 0 && <span className="st-lib-note">{log.computed.size} computed</span>}
+        </div>
+      </div>
     </aside>
   );
 }

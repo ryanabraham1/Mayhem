@@ -185,7 +185,9 @@ test("the season's field ships with the app: shown without a download, and fetch
   // A 3D view draws the app's own field: blue alliance on the left, red on the right, with no note.
   const pane = await newField3d(page, "/RealOutputs/Odometry/Robot");
   const view = pane.getByLabel(/^3D field view/);
-  await expect.poll(async () => (await colours(page, view)).red.n).toBeGreaterThan(300);
+  // The app's field is in the scene (fetched, inflated and parsed; a busy CI machine takes its time).
+  await expect(view).toHaveAttribute("data-field", "Field3d_2026FRCFieldV2", { timeout: 30_000 });
+  await expect.poll(async () => (await colours(page, view)).red.n, { timeout: 15_000 }).toBeGreaterThan(300);
   const field = await colours(page, view);
   expect(field.red.x).toBeGreaterThan(0.6);
   expect(field.blue.x).toBeLessThan(0.4);

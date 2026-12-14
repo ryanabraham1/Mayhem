@@ -1,5 +1,6 @@
 /** Studio's dashboards: named tilings of panes. Plain JSON, so they save, share, sync and can be built by
  * agents. Every change is a pure function from one workspace to the next. */
+import type { ComputedDef } from "./computed.ts";
 
 export const PANE_KINDS = ["graph", "field2d", "field3d", "table", "console", "stats", "swerve", "mechanism", "joysticks", "metadata", "video", "points"] as const;
 export type PaneKind = (typeof PANE_KINDS)[number];
@@ -62,6 +63,8 @@ export interface Dashboard {
   color?: string;
   folder?: string;
   locked?: boolean;
+  /** Computed entries defined on this dashboard: every log shown with it gets them. */
+  computed?: ComputedDef[];
   root: Tile | null;
   panes: Record<string, Pane>;
 }
