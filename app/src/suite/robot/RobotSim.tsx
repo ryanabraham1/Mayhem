@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { FlaskConical, FolderGit2, Gamepad2, TriangleAlert } from "lucide-react";
 import { readProject } from "../core/review/autos.ts";
 import { parseMachineSpecs } from "../core/review/machines.ts";
@@ -31,19 +31,31 @@ export function RobotSim() {
   // Owned here, so the live sim keeps running on the Scenarios tab (but only drives on its own).
   const live = useLiveSim(repo, tab === "live");
 
+  // Only the open project's robot: a read of the last one's code that lands late is dropped.
+  const repoRef = useRef(repo);
+  repoRef.current = repo;
   const load = useCallback(async () => {
     if (!desktop || !repo) return undefined;
     try {
       const next = await invoke<Snapshot>("review_snapshot", { repo, rev: WORKTREE });
+      if (repoRef.current !== repo) return undefined;
       setSnapshot(next);
       setError(undefined);
       return next;
     } catch (e) {
+      if (repoRef.current !== repo) return undefined;
       setError(String(e));
       setSnapshot(undefined);
       return undefined;
     }
   }, [repo]);
+  // Another robot's code: its states, buttons and autos replace the last one's (none until read).
+  const [shown, setShown] = useState(repo);
+  if (shown !== repo) {
+    setShown(repo);
+    setSnapshot(undefined);
+    setError(undefined);
+  }
   useEffect(() => {
     void load();
   }, [load]);

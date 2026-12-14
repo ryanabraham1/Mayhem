@@ -22,7 +22,7 @@ export function RobotSetup({ pane, log, robots, close }: { pane: Pane; log: LogD
   const match = (list: typeof poses, patterns: RegExp[]) => patterns.map((pattern) => list.find((e) => pattern.test(e.name))).find(Boolean)?.key ?? "";
   const [base, setBase] = useState(current?.id ?? match(poses, [/DriveState\/Pose$/i, /Odometry\/Robot$/i, /(^|\/)(EstimatedPose|RobotPose|Pose|Robot)$/i]));
   const [motion, setMotion] = useState(parts?.id ?? match(arrays, [/Superstructure\/Components$/i, /Robot\/Components$/i, /Sim\/Components$/i, /(^|\/)(Components?|ComponentPoses|MechanismPoses)$/i]));
-  const [model, setModel] = useState(String(pane.options?.robot || robots.find((r) => r.user && parseConfig(r).components?.length)?.name || robots.find((r) => r.user)?.name || ""));
+  const [model, setModel] = useState(String(pane.options?.robot || robots.find((r) => r.team)?.name || robots.find((r) => r.user && parseConfig(r).components?.length)?.name || robots.find((r) => r.user)?.name || ""));
   const asset = robots.find((r) => r.name === model);
   const expected = asset ? parseConfig(asset).components?.length ?? 0 : 0;
   const count = motion ? poses3(log.valueAt(motion, log.end)).length : 0;
