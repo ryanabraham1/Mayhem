@@ -190,7 +190,8 @@ test("the season's field ships with the app: shown without a download, and fetch
   expect(field.red.x).toBeGreaterThan(0.6);
   expect(field.blue.x).toBeLessThan(0.4);
   await expect(pane.getByRole("status", { name: "3D field notes" })).toHaveCount(0);
-  expect([...new Set(requests)].sort()).toEqual(["/ascope/Field3d_2026FRCFieldV2/model.glb.gz", "/ascope/Field3d_2026FRCFieldV2/model_0.glb.gz", "/ascope/index.json"]);
+  // The field's game piece models (model_N.glb) wait for a game piece source to show.
+  expect([...new Set(requests)].sort()).toEqual(["/ascope/Field3d_2026FRCFieldV2/model.glb.gz", "/ascope/index.json"]);
   // Nothing was downloaded from AdvantageScope's release.
   expect(state.ascope.downloads).toEqual([]);
   await page.screenshot({ path: test.info().outputPath("bundled-field.png") });

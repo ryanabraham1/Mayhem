@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { tagCells, tagCount } from "../src/three/aprilTags.ts";
+import { knownTag, tagCells, tagCount } from "../src/three/aprilTags.ts";
 
 const bits = (cells: boolean[][], inner: number) =>
   cells
@@ -24,9 +24,13 @@ describe("AprilTag patterns", () => {
     expect([tagCount("36h11"), tagCount("16h5")]).toEqual([587, 30]);
   });
 
-  it("gives every tag its own picture, and a tag with no ID a blank one", () => {
+  it("gives every tag its own picture; a missing or unknown ID has no bits (the 3D field draws AdvantageScope's smiley there)", () => {
     const seen = new Set(Array.from({ length: 587 }, (_, i) => bits(tagCells("36h11", i), 6)));
     expect(seen.size).toBe(587);
-    expect(bits(tagCells("36h11", undefined), 6)).toBe("0".repeat(36));
+    for (const id of [undefined, -1, 587, 2.5]) {
+      expect(knownTag("36h11", id)).toBe(false);
+      expect(bits(tagCells("36h11", id), 6)).toBe("0".repeat(36));
+    }
+    expect([knownTag("36h11", 0), knownTag("36h11", 586), knownTag("16h5", 29), knownTag("16h5", 30)]).toEqual([true, true, true, false]);
   });
 });
