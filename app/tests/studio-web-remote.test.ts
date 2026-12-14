@@ -1,3 +1,4 @@
+import { gzipSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { download, fetchCloud, hostConfig, listCloud, MAX_LOG_BYTES, nameFromUrl, SignInError, useDownload } from "../src/studio/web/remote";
 
@@ -33,6 +34,15 @@ describe("web Studio host", () => {
   it("refuses a log over the size limit before downloading it", async () => {
     vi.stubGlobal("fetch", respond("x", { headers: { "content-length": String(MAX_LOG_BYTES + 1) } }));
     await expect(download("/big.wpilog", "big.wpilog")).rejects.toThrow("250 MB");
+  });
+
+  it("unpacks compressed team recordings before hashing and opening them", async () => {
+    const log = new TextEncoder().encode("WPILOG test bytes");
+    const stored = new Uint8Array(gzipSync(log));
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => url.endsWith("/file") ? Response.json({ url: "/blob", name: "qual.wpilog" }) : new Response(stored)));
+    const result = await fetchCloud("/api/robot-logs", await sha(log));
+    expect(Array.from(new Uint8Array(result.bytes))).toEqual(Array.from(log));
+    await expect(fetchCloud("/api/robot-logs", await sha(stored))).rejects.toThrow("does not match");
   });
 
   it("opens a team log only when its bytes match its SHA-256, and asks to sign in when signed out", async () => {

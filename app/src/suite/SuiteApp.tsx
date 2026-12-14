@@ -222,10 +222,12 @@ function Shell({
       localStorage.setItem(ACCENT_KEY, accent);
     } catch {}
   }, [accent]);
-  const editor = page === "autos" || page === "states" || page === "studio";
-  const [compact, setCompact] = useState(false);
-  const [editorExpanded, setEditorExpanded] = useState(false);
-  const collapsed = editor ? !editorExpanded : compact;
+  const [collapsed, setCollapsed] = useState(() => load("mayhem.navigation", ["expanded", "collapsed"], "expanded") === "collapsed");
+  useEffect(() => {
+    try {
+      localStorage.setItem("mayhem.navigation", collapsed ? "collapsed" : "expanded");
+    } catch {}
+  }, [collapsed]);
   const [projectPicker, setProjectPicker] = useState(false);
   // Picking the robot code folder shows that robot: its own project file (autos, state machines)
   // opens and stays linked. A folder already chosen at launch is left to the Overview's prompt.
@@ -320,7 +322,7 @@ function Shell({
             aria-label="Toggle navigation"
             aria-expanded={!collapsed}
             title={collapsed ? "Expand navigation" : "Collapse navigation"}
-            onClick={() => editor ? setEditorExpanded(!editorExpanded) : setCompact(!compact)}
+            onClick={() => setCollapsed(!collapsed)}
           >
             <PanelLeft size={17} />
           </button>
