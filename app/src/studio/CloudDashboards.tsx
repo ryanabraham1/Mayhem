@@ -8,7 +8,8 @@ export type DashboardRequest = (body: Record<string, unknown> | null) => Promise
 export type CloudHost = { request: DashboardRequest; site: string };
 export type CloudRow = { id: string; revision: number; name: string; shared: boolean; mine: boolean };
 type Link = Pick<CloudRow, "id" | "revision"> & { saved: string };
-type Cloud = { links: Record<string, Link>; rows: CloudRow[]; error: string; busy: boolean; notice: string };
+/** `offline`: 3256 Tools couldn't be reached or isn't signed in (a state, not a sync failure); `error`: a sync failed. */
+type Cloud = { links: Record<string, Link>; rows: CloudRow[]; error: string; offline: string; busy: boolean; notice: string };
 
 const key = "mayhem.studio.sync.v1";
 const studio = useStudio.getState;
@@ -17,7 +18,7 @@ function readLinks(): Record<string, Link> {
   catch { return {}; }
 }
 
-export const useCloud = create<Cloud>(() => ({ links: readLinks(), rows: [], error: "", busy: false, notice: "" }));
+export const useCloud = create<Cloud>(() => ({ links: readLinks(), rows: [], error: "", offline: "", busy: false, notice: "" }));
 const cloud = useCloud.getState;
 
 function setLinks(links: Record<string, Link>) {
@@ -61,7 +62,7 @@ function run(action: () => Promise<void>) {
 
 async function list(request: DashboardRequest) {
   const { dashboards } = await call<{ dashboards: CloudRow[] }>(request, null);
-  useCloud.setState({ rows: dashboards });
+  useCloud.setState({ rows: dashboards, offline: "" });
   return dashboards;
 }
 const load = (request: DashboardRequest, id: string) => call<CloudRow & { layout: Dashboard }>(request, { action: "open", id });
@@ -149,7 +150,14 @@ export function CloudSync({ request }: { request: DashboardRequest }) {
 
   useEffect(() => {
     void run(async () => {
-      const rows = await list(request);
+      let rows: CloudRow[];
+      try {
+        rows = await list(request);
+      } catch (e) {
+        // Signed out or offline: nothing has failed to sync, so it isn't an error.
+        useCloud.setState({ offline: e instanceof Error ? e.message : String(e) });
+        return;
+      }
       const requested = new URLSearchParams(location.search).get("dashboard");
       if (!requested || localFor(requested)) return;
       if (!rows.some((r) => r.id === requested)) throw new Error("This dashboard link is unavailable for this account.");

@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, ChevronRight, CloudAlert, CloudCheck, CloudDownload, CloudUpload, Command, Download, FilePlus2, FileText, FolderOpen, Keyboard, Lock, MoreHorizontal, PanelLeft, PanelRight, PictureInPicture2, Plus, Radio, Search, Settings, TriangleAlert, Unplug, Users, X } from "lucide-react";
+import { ChevronDown, ChevronRight, CloudAlert, CloudCheck, CloudDownload, CloudOff, CloudUpload, Command, Download, FilePlus2, FileText, FolderOpen, Keyboard, Lock, MoreHorizontal, PanelLeft, PanelRight, PictureInPicture2, Plus, Radio, Search, Settings, TriangleAlert, Unplug, Users, X } from "lucide-react";
 import { useStudio } from "./store";
 import { activeDashboard, duplicateDashboard, MENU_KINDS, PANE_LABEL, viewLabel, PALETTE, parseWorkspace, type Dashboard } from "./core/layout.ts";
 import { EntryBrowser } from "./EntryBrowser";
@@ -97,6 +97,7 @@ function DashboardTabs({ editing, setEditing, importDashboards, cloud }: { editi
   const rows = useCloud((c) => c.rows);
   const cloudError = useCloud((c) => c.error);
   const cloudBusy = useCloud((c) => c.busy);
+  const cloudOffline = useCloud((c) => c.offline);
   const notice = useCloud((c) => c.notice);
   const s = useStudio.getState;
   const ordered = useMemo(() => [...workspace.dashboards].sort((a, b) => (a.folder ?? "").localeCompare(b.folder ?? "")), [workspace]);
@@ -279,8 +280,9 @@ function DashboardTabs({ editing, setEditing, importDashboards, cloud }: { editi
     );
   };
   const dirty = inCloud.some((d) => isDirty(d, links));
-  const CloudIcon = cloudError ? CloudAlert : cloudBusy || dirty ? CloudUpload : CloudCheck;
-  const cloudStatus = cloudError || notice || (cloudBusy || dirty ? "Syncing…" : inCloud.length ? "Synced with 3256 Tools" : "Drag a dashboard tab here to sync it with 3256 Tools");
+  const offline = !cloudError && !cloudBusy && cloudOffline;
+  const CloudIcon = cloudError ? CloudAlert : offline ? CloudOff : cloudBusy || dirty ? CloudUpload : CloudCheck;
+  const cloudStatus = cloudError || notice || (offline ? `Not connected to 3256 Tools: ${cloudOffline}` : cloudBusy || dirty ? "Syncing…" : inCloud.length ? "Synced with 3256 Tools" : "Drag a dashboard tab here to sync it with 3256 Tools");
   return (
     <div className="st-tabs">
       <div className={`st-tab-list ${overCloud === "local" && drag && links[drag.id] ? "is-drop-zone" : ""}`} role="tablist" aria-label="Dashboards" {...(cloud ? zone(false) : {})}>
@@ -310,7 +312,7 @@ function DashboardTabs({ editing, setEditing, importDashboards, cloud }: { editi
                 <span>{row.name}</span>
               </button>
             ))}
-            {!inCloud.length && !remote.length && <span className="st-cloud-empty">Drag a tab here to sync</span>}
+            {!inCloud.length && !remote.length && <span className="st-cloud-empty">{offline ? "Sign in to sync" : "Drag a tab here to sync"}</span>}
           </div>
         </div>
       )}

@@ -523,7 +523,8 @@ label.mx-btn {
   font-size: 12px;
   color: var(--mx-muted);
 }
-.mx-app input:not([type="checkbox"]):not([type="range"]):not([type="radio"]):not([type="color"]),
+/* Color inputs share the radio's :not(): another :not() would outrank Studio's borderless inputs (.st-app.st-app.st-app …). */
+.mx-app input:not([type="checkbox"]):not([type="range"]):not([type="radio"], [type="color"]),
 .mx-app select,
 .mx-app textarea,
 .mx-dialog input {

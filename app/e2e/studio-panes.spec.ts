@@ -31,6 +31,8 @@ test("before a log is open the right panel opens a file or connects to a robot, 
   await expect(right.getByRole("button", { name: "Open log…" })).toBeVisible();
   await expect(right.getByRole("textbox", { name: "Robot address" })).toBeVisible();
   await expect(right.getByRole("button", { name: "Connect" })).toBeVisible();
+  // Studio's search-style fields draw one box: the app's base input border mustn't outrank them.
+  expect(await right.getByRole("textbox", { name: "Robot address" }).evaluate((e) => getComputedStyle(e).borderTopWidth)).toBe("0px");
   await expect(page.getByRole("complementary", { name: "Library" })).toHaveCount(0);
   // The library is still a click away, without a second connect form.
   await page.getByRole("button", { name: "Show library" }).click();
