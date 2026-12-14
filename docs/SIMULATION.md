@@ -28,6 +28,7 @@ robot code and are built from these primitives.
 | `sim/game_pieces.hpp` | `GamePieces`: sphere game pieces (flight with drag and Magnus, bounce/roll on terrain, ball-ball, ball-robot, triangle meshes, intakes, goals; optional sleeping for fields of hundreds) |
 | `sim/mesh.hpp` | `TriangleMesh`: a static triangle collider (CAD panels, funnels, ramps, chutes) balls hit from either side, binned in an x-y grid; `AddIndexed` takes a generated vertex/index table |
 | `sim/cylinder_pieces.hpp` | `CylinderPieces`: rigid cylinder game pieces (2025 coral): 6-DOF, standing/lying/flying/held, carpet friction and rolling, tipping, walls and prisms, bumpers and mechanism colliders, piece-piece, an intake query; ball pieces (2025 algae) in the same solver |
+| `sim/mechanism_collision.hpp` | `MechanismBody` (a robot's moving mechanisms as collider shapes on its model's components), `FieldSolids` (every solid a mechanism can touch: prisms, capsules, triangle meshes, game rules), `Blocking` (did a motion push a mechanism into a solid, and which) |
 | `sim/camera.hpp` | `AprilTagCamera`: PhotonVision-style AprilTag camera: pinhole projection of each tag's corners, detection limits (field of view, size, distance, view angle, motion blur, occlusion by prisms and robots), corner noise, multi-tag and two-solution single-tag PnP with ambiguity, frame rate and latency |
 | `sim/sensors.hpp` | `SampledSignal<T>` (a status signal's update rate and CAN latency) and `GyroModel` (Pigeon2 yaw with scale error, bias drift, bias instability, noise and rate saturation) |
 | `sim/rng.hpp` | `Rng`: portable seeded random numbers (`MAYHEM_SIM_SEED`) |
@@ -184,6 +185,58 @@ game.towerLevels = [&](bool red) { return std::vector<int>{red ? 0 : climber.Lev
 
 See the header comment for the per-step call order. Coral counts once it has slid down a branch
 pipe and come to rest; algae counts held up by the net or entering the processor.
+
+Both games give `MechanismSolids()` for a robot's arm (next section). REEFSCAPE's options for it
+are in `reefscape2025::mechanism`: `kOpenChannel` (the part of an end effector where an L4 post may
+pass), `HeldCoral(a, b)` (the reef meets it by its bore over the L4 posts; it passes the coral
+stations, whose chute hands it over) and `HeldAlgae(c)`. The reef's troughs are not among its
+solids: an end effector scoring L1 reaches over the real, sloped trough.
+
+## Mechanisms against the field (`sim/mechanism_collision.hpp`)
+
+A robot's arm, elevator, wrist and held pieces meet every solid on the field: the coral stations,
+the alliance walls, the guardrails, the reef's pipes, the barge, the HUB. The robot declares its
+mechanisms once and gives Mayhem the poses it already logs; Mayhem says what they hit.
+
+```cpp
+using namespace mayhem::sim;
+MechanismBody body;  // components in the order of the AdvantageScope model (joints.json)
+const int stage = body.AddComponent("Elevator stage 1");
+const int ee = body.AddComponent("End effector");
+// Shapes in the component's frame: Sphere, Capsule, Box (probes at most `spacing` apart), Hull
+// (the points given, e.g. a sampled CAD outline).
+body.AddShape(stage, ColliderShape::Box({0, -0.12, -0.21}, {0.78, 0.12, -0.07}, {0.025, 0.12, 0.07}));
+body.AddShape(ee, ColliderShape::Hull(outlinePoints));
+auto channel = ColliderShape::Hull(channelPoints);
+channel.passes = reefscape2025::mechanism::kOpenChannel;  // a game option
+body.AddShape(ee, channel);
+const int coral = body.AddShape(ee, reefscape2025::mechanism::HeldCoral(a, b));
+
+// Every 1 ms, around each motion (a joint step, then a chassis step):
+body.SetShapeEnabled(coral, holdsCoral);
+body.SetPoses(swerve.Pose3(), componentPoses);  // robot-frame RigidPoses, the logged Pose3ds
+const MechanismOverlap before = body.Overlap(game.MechanismSolids());
+StepJoints();
+body.SetPoses(swerve.Pose3(), componentPoses);
+const MechanismBlock block = Blocking(before, body.Overlap(game.MechanismSolids()), 0.007);
+if (block.blocked) {
+  PutJointsBack();  // and zero their speed: an inelastic stop, as the swerve's appendages get
+  Log("arm blocked by ", block.contact.group, " (", block.contact.solidName, ") at t=...");
+}
+```
+
+- **Contacts.** `Overlap` gives, per solid touched, the deepest penetration: the solid's name and
+  group, the component and shape, depth, normal and point. `Blocking` compares two overlaps by
+  group: a motion is blocked when it pushed deeper into a group than both the slop and its depth
+  there before, so a mechanism touching a wall can still move along it or away.
+- **Shapes are probe spheres.** A capsule is a row of spheres at most `spacing[0]` (and its radius)
+  apart, a box a lattice filling it at `spacing` per axis, a hull the points given. A solid
+  thinner than the spacing can pass between probes; give it a `margin` (the barge's net has 15 mm).
+- **Game options.** A solid has `tags`, a shape `passes` (tags it goes through) and `role`; custom
+  solids (`AddCustom`, a game rule such as a coral's bore over a post) see only the roles they list.
+- **Cost.** Each shape is culled by its bounding sphere, then by boxes of 16 neighbouring probes,
+  against each solid's box: an arm away from everything costs a box test per shape and solid; a
+  900-probe elevator into the reef's pipes about 10 us per `Overlap` (-O2).
 
 ## Composing a season from primitives
 
@@ -685,7 +738,12 @@ organic shapes but can fold long thin CAD parts.
 either HUB scoring only at the sensors and leaving through an exit, a 40-ball dump all counted
 with nothing jammed, misses and the net, the timeline and grace, the CHUTE door, the CORRAL and
 HUMAN PLAYER, strays put back, TOWER points and RP, and a 20 s AUTO on a full field under a time
-budget. `game_reefscape2025_test.cpp` checks the 2025 game.
+budget. `game_reefscape2025_test.cpp` checks the 2025 game. `sim_mechanism_test.cpp` checks
+mechanism colliders: component and robot poses composed, probes per shape, every kind of solid
+(prism, capsule, mesh, margin, custom rule, tags passed, disabled), blocking only motion into a
+group, REEFSCAPE's stations, alliance walls, guardrails, processor opening, reef pipes and base,
+barge, the open channel at an L4 post, a held coral over a post (lined up and sideways) and a held
+algae, REBUILT's HUB body and mesh, alliance wall and guardrail, and the cost near the reef.
 
 `lib-cpp/tests/sim_devices_test.cpp`, `sim_swerve_test.cpp` and `sim_pieces_test.cpp` (run by
 ctest) check: free speed, free current, stall current and torque of every curve; FOC vs

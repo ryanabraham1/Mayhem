@@ -26,10 +26,12 @@
 #include "mayhem/sim/cylinder_pieces.hpp"
 #include "mayhem/sim/field.hpp"
 #include "mayhem/sim/game_pieces.hpp"
+#include "mayhem/sim/mechanism_collision.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <functional>
 #include <memory>
@@ -330,6 +332,196 @@ inline void BuildField(sim::Terrain& terrain, sim::Obstacles& obstacles) {
   }
 }
 
+namespace detail {
+inline double Lerp(double a, double b, double t) {
+#if __cplusplus >= 202002L
+  return std::lerp(a, b, t);
+#else
+  return a + t * (b - a);
+#endif
+}
+}  // namespace detail
+
+/**
+ * How far a coral (centre, axis: unit along its length) overlaps an L4 post: distance to its
+ * annular wall, so a lined-up post can enter the bore but a sideways strike or an off-centre
+ * insertion is stopped. 0 away from the reefs.
+ */
+inline double CoralPostOverlapAt(const Vec3& center, const Vec3& axis) {
+  namespace vec = sim::vec;
+  const bool red = center[0] > kFieldLength / 2;
+  const Vec2 reefCenter = reef::Center(red);
+  if (std::hypot(center[0] - reefCenter[0], center[1] - reefCenter[1]) > 1.1) return 0.0;
+  const auto& pipe = reef::kBranchPipes[reef::kL4Post];
+  double overlap = 0.0;
+  for (int face = 0; face < reef::kFaces; ++face) {
+    for (double side : {-1.0, 1.0}) {
+      const Vec3 lower = PipePoint(red, face, side, pipe.r0, pipe.z0);
+      if (std::hypot(center[0] - lower[0], center[1] - lower[1]) >
+          coral::kLengthM / 2 + coral::kRadiusM + reef::kPipeRadiusM) {
+        continue;
+      }
+      constexpr int kPostSamples = 50;
+      for (int i = 0; i <= kPostSamples; ++i) {
+        const Vec3 delta{lower[0] - center[0], lower[1] - center[1],
+                         detail::Lerp(pipe.z0, pipe.z1, static_cast<double>(i) / kPostSamples) - center[2]};
+        const double along = vec::Dot(delta, axis);
+        const double radial = vec::Norm(vec::Sub(delta, vec::Scale(axis, along)));
+        const double wall = std::max({0.0, coral::kBoreRadiusM - radial, radial - coral::kRadiusM});
+        const double endGap = std::max(0.0, std::abs(along) - coral::kLengthM / 2);
+        overlap = std::max(overlap, reef::kPipeRadiusM - std::hypot(wall, endGap));
+      }
+    }
+  }
+  return overlap;
+}
+
+/**
+ * Mechanism collision (sim/mechanism_collision.hpp): what a robot's arm, end effector and held
+ * pieces meet on this field, and the game's options for them.
+ *
+ * The solids (Game::MechanismSolids), by group:
+ *   "reef"           every branch pipe (trunks, L2-L4 arms, L4 posts: capsules), the base under
+ *                    the troughs and the core inside the trunks. The troughs are not in it: their
+ *                    coral-solver shapes (CoralObstacles) are a rough floor and lip, and an end
+ *                    effector scoring L1 reaches over the real, sloped trough.
+ *   "barge"          the truss, centre support, rims, dividers, end panels and the net strips
+ *                    (each 15 mm thicker: the net is soft and thin)
+ *   "coral station"  the four corner stations. A held coral passes them (kStationTag): at the
+ *                    station it is the coral the chute just handed over, still in the chute.
+ *   "alliance wall"  each alliance's wall (driver stations), 6 ft 6 in tall
+ *   "field wall"     the side guardrails, 0.5 m tall, open at each processor's opening
+ *   "processor"      the processor's face below its opening
+ */
+namespace mechanism {
+/** Solid tags. */
+inline constexpr std::uint32_t kReefPipeTag = 1u << 0;  // trunks, L2 and L3 arms, L4 arms
+inline constexpr std::uint32_t kL4PostTag = 1u << 1;    // the vertical L4 posts
+inline constexpr std::uint32_t kReefBaseTag = 1u << 2;  // base and core
+inline constexpr std::uint32_t kBargeTag = 1u << 3;
+inline constexpr std::uint32_t kStationTag = 1u << 4;
+/**
+ * Shape option (ColliderShape::passes): the channel a coral runs through in an end effector, where
+ * an L4 post may pass (scoring L4 puts the post in the channel).
+ */
+inline constexpr std::uint32_t kOpenChannel = kL4PostTag;
+/** Role of a held coral (ColliderShape::role): the reef meets it by its bore over the L4 posts. */
+inline constexpr std::uint32_t kHeldCoralRole = 1u << 0;
+
+inline constexpr const char* kReef = "reef";
+inline constexpr const char* kBarge = "barge";
+inline constexpr const char* kStation = "coral station";
+inline constexpr const char* kAllianceWall = "alliance wall";
+inline constexpr const char* kFieldWall = "field wall";
+inline constexpr const char* kProcessor = "processor";
+
+/** The driver stations' wall (game manual: 6 ft 6 in). */
+inline constexpr double kAllianceWallHeight = 78 * kInch;
+inline constexpr double kGuardrailHeight = 0.5;
+/** How far the walls reach behind the field boundary (anything a mechanism can reach). */
+inline constexpr double kWallThickness = 0.5;
+/** A held algae squeezes this much into what it is pressed against (as into the processor). */
+inline constexpr double kAlgaeSquish = 0.03;
+
+/**
+ * A held coral, its ends a and b in its component's frame. It goes onto pipes through its bore, so
+ * the reef meets it only at the L4 posts (CoralPostOverlapAt: a lined-up post enters the bore, a
+ * sideways one stops it). A coral station's chute hands it over, so it passes the stations (the
+ * station's solid is a block; its chute opening is not cut out). Every other solid meets it as a
+ * capsule.
+ */
+inline sim::ColliderShape HeldCoral(const Vec3& a, const Vec3& b) {
+  auto s = sim::ColliderShape::Capsule(a, b, coral::kRadiusM);
+  s.name = "held coral";
+  s.role = kHeldCoralRole;
+  s.passes = kReefPipeTag | kL4PostTag | kReefBaseTag | kStationTag;
+  return s;
+}
+/**
+ * A held algae, centred at `centre` in its component's frame: a soft ball (kAlgaeSquish). It rests
+ * among the reef's pipes where it was picked, and the barge strips it rather than stops it (the
+ * robot decides what the barge does to it), so it passes both.
+ */
+inline sim::ColliderShape HeldAlgae(const Vec3& centre) {
+  auto s = sim::ColliderShape::Sphere(centre, algae::kRadiusM - kAlgaeSquish);
+  s.name = "held algae";
+  s.passes = kReefPipeTag | kL4PostTag | kBargeTag;
+  return s;
+}
+
+/** Every REEFSCAPE solid a mechanism can touch (see above). */
+inline void BuildSolids(sim::FieldSolids& solids) {
+  const double t = kWallThickness;
+  for (bool red : {false, true}) {
+    const std::string a = red ? "_red" : "_blue";
+    // Alliance walls: across the field's whole width and around its corners.
+    solids.AddBox("alliance_wall" + a, kAllianceWall, red ? kFieldLength + t / 2 : -t / 2, kFieldWidth / 2, 0, t,
+                  kFieldWidth + 2 * t, 0, kAllianceWallHeight);
+    // The side guardrails, with the processor's opening: blue's processor is on the y = 0 side.
+    const double y = red ? kFieldWidth + t / 2 : -t / 2;
+    const double px = red ? kFieldLength - processor::kBlueX : processor::kBlueX;
+    const double x0 = px - processor::kOpeningHalfWidth, x1 = px + processor::kOpeningHalfWidth;
+    const std::string side = red ? "field_wall_ymax" : "field_wall_ymin";
+    solids.AddBox(side, kFieldWall, x0 / 2, y, 0, x0, t, 0, kGuardrailHeight);
+    solids.AddBox(side, kFieldWall, (x1 + kFieldLength) / 2, y, 0, kFieldLength - x1, t, 0, kGuardrailHeight);
+    solids.AddBox("processor" + a, kProcessor, px, y, 0, x1 - x0, t, 0, processor::kOpeningBottom);
+  }
+  sim::Terrain terrain;
+  sim::Obstacles field;
+  BuildField(terrain, field);
+  const auto starts = [](const std::string& name, const char* prefix) { return name.rfind(prefix, 0) == 0; };
+  solids.AddObstacles(
+      field, [&](const std::string& n) { return starts(n, kStationPrefix) ? kStation : ""; }, kStationTag);
+  solids.AddObstacles(
+      field, [&](const std::string& n) { return starts(n, kBargePrefix) ? kBarge : ""; }, kBargeTag, 0.015);
+  for (bool red : {false, true}) {
+    const std::string a = red ? "reef_red" : "reef_blue";
+    const Vec2 c = reef::Center(red);
+    const auto hexagon = [&](double apothem) {
+      std::vector<Vec2> v;
+      const double r = apothem / std::cos(kPi / 6);
+      for (int i = 0; i < 6; i++) {
+        const double angle = reef::FaceNormal(i, red) + kPi / 6;
+        v.push_back({c[0] + r * std::cos(angle), c[1] + r * std::sin(angle)});
+      }
+      return v;
+    };
+    solids.AddPrism(a + "/base", kReef, hexagon(reef::kBaseApothemM), 0.0, reef::kBaseTopM, kReefBaseTag);
+    solids.AddPrism(a + "/core", kReef, hexagon(0.45), 0.0, 1.45, kReefBaseTag);
+    for (int face = 0; face < reef::kFaces; ++face) {
+      const std::string f = a + "/" + reef::kFaceNames[static_cast<std::size_t>(face)];
+      for (double side : {1.0, -1.0}) {
+        static constexpr std::array<const char*, 5> kPipeNames = {"trunk", "L2 arm", "L3 arm", "L4 arm", "L4 post"};
+        for (std::size_t i = 0; i < reef::kBranchPipes.size(); ++i) {
+          const auto& p = reef::kBranchPipes[i];
+          solids.AddCapsule(f + (side > 0 ? "/left " : "/right ") + kPipeNames[i], kReef,
+                            PipePoint(red, face, side, p.r0, p.z0), PipePoint(red, face, side, p.r1, p.z1),
+                            reef::kPipeRadiusM, i == reef::kL4Post ? kL4PostTag : kReefPipeTag);
+        }
+      }
+    }
+    // A held coral over the L4 posts: through its bore.
+    const auto& post = reef::kBranchPipes[reef::kL4Post];
+    solids.AddCustom(a + " L4 posts (coral bore)", kReef, {c[0] - 1.2, c[1] - 1.2, post.z0 - 0.3},
+                     {c[0] + 1.2, c[1] + 1.2, post.z1 + 0.3}, kHeldCoralRole, [c](const sim::WorldShape& w) {
+                       namespace vec = sim::vec;
+                       sim::SurfaceContact contact;
+                       const Vec3 center = vec::Scale(vec::Add(w.a, w.b), 0.5);
+                       const Vec3 d = vec::Sub(w.b, w.a);
+                       const double len = vec::Norm(d);
+                       if (len < 1e-9) return contact;
+                       const double depth = CoralPostOverlapAt(center, vec::Scale(d, 1 / len));
+                       if (depth <= 0) return contact;
+                       contact.depth = depth;
+                       const double rx = center[0] - c[0], ry = center[1] - c[1], rn = std::hypot(rx, ry);
+                       contact.normal = rn > 1e-9 ? Vec3{rx / rn, ry / rn, 0} : Vec3{1, 0, 0};
+                       contact.point = center;
+                       return contact;
+                     });
+  }
+}
+}  // namespace mechanism
+
 /** A coral's pose with its axis along {@code d}, centred at {@code c}. */
 inline sim::CylinderPose CoralPoseAlong(const Vec3& c, const Vec3& d) {
   return {c, sim::vec::FromEuler(0, -std::asin(std::clamp(d[2], -1.0, 1.0)), std::atan2(d[1], d[0]))};
@@ -370,7 +562,11 @@ struct FixedAlgae {
   bool Staged() const { return z < 0.8; }
 };
 
-/** Reef and barge penetration of the points of something (an arm) the robot moves. */
+/**
+ * Reef and barge penetration of the points of something (an arm) the robot moves. Superseded by
+ * MechanismSolids() (every solid on the field, with sim::MechanismBody); kept for robots that
+ * have not moved over.
+ */
 struct SolidOverlap {
   double reef = 0;
   double barge = 0;
@@ -393,6 +589,7 @@ class Game {
         m_coral{std::make_unique<sim::CylinderPieces>(coralParams)} {
     if (m_fieldEnabled) {
       BuildField(m_terrain, m_obstacles);
+      mechanism::BuildSolids(m_mechanismSolids);
       for (const auto& a : StartingAlgae()) m_fixedAlgae.push_back({a.x, a.y, a.z, true});
     }
   }
@@ -407,6 +604,11 @@ class Game {
   /** The field as robots and algae see it. */
   sim::Obstacles& FieldObstacles() { return m_obstacles; }
   const sim::Obstacles& FieldObstacles() const { return m_obstacles; }
+  /**
+   * Every solid a robot's mechanisms (arm, end effector, held pieces) can touch, for
+   * sim::MechanismBody::Overlap (mechanism::BuildSolids lists them). Empty without the field.
+   */
+  const sim::FieldSolids& MechanismSolids() const { return m_mechanismSolids; }
   /** The field as coral sees it (the reef's real base, trough and core; its pipes are colliders). */
   const sim::Obstacles& CoralObstacles() const { return m_coralObstacles; }
   sim::GamePieces& Algae() { return *m_algae; }
@@ -763,33 +965,7 @@ class Game {
    * insertion is stopped.
    */
   double CoralPostOverlap(const Vec3& center, const Vec3& axis) const {
-    namespace vec = sim::vec;
-    if (!m_fieldEnabled) return 0.0;
-    const bool red = center[0] > kFieldLength / 2;
-    const Vec2 reefCenter = reef::Center(red);
-    if (std::hypot(center[0] - reefCenter[0], center[1] - reefCenter[1]) > 1.1) return 0.0;
-    const auto& pipe = reef::kBranchPipes[reef::kL4Post];
-    double overlap = 0.0;
-    for (int face = 0; face < reef::kFaces; ++face) {
-      for (double side : {-1.0, 1.0}) {
-        const Vec3 lower = PipePoint(red, face, side, pipe.r0, pipe.z0);
-        if (std::hypot(center[0] - lower[0], center[1] - lower[1]) >
-            coral::kLengthM / 2 + coral::kRadiusM + reef::kPipeRadiusM) {
-          continue;
-        }
-        constexpr int kPostSamples = 50;
-        for (int i = 0; i <= kPostSamples; ++i) {
-          const Vec3 delta{lower[0] - center[0], lower[1] - center[1],
-                           Lerp(pipe.z0, pipe.z1, static_cast<double>(i) / kPostSamples) - center[2]};
-          const double along = vec::Dot(delta, axis);
-          const double radial = vec::Norm(vec::Sub(delta, vec::Scale(axis, along)));
-          const double wall = std::max({0.0, coral::kBoreRadiusM - radial, radial - coral::kRadiusM});
-          const double endGap = std::max(0.0, std::abs(along) - coral::kLengthM / 2);
-          overlap = std::max(overlap, reef::kPipeRadiusM - std::hypot(wall, endGap));
-        }
-      }
-    }
-    return overlap;
+    return m_fieldEnabled ? CoralPostOverlapAt(center, axis) : 0.0;
   }
 
   /**
@@ -921,13 +1097,7 @@ class Game {
     bool resting = false, counted = false;
   };
 
-  static double Lerp(double a, double b, double t) {
-#if __cplusplus >= 202002L
-    return std::lerp(a, b, t);
-#else
-    return a + t * (b - a);
-#endif
-  }
+  static double Lerp(double a, double b, double t) { return detail::Lerp(a, b, t); }
 
   /** The pipe a coral goes onto at a level: the L2 / L3 arm, or the L4 post. */
   static const reef::Pipe& LevelPipe(int level) {
@@ -1044,6 +1214,7 @@ class Game {
   sim::Terrain m_terrain;
   sim::Obstacles m_obstacles;
   sim::Obstacles m_coralObstacles;
+  sim::FieldSolids m_mechanismSolids;
   std::unique_ptr<sim::GamePieces> m_algae;
   std::unique_ptr<sim::CylinderPieces> m_coral;
   std::vector<FixedAlgae> m_fixedAlgae;
