@@ -5,6 +5,9 @@
 //   node scripts/app.mjs start [--repo <robot repo>] [--project <file>] [--robot-logs <dir>]
 //   node scripts/app.mjs go "State machines"           open a page (the top navigation)
 //   node scripts/app.mjs click "Open project file"     a button, tab, link, option… by its name
+//        [--x 0.3 --y 0.5] [--right] [--shift]        … at a point (fractions of its size), right button, Shift
+//   node scripts/app.mjs hover "Line graph plot" [--x 0.3 --y 0.5]   point at it (at a point)
+//   node scripts/app.mjs drag "Line graph plot" --x 0.2 --to 0.6 [--shift]   drag across it
 //   node scripts/app.mjs fill "Team number" 3256       a field by its label
 //   node scripts/app.mjs select "Season" "REEFSCAPE 2025"
 //   node scripts/app.mjs press Escape [--hold <s>]          a key; --hold keeps it down (w+e: several at once)
@@ -121,12 +124,21 @@ async function daemon(options) {
     }
     const text = page.getByText(name, { exact });
     for (const l of await text.all()) if (await l.isVisible()) return { locator: l, role: "text", count: 1 };
+    // A labelled element without a role, like a graph's canvas ("Line graph plot").
+    for (const l of await page.getByLabel(name, { exact }).all()) if (await l.isVisible()) return { locator: l, role: "element", count: 1 };
     throw new Error(`Nothing visible named “${name}”. Run \`see\` to list what's on screen.`);
   }
   async function field(label) {
     for (const l of [page.getByLabel(label, { exact: false }), page.getByPlaceholder(label), page.getByRole("textbox", { name: label }), page.getByRole("spinbutton", { name: label }), page.getByRole("combobox", { name: label })])
       for (const x of await l.all()) if (await x.isVisible()) return x;
     throw new Error(`No visible field labeled “${label}”. Run \`see\` to list what's on screen.`);
+  }
+  /** Where on an element to point: --x and --y are fractions of its width and height (the middle by default). */
+  async function at(locator, flags) {
+    if (flags.x === undefined && flags.y === undefined) return {};
+    const box = await locator.boundingBox();
+    if (!box) return {};
+    return { position: { x: box.width * Number(flags.x ?? 0.5), y: box.height * Number(flags.y ?? 0.5) } };
   }
   async function heading() {
     const h = await page.locator("main h1, main h2, h1").first().textContent().catch(() => null);
@@ -142,12 +154,26 @@ async function daemon(options) {
     },
     async click([name], flags) {
       const found = await find(name, { exact: !!flags.exact, nth: Number(flags.nth ?? 0) });
-      await found.locator.click({ timeout: 5000 });
+      await found.locator.click({ timeout: 5000, ...(await at(found.locator, flags)), ...(flags.right ? { button: "right" } : {}), ...(flags.shift ? { modifiers: ["Shift"] } : {}) });
       return `Clicked ${found.role} “${name}”${found.count > 1 ? ` (1 of ${found.count}; --nth picks another)` : ""}. ${await heading()}`;
     },
-    async hover([name]) {
-      await (await find(name)).locator.hover();
-      return `Hovering “${name}”.`;
+    async hover([name], flags) {
+      await (await find(name)).locator.hover(await at((await find(name)).locator, flags));
+      return `Hovering “${name}”${flags.x !== undefined || flags.y !== undefined ? ` at ${flags.x ?? 0.5}, ${flags.y ?? 0.5}` : ""}.`;
+    },
+    async drag([name], flags) {
+      // Drag across an element from --x to --to (fractions of its width), at --y; --shift holds Shift.
+      const l = (await find(name)).locator;
+      const box = await l.boundingBox();
+      if (!box) throw new Error(`“${name}” isn't on screen.`);
+      const y = box.y + box.height * Number(flags.y ?? 0.5);
+      if (flags.shift) await page.keyboard.down("Shift");
+      await page.mouse.move(box.x + box.width * Number(flags.x ?? 0.25), y);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width * Number(flags.to ?? 0.75), y, { steps: 12 });
+      await page.mouse.up();
+      if (flags.shift) await page.keyboard.up("Shift");
+      return `Dragged across “${name}” from ${flags.x ?? 0.25} to ${flags.to ?? 0.75}.`;
     },
     async fill([label, text]) {
       const f = await field(label);
@@ -272,7 +298,7 @@ function parse(argv) {
     if (argv[i].startsWith("--")) {
       const key = argv[i].slice(2);
       const next = argv[i + 1];
-      flags[key.replace(/-(\w)/g, (_, c) => c.toUpperCase())] = next && !next.startsWith("--") && ["repo", "project", "robot-logs", "nth", "timeout", "port", "hold"].includes(key) ? (i++, next) : true;
+      flags[key.replace(/-(\w)/g, (_, c) => c.toUpperCase())] = next && !next.startsWith("--") && ["repo", "project", "robot-logs", "nth", "timeout", "port", "hold", "x", "y", "to"].includes(key) ? (i++, next) : true;
     } else args.push(argv[i]);
   }
   return { args, flags };

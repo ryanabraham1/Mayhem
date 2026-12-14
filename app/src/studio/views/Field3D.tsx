@@ -56,6 +56,7 @@ import {
   type Downloadable,
   type PieceShape,
 } from "../../three/advantageScope.ts";
+import { viewTime } from "../timeSelection";
 
 /** Driver stations: AdvantageScope's order (blue 1-3, red 1-3), or "auto" from the log. Older panes said "blue"/"red". */
 const STATIONS = ["Blue 1", "Blue 2", "Blue 3", "Red 1", "Red 2", "Red 3"];
@@ -513,7 +514,7 @@ export default function Field3D({ pane }: { pane: Pane }) {
       const chosen = stationOf(paneRef.current);
       if (chosen !== "auto") return chosen;
       const s = useStudio.getState();
-      const at = s.log ? stationAt(s.log, s.time) : -1;
+      const at = s.log ? stationAt(s.log, viewTime(s)) : -1;
       return at >= 0 ? at : 1;
     };
     const setCamera = (m: CameraMode, animate: boolean) => {
@@ -878,7 +879,7 @@ export default function Field3D({ pane }: { pane: Pane }) {
         boxSize = robotBox;
       }
       const log = s.log;
-      const time = s.time;
+      const time = viewTime(s);
       const seen = new Set<string>();
       const red = log ? redAt(log, time) : false;
       const typeFn = (sig: PaneSignal) => type3d(p, sig, log ?? undefined, season.gamePiece);
@@ -1275,7 +1276,7 @@ export default function Field3D({ pane }: { pane: Pane }) {
     const ro = new ResizeObserver(resize);
     ro.observe(el);
     const unsubscribe = useStudio.subscribe((s, prev) => {
-      if (s.time !== prev.time || s.log !== prev.log || s.workspace !== prev.workspace || s.range !== prev.range) schedule();
+      if (viewTime(s) !== viewTime(prev) || s.log !== prev.log || s.workspace !== prev.workspace || s.range !== prev.range) schedule();
     });
     showSimple();
     resize();

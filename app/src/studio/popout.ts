@@ -61,7 +61,7 @@ export async function popOut(dashboard: string, pane?: string, title = "Studio")
 }
 
 /** What the windows keep the same. */
-const SHARED = ["time", "playing", "speed", "range", "selection", "hover", "loop"] as const;
+const SHARED = ["time", "idle", "playing", "speed", "range", "selection", "hover", "loop"] as const;
 type Shared = Pick<StudioState, (typeof SHARED)[number]>;
 
 type Message =
