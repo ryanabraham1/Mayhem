@@ -33,11 +33,11 @@ import { RobotSetup } from "./RobotSetup";
 import { mechanismOf } from "./MechanismView";
 import type { MenuItem } from "../Menu";
 import { setSignalOptions } from "../signalOptions";
-import { APRILTAG_VARIANTS, SWERVE_ORDERS, objectOptions, parents, rotationOf, type3d, type FieldType } from "./fieldObjects";
+import { SWERVE_ORDERS, objectOptions, parents, rotationOf, type3d, type FieldType } from "./fieldObjects";
 import type { Season } from "../../suite/core/seasons.ts";
 import { desktop } from "../../suite/native";
 import { useRobotRepo } from "../../suite/robotRepo";
-import { knownTag, tagTexture, type TagFamily } from "../../three/aprilTags.ts";
+import { tagMesh } from "../../three/aprilTags.ts";
 import { robotSizeFor } from "./robotSize.ts";
 import {
   IN,
@@ -974,29 +974,6 @@ export default function Field3D({ pane }: { pane: Pane }) {
       m.color.set(color);
       return m;
     };
-    // AprilTags: one box per tag (each has its own picture), its face textured from the tag's bits.
-    const tagGeometries = new Map<string, THREE.BoxGeometry>();
-    const tagFaces = new Map<string, THREE.MeshStandardMaterial>();
-    const tagWhite = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8 });
-    const tagMaterial = (family: TagFamily, id: number | undefined) => {
-      // Every tag without a known ID is the same smiley.
-      const key = `${family}|${knownTag(family, id) ? id : "smile"}`;
-      let m = tagFaces.get(key);
-      if (!m) tagFaces.set(key, (m = new THREE.MeshStandardMaterial({ map: tagTexture(family, id), roughness: 0.8 })));
-      return [m, tagWhite, tagWhite, tagWhite, tagWhite, tagWhite];
-    };
-    const tagMesh = (variant: string | undefined, id: number | undefined) => {
-      const [family, inches] = (variant ?? APRILTAG_VARIANTS[0].id).split("-");
-      const fam: TagFamily = family === "16h5" ? "16h5" : "36h11";
-      const key = `${fam}-${inches}`;
-      let g = tagGeometries.get(key);
-      if (!g) {
-        // The printed size is the black square: the whole tag, white margin included, is 10/8 (36h11) or 8/6 (16h5) of it.
-        const side = (parseFloat(inches) || 6.5) * IN * (fam === "36h11" ? 10 / 8 : 8 / 6);
-        tagGeometries.set(key, (g = new THREE.BoxGeometry(0.01, side, side).translate(-0.005 + 1e-6, 0, 0).rotateX(Math.PI / 2)));
-      }
-      return new THREE.Mesh(g, tagMaterial(fam, id));
-    };
     const lineMaterials = new Set<LineMaterial>();
     const lineMaterial = (color: string, width: number) => {
       const m = new LineMaterial({ color, linewidth: width, worldUnits: false });
@@ -1628,9 +1605,7 @@ export default function Field3D({ pane }: { pane: Pane }) {
       for (const seg of segments.values()) seg.drop();
       for (const h of heat.values()) dropHeat(h);
       for (const { line } of lines.values()) line.geometry.dispose();
-      for (const m of [...lineMaterials, ...ghostMaterials.values(), ...materials.values(), ...tagFaces.values(), tagWhite, mechanismMaterial]) m.dispose();
-      for (const t of tagFaces.values()) t.map?.dispose();
-      for (const g of tagGeometries.values()) g.dispose();
+      for (const m of [...lineMaterials, ...ghostMaterials.values(), ...materials.values(), mechanismMaterial]) m.dispose();
       for (const part of axisParts) (part.geometry.dispose(), part.material.dispose());
       for (const g of [markerGeometry, boxGeometry, ...Object.values(cones)]) g.dispose();
       for (const shape of pieceShapes.values()) if (shape) freeShape(shape);

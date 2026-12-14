@@ -67,8 +67,9 @@ export const fakeRobot = { stamp: "" as string, deploys: [] as { rev: string; te
 export const dialogPicks: string[] = [];
 
 /** The desktop app's native commands on this page: scripts/desktop-bridge.mjs (real files and git, fake robot and website). */
-export async function desktop(page: Page, repo: string, bundled?: { bundled: string; bundledRequests: string[] }) {
-  const state = bridgeState(repo);
+export async function desktop(page: Page, repo: string, bundled?: { bundled: string; bundledRequests: string[]; dataDir?: string }) {
+  // dataDir: the app's own files (its 3D model downloads among them); by default shared by this worker's tests.
+  const state = bridgeState(repo, bundled?.dataDir);
   state.robot = fakeRobot;
   state.picks = dialogPicks;
   await installBridge(page, createBridge(state), bundled);

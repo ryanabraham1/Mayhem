@@ -1,0 +1,45 @@
+{
+  "name": "Pivotvator 2025",
+  "isFTC": false,
+  "rotations": [],
+  "position": [
+    0,
+    0,
+    0
+  ],
+  "cameras": [],
+  "components": [
+    {
+      "zeroedRotations": [],
+      "zeroedPosition": [
+        0.238,
+        0.0,
+        -0.343
+      ]
+    },
+    {
+      "zeroedRotations": [],
+      "zeroedPosition": [
+        0.238,
+        0.0,
+        -0.343
+      ]
+    },
+    {
+      "zeroedRotations": [],
+      "zeroedPosition": [
+        0.238,
+        0.0,
+        -0.343
+      ]
+    },
+    {
+      "zeroedRotations": [],
+      "zeroedPosition": [
+        -0.5,
+        0.0,
+        -0.1965
+      ]
+    }
+  ]
+}

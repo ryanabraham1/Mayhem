@@ -278,8 +278,12 @@ export interface LiveScene {
   robot?: LivePose3;
   /** Its articulated parts, relative to the robot (Sim/Components). */
   components: LivePose3[];
-  /** Pieces on the field and in the air, as x, y, z triples (Sim/Fuel, Sim/FlyingFuel). */
-  pieces: Float32Array;
+  /** Pieces on the field and in the air, as x, y, z triples (Sim/Fuel, Sim/FlyingFuel); absent when the robot logs neither. */
+  points?: Float32Array;
+  /** 2025: every coral's pose, x, y, z, qw, qx, qy, qz each (Sim/Coral; the tube's axis is the pose's x); absent when not logged. */
+  coral?: Float32Array;
+  /** 2025: every algae, x, y, z each (Sim/Algae); absent when not logged. */
+  algae?: Float32Array;
 }
 
 /** WPILib Pose3d structs (x, y, z, qw, qx, qy, qz each), as three.js poses. */
@@ -291,11 +295,20 @@ const poses = (v: number[]): LivePose3[] => {
 
 /** The scene from a live reply's `values` (probe.cpp sends structs as `{ doubles }`). */
 export function liveScene(values: Record<string, unknown> | undefined): LiveScene {
+  /** A topic's doubles, or undefined when the robot does not publish it. */
   const read = (name: string) => {
     const key = Object.keys(values ?? {}).find((k) => k.endsWith(`RealOutputs/Sim/${name}`));
     const v = key ? (values![key] as { doubles?: unknown }) : undefined;
-    return Array.isArray(v?.doubles) ? (v.doubles as number[]) : [];
+    return Array.isArray(v?.doubles) ? (v.doubles as number[]) : undefined;
   };
-  const triples = (v: number[]) => v.slice(0, v.length - (v.length % 3));
-  return { robot: poses(read("RobotPose"))[0], components: poses(read("Components")), pieces: Float32Array.from([...triples(read("Fuel")), ...triples(read("FlyingFuel"))]) };
+  const whole = (v: number[] | undefined, n: number) => v && Float32Array.from(v.slice(0, v.length - (v.length % n)));
+  const fuel = read("Fuel"),
+    flying = read("FlyingFuel");
+  const scene: LiveScene = { robot: poses(read("RobotPose") ?? [])[0], components: poses(read("Components") ?? []) };
+  if (fuel || flying) scene.points = whole([...(whole(fuel, 3) ?? []), ...(whole(flying, 3) ?? [])], 3);
+  const coral = whole(read("Coral"), 7);
+  if (coral) scene.coral = coral;
+  const algae = whole(read("Algae"), 3);
+  if (algae) scene.algae = algae;
+  return scene;
 }

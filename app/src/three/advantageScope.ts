@@ -9,6 +9,7 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { desktop, invoke } from "../suite/native";
 import type { Season } from "../suite/core/seasons.ts";
+import { sharedByTags } from "./aprilTags.ts";
 
 /** A robot or field asset folder: its config.json text and the model files in it. */
 export interface Asset {
@@ -406,8 +407,8 @@ export function paint(root: THREE.Object3D, material: THREE.Material | undefined
 export function disposeOwned(root: THREE.Object3D) {
   root.traverse((o) => {
     const m = o as THREE.Mesh;
-    if (m.geometry && !ownedByCache.has(m.geometry)) m.geometry.dispose();
+    if (m.geometry && !ownedByCache.has(m.geometry) && !sharedByTags(m.geometry)) m.geometry.dispose();
     const mats = m.material ? (Array.isArray(m.material) ? m.material : [m.material]) : [];
-    for (const mat of mats) if (!ownedByCache.has(mat)) mat.dispose();
+    for (const mat of mats) if (!ownedByCache.has(mat) && !sharedByTags(mat)) mat.dispose();
   });
 }

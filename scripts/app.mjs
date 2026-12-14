@@ -19,6 +19,10 @@
 //   node scripts/app.mjs robot stamp|logs <value>      fake robot: build stamp JSON, or a folder of .wpilog files
 //   node scripts/app.mjs calls                         what the app asked the computer to do (deploys, opens, merges…)
 //   node scripts/app.mjs size 1100 [800]              resize the window (to check narrow layouts)
+//   node scripts/app.mjs drag "Field in 3D" 200 -50 [--right]   orbit (or pan) a 3D view's camera
+//   node scripts/app.mjs wheel "Field in 3D" -600      zoom a 3D view (negative: in)
+//   node scripts/app.mjs scene [live|replay]           what a 3D view draws, as numbers (pieces, robot parts, tags)
+//   node scripts/app.mjs look 3,4,1 4.5,4,0.3          aim a 3D view's camera (field metres: from, at)
 //   node scripts/app.mjs reload | stop
 //
 // It runs the app's Vite dev server (so code edits show up without a restart) in a headless
@@ -133,6 +137,11 @@ async function daemon(options) {
       for (const x of await l.all()) if (await x.isVisible()) return x;
     throw new Error(`No visible field labeled “${label}”. Run \`see\` to list what's on screen.`);
   }
+  /** A region (a 3D view is one) by its name, else anything findable. */
+  async function area(name) {
+    const region = page.getByRole("region", { name }).first();
+    return (await region.count()) && (await region.isVisible()) ? region : (await find(name)).locator;
+  }
   /** Where on an element to point: --x and --y are fractions of its width and height (the middle by default). */
   async function at(locator, flags) {
     if (flags.x === undefined && flags.y === undefined) return {};
@@ -161,7 +170,19 @@ async function daemon(options) {
       await (await find(name)).locator.hover(await at((await find(name)).locator, flags));
       return `Hovering “${name}”${flags.x !== undefined || flags.y !== undefined ? ` at ${flags.x ?? 0.5}, ${flags.y ?? 0.5}` : ""}.`;
     },
-    async drag([name], flags) {
+    async drag([name, dx, dy], flags) {
+      if (dx !== undefined) {
+        // A 3D view's camera: drag by dx, dy pixels from the middle of the named element; --right pans instead of orbiting.
+        const box = await (await area(name)).boundingBox();
+        if (!box) throw new Error(`“${name}” is not on screen.`);
+        const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+        const button = flags.right ? "right" : "left";
+        await page.mouse.move(x, y);
+        await page.mouse.down({ button });
+        for (let i = 1; i <= 10; i++) await page.mouse.move(x + (Number(dx) * i) / 10, y + (Number(dy ?? 0) * i) / 10);
+        await page.mouse.up({ button });
+        return `Dragged “${name}” by ${dx}, ${dy ?? 0}${flags.right ? " (pan)" : ""}.`;
+      }
       // Drag across an element from --x to --to (fractions of its width), at --y; --shift holds Shift.
       const l = (await find(name)).locator;
       const box = await l.boundingBox();
@@ -200,6 +221,36 @@ async function daemon(options) {
       await page.waitForTimeout(Number(flags.hold) * 1000);
       for (const k of keys.reverse()) await page.keyboard.up(k);
       return `Held ${key} for ${flags.hold} s.`;
+    },
+    // A 3D view's camera: wheel zooms, from the middle of the named element.
+    async wheel([name, dy]) {
+      const box = await (await area(name)).boundingBox();
+      if (!box) throw new Error(`“${name}” is not on screen.`);
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      for (let i = 0; i < 10; i++) await page.mouse.wheel(0, Number(dy) / 10);
+      return `Scrolled “${name}” by ${dy} (negative zooms in).`;
+    },
+    /** What a 3D view draws, as numbers (app/src/three/inspect.ts): its pieces, robot parts, tags, field. */
+    async scene([which]) {
+      const report = await page.evaluate((sel) => {
+        const canvas = [...document.querySelectorAll("canvas")].find((c) => c.mayhem3d && (!sel || c.closest(sel)));
+        return canvas ? canvas.mayhem3d.report() : null;
+      }, which === "replay" ? ".mx-replay-3d" : which === "live" ? ".mx-live-3d" : "");
+      if (!report) throw new Error("No 3D view on screen.");
+      return JSON.stringify(report, (k, val) => (typeof val === "number" ? Math.round(val * 1000) / 1000 : val));
+    },
+    /** Aims a 3D view's camera: eye x,y,z and target x,y,z in field metres (WPILib's frame). */
+    async look([eye, at]) {
+      const [e, t] = [eye, at].map((s) => String(s).split(",").map(Number));
+      if (e.length !== 3 || t.length !== 3 || [...e, ...t].some((n) => !Number.isFinite(n))) throw new Error("look <x,y,z> <x,y,z>: the camera and what it looks at, field metres");
+      const ok = await page.evaluate(([e, t]) => {
+        const canvas = [...document.querySelectorAll("canvas")].find((c) => c.mayhem3d);
+        canvas?.mayhem3d.look(e, t);
+        return !!canvas;
+      }, [e, t]);
+      if (!ok) throw new Error("No 3D view on screen.");
+      await page.waitForTimeout(300);
+      return `Looking from ${e.join(", ")} at ${t.join(", ")}.`;
     },
     async see([within]) {
       let scope = page.locator("body");

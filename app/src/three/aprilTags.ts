@@ -122,7 +122,14 @@ export function smileyCanvas(family: TagFamily, px = 32): HTMLCanvasElement {
   return canvas;
 }
 
-/** The tag as a pixel-sharp texture; a tag with no known ID is a smiley (AdvantageScope's). */
+/** Texels per tag cell: enough for clean square edges up close, and for mipmaps far away. */
+export const TEXELS_PER_CELL = 16;
+
+/**
+ * The tag as a texture: each cell a block of TEXELS_PER_CELL texels, so it stays a clean square
+ * when magnified (nearest), and mipmapped (with anisotropy) so far or slanted tags fade evenly
+ * instead of sparkling as the camera moves. A tag with no known ID is a smiley (AdvantageScope's).
+ */
 export function tagTexture(family: TagFamily, id: number | undefined): THREE.Texture {
   if (!knownTag(family, id)) {
     const smile = new THREE.CanvasTexture(smileyCanvas(family));
@@ -132,18 +139,90 @@ export function tagTexture(family: TagFamily, id: number | undefined): THREE.Tex
   }
   const cells = tagCells(family, id);
   const n = cells.length;
-  const data = new Uint8Array(n * n * 4);
+  const size = n * TEXELS_PER_CELL;
+  const data = new Uint8Array(size * size * 4);
   // DataTexture rows start at the bottom.
-  cells.forEach((row, y) =>
-    row.forEach((white, x) => {
-      const i = ((n - 1 - y) * n + x) * 4;
-      data.set(white ? [255, 255, 255, 255] : [0, 0, 0, 255], i);
-    }),
-  );
-  const texture = new THREE.DataTexture(data, n, n, THREE.RGBAFormat);
+  for (let ty = 0; ty < size; ty++)
+    for (let tx = 0; tx < size; tx++) {
+      const white = cells[n - 1 - Math.floor(ty / TEXELS_PER_CELL)][Math.floor(tx / TEXELS_PER_CELL)];
+      data.set(white ? [255, 255, 255, 255] : [0, 0, 0, 255], (ty * size + tx) * 4);
+    }
+  const texture = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
   texture.magFilter = THREE.NearestFilter;
-  texture.minFilter = THREE.NearestFilter;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.generateMipmaps = true;
+  texture.anisotropy = 8;
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.needsUpdate = true;
   return texture;
 }
+
+export const IN = 0.0254;
+/** How far a tag's face stands off its pose (the plate it is printed on): 1 mm, never coplanar with it. */
+export const TAG_STANDOFF = 0.001;
+const tagGeometries = new Map<string, THREE.BoxGeometry>();
+const tagFaces = new Map<string, THREE.MeshStandardMaterial>();
+let tagWhite: THREE.MeshStandardMaterial | undefined;
+/** A tag variant ("36h11-6.5in", "16h5-6in"): its family and the printed (black square) size in inches. */
+export function tagVariant(variant: string | undefined): { family: TagFamily; inches: number } {
+  const [family, inches] = (variant ?? "36h11-6.5in").split("-");
+  return { family: family === "16h5" ? "16h5" : "36h11", inches: parseFloat(inches) || 6.5 };
+}
+/**
+ * One AprilTag, as AdvantageScope places it: a thin plate whose printed face looks along the pose's
+ * +x, standing TAG_STANDOFF in front of the pose so it never z-fights with the field's tag plate.
+ * Geometry and materials are shared by every tag of a kind (do not dispose them); `userData.tagId`
+ * says which tag it shows (undefined for a missing or unknown ID, drawn as AdvantageScope's smiley).
+ */
+export function tagMesh(variant: string | undefined, id: number | undefined): THREE.Mesh {
+  const { family, inches } = tagVariant(variant);
+  const key = `${family}-${inches}`;
+  let g = tagGeometries.get(key);
+  if (!g) {
+    // The printed size is the black square: the whole tag, white margin included, is 10/8 (36h11) or 8/6 (16h5) of it.
+    const side = inches * IN * (family === "36h11" ? 10 / 8 : 8 / 6);
+    tagGeometries.set(key, (g = new THREE.BoxGeometry(0.004, side, side).translate(-0.002 + TAG_STANDOFF, 0, 0).rotateX(Math.PI / 2)));
+  }
+  const tagId = knownTag(family, id) ? id : undefined;
+  const face = tagFace(family, tagId);
+  tagWhite ??= new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8 });
+  const mesh = new THREE.Mesh(g, [face, tagWhite, tagWhite, tagWhite, tagWhite, tagWhite]);
+  mesh.name = `AprilTag ${tagId ?? ""}`.trim();
+  mesh.userData.tagId = tagId;
+  return mesh;
+}
+const tagFace = (family: TagFamily, tagId: number | undefined) => {
+  // Every tag without a known ID is the same smiley.
+  const faceKey = `${family}|${tagId ?? "smile"}`;
+  let face = tagFaces.get(faceKey);
+  if (!face) tagFaces.set(faceKey, (face = new THREE.MeshStandardMaterial({ map: tagTexture(family, tagId), roughness: 0.8 })));
+  return face;
+};
+const printGeometries = new Map<string, THREE.PlaneGeometry>();
+/**
+ * Only a tag's printed square (its black border and data, no white margin), as one flat quad facing
+ * +x with the tag's top at +z: laid just over a tag modelled in a field, whose own pattern is
+ * hundreds of CAD triangles with hairline cracks between them (the sheet behind shows through as
+ * lines). Shared like tagMesh's; `userData.tagId` says which tag it shows.
+ */
+export function tagPrint(variant: string | undefined, id: number | undefined): THREE.Mesh {
+  const { family, inches } = tagVariant(variant);
+  const key = `${family}-${inches}`;
+  let g = printGeometries.get(key);
+  if (!g) {
+    // A plane faces +z with its texture's top at +y: turned to face +x, top up (+z), read left to right as seen from the front.
+    g = new THREE.PlaneGeometry(inches * IN, inches * IN).rotateY(Math.PI / 2).rotateX(Math.PI / 2);
+    const n = family === "36h11" ? 10 : 8;
+    const uv = g.getAttribute("uv");
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, (1 + uv.getX(i) * (n - 2)) / n, (1 + uv.getY(i) * (n - 2)) / n);
+    printGeometries.set(key, g);
+  }
+  const tagId = knownTag(family, id) ? id : undefined;
+  const mesh = new THREE.Mesh(g, tagFace(family, tagId));
+  mesh.name = `AprilTag ${tagId ?? ""}`.trim();
+  mesh.userData.tagId = tagId;
+  return mesh;
+}
+/** True for geometry and materials tagMesh and tagPrint share between tags (a scene being torn down leaves them). */
+export const sharedByTags = (o: object) =>
+  [...tagGeometries.values()].includes(o as THREE.BoxGeometry) || [...printGeometries.values()].includes(o as THREE.PlaneGeometry) || [...tagFaces.values()].includes(o as THREE.MeshStandardMaterial) || o === tagWhite;

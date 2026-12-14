@@ -2,11 +2,12 @@ import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
-import { fieldModel, hidden, IN, pieceMesh, pieceModel, placeComponent, ROBOT_MODEL_HINT, robotModel, rotations, seasonField, teamRobot } from "../changes/Replay3D";
+import { fieldScene, pieceShapes, Pieces, placeComponent, ROBOT_MODEL_HINT, robotModel, seasonField, teamRobot } from "../changes/Replay3D";
 import { useRobotRepo } from "../robotRepo";
 import type { LiveScene } from "../core/review/livesim.ts";
 import type { Season } from "../core/seasons.ts";
 import { Button, Segmented } from "../ui";
+import { aim, exposeScene, pickAt, sceneReport } from "../../three/inspect.ts";
 
 export type InsetView = "quarter" | "side" | "top";
 const BLUE = 0x2f6fde;
@@ -34,11 +35,67 @@ function standIn(red: boolean) {
   front.rotation.z = -Math.PI / 2;
   front.position.set(0.2, 0, 0.26);
   root.add(frame, bumpers, front);
+  root.name = "robot";
   return root;
 }
 
 /** Where the inset's camera sits, in the robot's own frame (x forward, y left, z up). */
 const INSET: Record<InsetView, [number, number, number]> = { quarter: [1.5, 1.2, 1.0], side: [0, 1.9, 0.45], top: [0.01, 0, 2.3] };
+/** The point on the robot the inset's camera looks at, in the robot's frame. */
+const INSET_TARGET: [number, number, number] = [0, 0, 0.3];
+type V3 = [number, number, number];
+/**
+ * The robot close-up's camera: where it is and what it looks at, as offsets from the robot (in the
+ * robot's own frame when it turns with the robot, else the field's), and the preset it started from.
+ */
+export interface InsetCamera {
+  view: InsetView;
+  eye: V3;
+  target: V3;
+  /** "robot": the camera turns with the robot. "field": it keeps its direction on the field. */
+  frame: "robot" | "field";
+}
+export const presetInset = (view: InsetView, frame: InsetCamera["frame"] = "robot"): InsetCamera => ({ view, eye: [...INSET[view]], target: [...INSET_TARGET], frame });
+/** The closest the close-up comes to what it looks at, and the farthest (metres). */
+export const INSET_ZOOM = { min: 0.7, max: 6 };
+/** The lowest the close-up's camera goes: above the carpet. */
+export const INSET_FLOOR = 0.05;
+/** Keeps a close-up camera sensible: looking at the robot (not far off or under the carpet), its eye above the carpet, at a distance it can zoom to. */
+export function clampInset(c: InsetCamera): InsetCamera {
+  const target = new THREE.Vector3(...c.target);
+  const flat = Math.hypot(target.x, target.y);
+  if (flat > 1.5) target.multiplyScalar(1.5 / flat);
+  target.z = Math.max(0, Math.min(1.5, target.z));
+  const eye = new THREE.Vector3(...c.eye);
+  const look = eye.clone().sub(target);
+  const d = look.length() || 1;
+  look.multiplyScalar(Math.max(INSET_ZOOM.min, Math.min(INSET_ZOOM.max, d)) / d);
+  eye.copy(target).add(look);
+  // Never inside the robot, wherever it was panned to: at least INSET_ZOOM.min from the robot's middle.
+  const centre = new THREE.Vector3(...INSET_TARGET);
+  const out = eye.clone().sub(centre);
+  if (out.length() < INSET_ZOOM.min) eye.copy(centre).add(out.lengthSq() ? out.setLength(INSET_ZOOM.min) : new THREE.Vector3(INSET_ZOOM.min, 0, 0));
+  eye.z = Math.max(INSET_FLOOR, eye.z);
+  return { ...c, eye: eye.toArray() as V3, target: target.toArray() as V3 };
+}
+const insetKey = (repo: string) => `mayhem.live-inset.${repo || "default"}`;
+/** The close-up camera chosen for this robot code (the open project's), kept across restarts. */
+export function savedInset(repo: string): InsetCamera {
+  try {
+    const c = JSON.parse(localStorage.getItem(insetKey(repo)) ?? "null") as InsetCamera | null;
+    if (c && c.view in INSET && (c.frame === "robot" || c.frame === "field") && [...c.eye, ...c.target].every(Number.isFinite) && c.eye.length === 3 && c.target.length === 3) return clampInset(c);
+  } catch {
+    // a bad saved camera: start from the preset
+  }
+  return presetInset("quarter");
+}
+const saveInset = (repo: string, c: InsetCamera) => {
+  try {
+    localStorage.setItem(insetKey(repo), JSON.stringify(c));
+  } catch {
+    // storage full or off: the camera is still used, just not kept
+  }
+};
 
 /**
  * The live sim in 3D: the whole field with the robot on it (drag to orbit, scroll to zoom; the
@@ -70,9 +127,41 @@ export function Live3D({
   const [isStandIn, setStandIn] = useState(false);
   /** The sim can't keep up even with the view at its lowest quality. */
   const [struggling, setStruggling] = useState(false);
-  const [inset, setInset] = useState<InsetView>("quarter");
+  const [inset, setInset] = useState<InsetView>(() => savedInset(repo).view);
   const insetRef = useRef(inset);
   insetRef.current = inset;
+  /** The close-up's camera: turned by hand (drag to orbit, right-drag or two fingers to pan, scroll or pinch to zoom), kept per robot code. */
+  const insetCamera = useRef<InsetCamera>(savedInset(repo));
+  const [turnsWithRobot, setTurnsWithRobot] = useState(insetCamera.current.frame === "robot");
+  const surface = useRef<HTMLDivElement>(null);
+  /** Tells the drawing loop the close-up's camera changed (set by it). */
+  const insetChanged = useRef<(c: InsetCamera) => void>(() => {});
+  const setInsetCamera = (c: InsetCamera) => {
+    insetCamera.current = clampInset(c);
+    saveInset(repo, insetCamera.current);
+    insetChanged.current(insetCamera.current);
+  };
+  /** The robot's heading as last drawn, to turn the close-up's camera between the robot's frame and the field's. */
+  const robotYaw = useRef(new THREE.Quaternion());
+  const toggleTurn = () => {
+    const c = insetCamera.current;
+    const turn = c.frame === "robot" ? robotYaw.current : robotYaw.current.clone().invert();
+    const move = (v: V3) => new THREE.Vector3(...v).applyQuaternion(turn).toArray() as V3;
+    setInsetCamera({ ...c, eye: move(c.eye), target: move(c.target), frame: c.frame === "robot" ? "field" : "robot" });
+    setTurnsWithRobot(c.frame !== "robot");
+  };
+  const pickInset = (v: InsetView) => {
+    setInset(v);
+    setInsetCamera(presetInset(v, insetCamera.current.frame));
+  };
+  // Another project's robot code: its own close-up camera.
+  useEffect(() => {
+    const c = savedInset(repo);
+    insetCamera.current = c;
+    setInset(c.view);
+    setTurnsWithRobot(c.frame === "robot");
+    insetChanged.current(c);
+  }, [repo]);
   const poseRef = useRef(pose);
   poseRef.current = pose;
   const speedRef = useRef(speed);
@@ -104,6 +193,22 @@ export function Live3D({
     renderer.setScissorTest(true);
     renderer.toneMapping = THREE.NeutralToneMapping;
     el.prepend(renderer.domElement);
+    let frames = 0;
+    exposeScene(renderer.domElement, {
+      report: () => sceneReport(world, offset, frames),
+      look: (eye, at) => {
+        aim(camera, controls.target, offset, eye, at);
+        dirty = true;
+      },
+      pick: (x, y) => pickAt(world, camera, renderer.domElement, offset, x, y),
+      cameras: () => ({
+        main: [camera.position.x + offset.x, camera.position.y + offset.y, camera.position.z],
+        inset: insetDrawn ? [insetDrawn.x + offset.x, insetDrawn.y + offset.y, insetDrawn.z] : undefined,
+      }),
+      get scene() {
+        return world;
+      },
+    });
     const world = new THREE.Scene();
     const pmrem = new THREE.PMREMGenerator(renderer);
     world.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -124,6 +229,30 @@ export function Live3D({
     controls.enableDamping = true;
     const close = new THREE.PerspectiveCamera(40, 4 / 3, 0.02, 50);
     close.up.set(0, 0, 1);
+    // The close-up's own orbit controls (the field view's kind), on its surface: the person moves its
+    // camera with them; each drawing then puts the camera back with the robot, at the chosen angle.
+    const insetControls = new OrbitControls(close, surface.current ?? renderer.domElement);
+    insetControls.enableDamping = false;
+    insetControls.minDistance = INSET_ZOOM.min;
+    insetControls.maxDistance = INSET_ZOOM.max;
+    insetControls.screenSpacePanning = true;
+    /** The drawing is placing the camera (not the person). */
+    let placing = false;
+    const robotTurn = new THREE.Quaternion();
+    const robotAt = new THREE.Vector3();
+    let insetVersion = 0;
+    insetChanged.current = () => void insetVersion++;
+    insetControls.addEventListener("change", () => {
+      if (placing) return;
+      const back = robotTurn.clone().invert();
+      insetCamera.current = clampInset({
+        ...insetCamera.current,
+        eye: close.position.clone().sub(robotAt).applyQuaternion(back).toArray() as V3,
+        target: insetControls.target.clone().sub(robotAt).applyQuaternion(back).toArray() as V3,
+      });
+      insetVersion++;
+    });
+    insetControls.addEventListener("end", () => saveInset(repo, insetCamera.current));
     // The inset's floor: a grid under the robot, so its motion reads without the field around it.
     const grid = new THREE.GridHelper(4, 16, 0x5a5f6b, 0x363a43);
     grid.rotation.x = Math.PI / 2;
@@ -132,23 +261,24 @@ export function Live3D({
     const offset = new THREE.Vector2(season.field.length / 2, season.field.width / 2);
     let fieldRoot: THREE.Object3D | undefined;
     let robot: { root: THREE.Group; components: THREE.Group[] } | undefined;
-    let pieces: ReturnType<typeof pieceMesh> | undefined;
+    let pieces: Pieces | undefined;
+    // Draw only when something changed (see render).
+    let dirty = true;
 
     (async () => {
       try {
         const { field, list } = await seasonField(season, () => !cancelled && setStatus(`Downloading the ${season.year} field model…`), repo);
-        const config = JSON.parse(field.config);
-        offset.set(((config.widthInches ?? season.field.length / IN) * IN) / 2, ((config.heightInches ?? season.field.width / IN) * IN) / 2);
-        const m = (await fieldModel(`${field.dir}/model.glb`, hidden(season))).clone();
-        m.applyQuaternion(rotations(config.rotations));
-        if (Array.isArray(config.position)) m.position.set(...(config.position as [number, number, number]));
-        fieldRoot = m;
+        const view = await fieldScene(field, season);
+        offset.copy(view.offset);
+        fieldRoot = view.root;
         // The open project's robot: the one its robot code commits (another robot would mislead).
         const team = teamRobot(list, repo);
         robot = team ? await robotModel(team) : { root: standIn(red), components: [] };
-        pieces = pieceMesh(await pieceModel(field, season.gamePiece), 1500);
+        // The pieces the robot code logs, where it has them each tick (the field's staged ones only stand in for kinds it doesn't log).
+        pieces = new Pieces(await pieceShapes(field, season), view.staged);
         if (cancelled) return;
-        world.add(fieldRoot, robot.root, ...pieces.meshes);
+        world.add(fieldRoot, robot.root, pieces.group);
+        dirty = true;
         setStandIn(!team);
         setStatus("");
       } catch (e) {
@@ -156,13 +286,11 @@ export function Live3D({
       }
     })();
 
-    const place = new THREE.Matrix4();
     const yaw = new THREE.Quaternion();
-    const eye = new THREE.Vector3();
     let followed: THREE.Vector3 | undefined;
-    let drawnPieces: Float32Array | undefined;
-    let dirty = true;
     let drawn: unknown[] = [];
+    /** Where the inset's camera was last drawn from. */
+    let insetDrawn: THREE.Vector3 | undefined;
     controls.addEventListener("change", () => (dirty = true));
     const render = () => {
       raf = requestAnimationFrame(render);
@@ -194,7 +322,7 @@ export function Live3D({
       const s = live.current;
       const p2 = poseRef.current;
       const frameBox = frame.current?.getBoundingClientRect();
-      const inputs = [s, p2, robot, insetRef.current, frameBox?.width, frameBox?.height, frameBox?.left, frameBox?.top];
+      const inputs = [s, p2, robot, insetRef.current, insetVersion, frameBox?.width, frameBox?.height, frameBox?.left, frameBox?.top];
       if (!dirty && inputs.every((v, i) => v === drawn[i])) return;
       dirty = false;
       lastDraw = t;
@@ -220,19 +348,7 @@ export function Live3D({
         }
         followed = now;
       }
-      if (pieces && s.pieces !== drawnPieces) {
-        drawnPieces = s.pieces;
-        let n = 0;
-        const xyz = s.pieces;
-        for (let i = 0; i + 2 < xyz.length; i += 3, n++) {
-          place.makeTranslation(xyz[i] - offset.x, xyz[i + 1] - offset.y, xyz[i + 2]).multiply(pieces.base);
-          for (const m of pieces.meshes) if (n < m.instanceMatrix.count) m.setMatrixAt(n, place);
-        }
-        for (const m of pieces.meshes) {
-          m.count = Math.min(n, m.instanceMatrix.count);
-          m.instanceMatrix.needsUpdate = true;
-        }
-      }
+      pieces?.draw(s, offset);
       // The field.
       grid.visible = false;
       world.background = arena;
@@ -241,28 +357,35 @@ export function Live3D({
       renderer.setViewport(0, 0, w, h);
       renderer.setScissor(0, 0, w, h);
       renderer.render(world, camera);
+      frames++;
       // The robot alone, in the inset's frame (drawn by the page over this spot).
       const box = frameBox;
       const at = el.getBoundingClientRect();
       if (!robot || !box || !box.width) return;
       const [x, y, bw, bh] = [box.left - at.left, at.bottom - box.bottom, box.width, box.height];
       if (fieldRoot) fieldRoot.visible = false;
-      if (pieces) for (const m of pieces.meshes) m.visible = false;
+      if (pieces) pieces.group.visible = false;
       grid.visible = true;
       grid.position.set(robot.root.position.x, robot.root.position.y, 0.001);
       world.background = studio;
       world.fog = null;
       yaw.setFromAxisAngle(new THREE.Vector3(0, 0, 1), new THREE.Euler().setFromQuaternion(robot.root.quaternion, "ZYX").z);
-      eye.set(...INSET[insetRef.current]).applyQuaternion(yaw).add(robot.root.position);
-      close.position.copy(eye);
-      close.lookAt(robot.root.position.x, robot.root.position.y, robot.root.position.z + 0.3);
+      robotYaw.current.copy(yaw);
+      robotTurn.copy(insetCamera.current.frame === "robot" ? yaw : new THREE.Quaternion());
+      robotAt.copy(robot.root.position);
+      placing = true;
+      insetControls.target.set(...insetCamera.current.target).applyQuaternion(robotTurn).add(robotAt);
+      close.position.set(...insetCamera.current.eye).applyQuaternion(robotTurn).add(robotAt);
+      insetControls.update();
+      placing = false;
+      insetDrawn = close.position.clone();
       close.aspect = bw / bh;
       close.updateProjectionMatrix();
       renderer.setViewport(x, y, bw, bh);
       renderer.setScissor(x, y, bw, bh);
       renderer.render(world, close);
       if (fieldRoot) fieldRoot.visible = true;
-      if (pieces) for (const m of pieces.meshes) m.visible = true;
+      if (pieces) pieces.group.visible = true;
       world.fog = fog;
     };
     render();
@@ -270,6 +393,8 @@ export function Live3D({
       cancelled = true;
       cancelAnimationFrame(raf);
       controls.dispose();
+      insetControls.dispose();
+      insetChanged.current = () => {};
       world.environment?.dispose();
       pmrem.dispose();
       renderer.dispose();
@@ -282,11 +407,24 @@ export function Live3D({
     <div className="mx-live-3d" ref={host} role="region" aria-label="Field in 3D" title="Drag to orbit, scroll to zoom">
       {status && <p className="mx-live-3d-status">{status}</p>}
       <div className="mx-live-inset" ref={frame} role="group" aria-label="Robot close-up">
+        <div
+          className="mx-live-inset-surface"
+          ref={surface}
+          role="img"
+          aria-label="Robot close-up camera"
+          title="Drag to orbit, right-drag or two fingers to pan, scroll or pinch to zoom, double-click to reset"
+          onDoubleClick={() => setInsetCamera(presetInset(insetCamera.current.view, insetCamera.current.frame))}
+          onPointerDown={(e) => e.stopPropagation()}
+          onWheel={(e) => e.stopPropagation()}
+        />
         <span className="mx-live-inset-label">Robot</span>
+        <button type="button" className="mx-live-inset-turn" aria-pressed={turnsWithRobot} onClick={toggleTurn} title="On: the camera turns with the robot. Off: it keeps its direction on the field.">
+          Turns with robot
+        </button>
         <Segmented
           label="Robot camera"
           value={inset}
-          onChange={setInset}
+          onChange={pickInset}
           options={[
             { value: "quarter", label: "3/4" },
             { value: "side", label: "Side" },
