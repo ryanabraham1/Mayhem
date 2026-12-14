@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
+import { Activity as Paused, Suspense, use, useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import {
   Activity,
   ArrowUpCircle,
@@ -22,16 +22,10 @@ import { RobotProvider, useLiveStatus, useRobot } from "./robot";
 import { samePath, useRepoProject, useRobotRepo } from "./robotRepo";
 import { LogLibraryProvider, useLogLibrary } from "./logLibrary";
 import { ProjectPicker } from "./ProjectPicker";
-import { AutosPage } from "./autos/AutosPage";
-import { StatesPage } from "./states/StatesPage";
-import { LogsPage } from "./logs/LogsPage";
 import { seasonOf } from "./core/seasons.ts";
-import { RobotPage, setRobotTab } from "./robot/RobotPage";
-import { SimulationPage } from "./robot/RobotSim";
+import { setRobotTab } from "./robot/robotTab";
 import { ReviewProvider, useReviews } from "./changes/reviewList";
-import { ChangesPage } from "./changes/ChangesPage";
-import { OverviewPage } from "./overview/OverviewPage";
-import { accents, SettingsPage, type Accent, type ThemeChoice } from "./settings/SettingsPage";
+import { accents, type Accent, type ThemeChoice } from "./settings/theme";
 import { desktop, invoke } from "./native";
 import { ContextMenuHost } from "./ContextMenu";
 import { installUpdate, startUpdateChecks, useUpdater } from "../updater";
@@ -41,6 +35,81 @@ import "./suite.css";
 import appPackage from "../../package.json";
 
 let updateChecksStarted = false;
+
+// Each page is its own chunk: startup loads only the shell and the page that opens first, and
+// the rest are fetched once the app is idle (or on hover), so a click never waits on the network.
+// A page whose code is already here renders at once (`use` reads a settled promise synchronously).
+type Loading<P> = Promise<ComponentType<P>> & { status?: "fulfilled"; value?: ComponentType<P> };
+function pageChunk<P extends object>(load: () => Promise<ComponentType<P>>) {
+  let loading: Loading<P> | undefined;
+  const preload = () => {
+    if (!loading) {
+      const started: Loading<P> = load();
+      started.then(
+        (value) => Object.assign(started, { status: "fulfilled", value }),
+        () => loading === started && (loading = undefined), // try again next time
+      );
+      loading = started;
+    }
+    return loading;
+  };
+  function PageChunk(props: P) {
+    const Page = use(preload() as Promise<ComponentType<P>>);
+    return <Page {...props} />;
+  }
+  return Object.assign(PageChunk, { preload });
+}
+const OverviewPage = pageChunk(() => import("./overview/OverviewPage").then((m) => m.OverviewPage));
+const ChangesPage = pageChunk(() => import("./changes/ChangesPage").then((m) => m.ChangesPage));
+const AutosPage = pageChunk(() => import("./autos/AutosPage").then((m) => m.AutosPage));
+const StatesPage = pageChunk(() => import("./states/StatesPage").then((m) => m.StatesPage));
+const SimulationPage = pageChunk(() => import("./robot/RobotSim").then((m) => m.SimulationPage));
+const LogsPage = pageChunk(() => import("./logs/LogsPage").then((m) => m.LogsPage));
+const RobotPage = pageChunk(() => import("./robot/RobotPage").then((m) => m.RobotPage));
+const StudioPage = pageChunk(() => import("./studio/StudioPage").then((m) => m.default));
+const SettingsPage = pageChunk(() => import("./settings/SettingsPage").then((m) => m.SettingsPage));
+const chunks: Record<Page, { preload: () => Promise<unknown> }> = {
+  overview: OverviewPage,
+  changes: ChangesPage,
+  autos: AutosPage,
+  states: StatesPage,
+  sim: SimulationPage,
+  logs: LogsPage,
+  studio: StudioPage,
+  robot: RobotPage,
+  settings: SettingsPage,
+};
+const preload = (page: Page) => void chunks[page].preload().catch(() => undefined);
+/** Every page's code, loaded: for tests that render the app and look at a page straight away. */
+export const preloadPages = () => Promise.all(Object.values(chunks).map((c) => c.preload()));
+function preloadAllWhenIdle() {
+  const idle = (fn: () => void) =>
+    "requestIdleCallback" in window ? window.requestIdleCallback(fn, { timeout: 4000 }) : setTimeout(fn, 1500);
+  const queue = Object.keys(chunks) as Page[];
+  const next = () => {
+    const page = queue.shift();
+    if (!page) return;
+    preload(page);
+    idle(next);
+  };
+  idle(next);
+}
+
+/**
+ * A page that was opened stays mounted but paused while another is shown: React's Activity hides
+ * it and stops its effects (timers, polling, 3D render loops), and its last element is reused so a
+ * hidden page does not re-render on every project edit. Coming back is instant and keeps its state.
+ */
+function KeptPage({ active, children }: { active: boolean; children: ReactNode }) {
+  const last = useRef(children);
+  if (active) last.current = children;
+  return (
+    <Paused mode={active ? "visible" : "hidden"}>
+      {/* Only while this page's code is still on its way (normally it was fetched when idle). */}
+      <Suspense fallback={<div className="mx-page-loading" aria-busy="true" />}>{last.current}</Suspense>
+    </Paused>
+  );
+}
 
 export type Page =
   | "overview"
@@ -53,8 +122,6 @@ export type Page =
   | "robot"
   | "settings";
 export const PAGES: readonly Page[] = ["overview", "changes", "autos", "states", "sim", "logs", "studio", "robot", "settings"];
-// Studio (and its 3D view) loads when first opened, so the app starts as fast as before.
-const StudioPage = lazy(() => import("./studio/StudioPage"));
 const navigation = [
   { id: "overview", name: "Overview", icon: LayoutDashboard },
   { id: "changes", name: "Changes", icon: GitCompare },
@@ -194,6 +261,11 @@ function Shell({
     shownRepo.current = repo;
     if (!samePath(projectPath.current, repoProject)) void openProjectFile.current(repoProject);
   }, [repo, repoProject]);
+  const [visited, setVisited] = useState(() => new Set<Page>([page]));
+  if (!visited.has(page)) setVisited(new Set(visited).add(page));
+  useEffect(() => {
+    preloadAllWhenIdle();
+  }, []);
   const setPage = (p: Page) => {
     setPageState(p);
     if (p !== "autos") s.setPlaying(false);
@@ -274,6 +346,7 @@ function Shell({
               aria-current={page === id ? "page" : undefined}
               className={page === id ? "is-active" : ""}
               onClick={() => setPage(id)}
+              onPointerEnter={() => preload(id)}
             >
               <Icon size={16} />
               <span>{name}</span>
@@ -319,28 +392,30 @@ function Shell({
                   : "Watching file"}
           </span>
         )}
-        {page === "overview" && <OverviewPage s={s} go={setPage} />}
-        {page === "autos" && <AutosPage s={s} />}
-        {page === "states" && <StatesPage key={s.project.id} s={s} openAutos={() => setPage("autos")} />}
-        {page === "sim" && <SimulationPage />}
-        {page === "logs" && <LogsPage season={seasonOf(s.project.field)} notify={s.notify} openRobot={() => { setRobotTab("logs"); setPage("robot"); }} />}
-        {page === "studio" && (
-          <Suspense fallback={<div className="mx-page-loading" role="status">Opening Studio…</div>}>
-            <StudioPage />
-          </Suspense>
+        {visited.has("overview") && <KeptPage active={page === "overview"}><OverviewPage s={s} go={setPage} /></KeptPage>}
+        {visited.has("autos") && <KeptPage active={page === "autos"}><AutosPage s={s} /></KeptPage>}
+        {visited.has("states") && <KeptPage active={page === "states"}><StatesPage key={s.project.id} s={s} openAutos={() => setPage("autos")} /></KeptPage>}
+        {visited.has("sim") && <KeptPage active={page === "sim"}><SimulationPage /></KeptPage>}
+        {visited.has("logs") && (
+          <KeptPage active={page === "logs"}>
+            <LogsPage season={seasonOf(s.project.field)} notify={s.notify} openRobot={() => { setRobotTab("logs"); setPage("robot"); }} />
+          </KeptPage>
         )}
-        {page === "robot" && <RobotPage s={s} openChanges={() => setPage("changes")} />}
-        {page === "changes" && <ChangesPage notify={s.notify} go={setPage} />}
-        {page === "settings" && (
-          <SettingsPage
-            accent={accent}
-            setAccent={setAccent}
-            theme={theme}
-            setTheme={setTheme}
-            notify={s.notify}
-            s={s}
-            version={appPackage.version}
-          />
+        {visited.has("studio") && <KeptPage active={page === "studio"}><StudioPage /></KeptPage>}
+        {visited.has("robot") && <KeptPage active={page === "robot"}><RobotPage s={s} openChanges={() => setPage("changes")} /></KeptPage>}
+        {visited.has("changes") && <KeptPage active={page === "changes"}><ChangesPage notify={s.notify} go={setPage} /></KeptPage>}
+        {visited.has("settings") && (
+          <KeptPage active={page === "settings"}>
+            <SettingsPage
+              accent={accent}
+              setAccent={setAccent}
+              theme={theme}
+              setTheme={setTheme}
+              notify={s.notify}
+              s={s}
+              version={appPackage.version}
+            />
+          </KeptPage>
         )}
         {s.diskConflict && <DiskConflict s={s} />}
         {s.diskError && !s.diskConflict && (

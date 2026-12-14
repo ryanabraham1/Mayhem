@@ -27,7 +27,8 @@ test("shows what's on the robot, how it differs from main, and puts main back", 
   await page.getByRole("button", { name: "Check robot" }).click();
   await expect(page.getByText("Deployed with uncommitted changes")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Different from main" })).toBeVisible();
-  await expect(page.getByText("Agent: shooter tuning")).toBeVisible();
+  // Pages opened earlier stay mounted, hidden: look on the one showing.
+  await expect(page.getByText("Agent: shooter tuning").filter({ visible: true })).toBeVisible();
   await shot(page, "r1-robot-now");
   await page.getByRole("button", { name: "Put main back on the robot" }).click();
   await expect(page.getByText("same as main")).toBeVisible();

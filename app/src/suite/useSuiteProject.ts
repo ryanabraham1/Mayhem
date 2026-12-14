@@ -375,10 +375,18 @@ export function useSuiteProject() {
       inFlight = false,
       failures = 0,
       linked = true;
+    let stamp: string | null | undefined,
+      unchanged = 0;
     const poll = async () => {
       if (inFlight || pendingWrites.current || projectIO.current) return;
       inFlight = true;
       try {
+        // Reading and parsing the whole file every second costs real CPU on a big project; its
+        // size and modified time say whether there is anything new to read.
+        const now = await invoke<string | null>("suite_project_stamp", { path: projectPath }).catch(() => undefined);
+        // A full read every tenth second anyway, for file systems with coarse timestamps.
+        if (now !== undefined && now === stamp && !failures && ++unchanged < 10) return;
+        unchanged = 0;
         let next: SuiteProject;
         try {
           next = parseProject(JSON.stringify(await invoke<unknown>("read_suite_project", { path: projectPath })));
@@ -401,6 +409,7 @@ export function useSuiteProject() {
           conflict: conflictRef.current,
         });
         lastDiskKey.current = projectKey(next);
+        stamp = now; // this version of the file is now handled
         if (decision === "same") {
           if (projectKey(next) === projectKey(projectRef.current)) syncedRevision.current = projectRef.current.revision;
           return;
@@ -417,10 +426,17 @@ export function useSuiteProject() {
       }
     };
     void poll();
-    const timer = setInterval(poll, 1000);
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") void poll();
+    }, 1000);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void poll();
+    };
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       cancelled = true;
       clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectPath]);

@@ -155,6 +155,35 @@ fn build_workers(memory_bytes: u64, cores: usize) -> usize {
     ((memory_bytes as f64 / 1.5e9).floor() as usize).clamp(1, cores.max(1))
 }
 
+/// RAM free for the build right now. Sizing from total RAM picked 9 compilers on a 13 GB laptop
+/// whose other apps held 6 GB: swap filled and an 18-minute build barely moved.
+fn available_memory() -> Option<u64> {
+    if let Ok(text) = fs::read_to_string("/proc/meminfo") {
+        let field = |name: &str| text.lines().find(|l| l.starts_with(name))?.split_whitespace().nth(1)?.parse::<u64>().ok();
+        return field("MemAvailable:").or_else(|| field("MemFree:")).map(|kb| kb * 1024);
+    }
+    if cfg!(target_os = "macos") {
+        let out = Command::new("vm_stat").output().ok()?;
+        return mac_available(&String::from_utf8_lossy(&out.stdout));
+    }
+    // Elsewhere (Windows), assume the rest of the computer uses about half.
+    total_memory().map(|m| m / 2)
+}
+
+/// Free, inactive and speculative pages from `vm_stat`: what macOS can hand out without swapping.
+fn mac_available(vm_stat: &str) -> Option<u64> {
+    let page: u64 = vm_stat.split("page size of ").nth(1)?.split_whitespace().next()?.parse().ok()?;
+    let pages = |name: &str| -> u64 {
+        vm_stat
+            .lines()
+            .find(|l| l.starts_with(name))
+            .and_then(|l| l.split(':').nth(1))
+            .and_then(|v| v.trim().trim_end_matches('.').parse().ok())
+            .unwrap_or(0)
+    };
+    Some((pages("Pages free") + pages("Pages inactive") + pages("Pages speculative")) * page)
+}
+
 /// Total RAM, when the system says.
 fn total_memory() -> Option<u64> {
     if let Ok(text) = fs::read_to_string("/proc/meminfo") {
@@ -165,6 +194,18 @@ fn total_memory() -> Option<u64> {
         let out = Command::new("sysctl").args(["-n", "hw.memsize"]).output().ok()?;
         return String::from_utf8_lossy(&out.stdout).trim().parse().ok();
     }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let out = Command::new("powershell")
+            .args(["-NoProfile", "-Command", "(Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .ok()?;
+        return String::from_utf8_lossy(&out.stdout).trim().parse().ok();
+    }
+    #[allow(unreachable_code)]
     None
 }
 
@@ -183,7 +224,7 @@ fn gradle_build(src: &Path, sha: &str) -> Result<String, String> {
         if offline {
             cmd.arg("--offline");
         }
-        if let Some(memory) = total_memory() {
+        if let Some(memory) = available_memory() {
             let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
             cmd.arg(format!("--max-workers={}", build_workers(memory, cores)));
         }
@@ -630,6 +671,13 @@ pub fn stop_all_sessions() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mac_available_counts_free_inactive_and_speculative_pages() {
+        let out = "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                               1000.\nPages active:                             9000.\nPages inactive:                           2000.\nPages speculative:                         500.\nPages wired down:                         3000.\n";
+        assert_eq!(mac_available(out), Some(3500 * 16384));
+        assert_eq!(mac_available("garbage"), None);
+    }
 
     #[test]
     fn build_workers_leave_room_for_each_compiler() {

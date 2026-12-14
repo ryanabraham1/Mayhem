@@ -342,6 +342,11 @@ export function createBridge(state) {
     }
 
     // Project files and the generated header (projects.rs).
+    if (cmd === "suite_project_stamp") {
+      if (!existsSync(args.path)) return null;
+      const st = statSync(args.path);
+      return `${st.size}:${Math.round(st.mtimeMs * 1e6)}`;
+    }
     if (cmd === "read_suite_project") {
       if (args.allowMissing && !existsSync(args.path)) return null;
       return readProject(args.path);

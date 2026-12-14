@@ -106,18 +106,23 @@ function LiveField({ live, season }: { live: Live; season: Season }) {
   const [w, h] = [field.length + 0.6, field.width + 0.6];
   return (
     <div className="mx-live-2d">
-      <svg className="mx-live-field mx-auto-overlay" viewBox={`-.3 -.3 ${w} ${h}`} style={{ width: `min(100cqw, ${(100 * w) / h}cqh)` }} role="img" aria-label="Robot on the field">
-        <g aria-hidden="true" transform={`translate(0 ${field.width}) scale(1 -1)`}>
-          <FieldArt field={field} hideFuel />
-        </g>
-        {live.trail.length > 1 && <polyline className="is-after" points={live.trail.map((p) => `${p.x},${field.width - p.y}`).join(" ")} />}
-        {pose && (
-          <g className="mx-overlay-robot is-after" transform={`translate(${pose.x},${field.width - pose.y}) rotate(${(-pose.heading * 180) / Math.PI})`}>
-            <rect x="-.42" y="-.42" width=".84" height=".84" rx=".06" />
-            <path d="M-.12,-.17 L.15,0 L-.12,.17" fill="none" />
+      {/* Two layers: the field drawing never changes, so only the robot and its trail repaint on each tick. */}
+      <div className="mx-live-field mx-auto-overlay" style={{ width: `min(100cqw, ${(100 * w) / h}cqh)`, aspectRatio: `${w} / ${h}` }} role="img" aria-label="Robot on the field">
+        <svg className="mx-live-field-art" viewBox={`-.3 -.3 ${w} ${h}`} aria-hidden="true">
+          <g transform={`translate(0 ${field.width}) scale(1 -1)`}>
+            <FieldArt field={field} hideFuel />
           </g>
-        )}
-      </svg>
+        </svg>
+        <svg className="mx-live-field-robot" viewBox={`-.3 -.3 ${w} ${h}`} aria-hidden="true">
+          {live.trail.length > 1 && <polyline className="is-after" points={live.trail.map((p) => `${p.x},${field.width - p.y}`).join(" ")} />}
+          {pose && (
+            <g className="mx-overlay-robot is-after" transform={`translate(${pose.x},${field.width - pose.y}) rotate(${(-pose.heading * 180) / Math.PI})`}>
+              <rect x="-.42" y="-.42" width=".84" height=".84" rx=".06" />
+              <path d="M-.12,-.17 L.15,0 L-.12,.17" fill="none" />
+            </g>
+          )}
+        </svg>
+      </div>
     </div>
   );
 }
