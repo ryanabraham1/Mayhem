@@ -188,12 +188,20 @@ export function TuneBool({ name, current, tuned, label }: { name: string; curren
 // ---- Hover card ----
 
 const KNOWN = new Set(["units", "unit", "description", "source"]);
+/** Shown on their own rows for computed entries. */
+const COMPUTED_KEYS = new Set(["doglog.formula", "formula", "problem"]);
 
 /** What the hover card shows for a signal: its full name, type, record count and metadata. */
 export function EntryTipBody({ log, id, label, type }: { log: LogData; id: string; label: string; type: string }) {
   const e = log.entry(id);
   const rows: [string, ReactNode][] = [];
   rows.push(["Type", <code key="t">{type || e?.type || "folder"}</code>]);
+  const computed = e && e.key === id ? log.computed.get(e.key) : undefined;
+  if (computed) {
+    rows.push(["Formula", <code key="f" className="st-tip-formula">{computed.formula}</code>]);
+    rows.push(["Computed", computed.defined ? "Defined in this dashboard" : "Logged formula (DogLog)"]);
+    if (computed.problem) rows.push(["Problem", <span key="p" className="st-tip-problem">{computed.problem}</span>]);
+  }
   if (e && e.key === id) rows.push(["Records", e.count.toLocaleString()]);
   let meta: Record<string, unknown> | null = null;
   let rawMeta = "";
@@ -210,7 +218,7 @@ export function EntryTipBody({ log, id, label, type }: { log: LogData; id: strin
     const units = meta.units ?? meta.unit;
     if (units !== undefined && units !== "") rows.push(["Units", String(units)]);
     if (meta.description) rows.push(["About", String(meta.description)]);
-    for (const [k, v] of Object.entries(meta)) if (!KNOWN.has(k)) rows.push([k, typeof v === "string" ? v : JSON.stringify(v)]);
+    for (const [k, v] of Object.entries(meta)) if (!KNOWN.has(k) && !(computed && COMPUTED_KEYS.has(k))) rows.push([k, typeof v === "string" ? v : JSON.stringify(v)]);
   } else if (rawMeta) rows.push(["Metadata", rawMeta]);
   return (
     <>
