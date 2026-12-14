@@ -96,10 +96,10 @@ test("draws the robot on AdvantageScope's field image, turned and re-origined fr
   expect(at.x).toBeLessThan(0.4);
   expect(at.y).toBeGreaterThan(0.5);
 
-  // Origin on the robot's alliance wall: this log is red, so (2, 2) is measured from the red corner (top right).
+  // The coordinate system on the robot's alliance wall (2022's): this log is red, so (2, 2) is measured from the red corner (top right).
   await field.getByRole("button", { name: "2D field options" }).click();
-  await page.getByRole("menuitem", { name: /^Origin: Automatic/ }).click();
-  await page.getByRole("menuitemcheckbox", { name: "Robot's alliance wall" }).click();
+  await page.getByRole("menuitem", { name: /^Coordinate system: Automatic/ }).click();
+  await page.getByRole("menuitemcheckbox", { name: "Robot's alliance wall (FRC 2022)" }).click();
   await expect.poll(async () => (await robot()).x).toBeGreaterThan(0.6);
   at = await robot();
   expect(at.y).toBeLessThan(0.5);
