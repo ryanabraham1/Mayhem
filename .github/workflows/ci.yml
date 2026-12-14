@@ -137,7 +137,11 @@ jobs:
           key: field-models-${{ hashFiles('app/src/suite/core/seasons.ts', 'scripts/fetch-field-models.mjs') }}
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm build
-      - run: pnpm test:e2e
+      - run: pnpm exec playwright test --project=3d --project=app
+      # The 3D visual check alone, after the rest: on CPU-drawn WebGL it would starve the tests beside it.
+      # Its own output folder keeps the first step's failures; --reporter=list keeps the first step's HTML report.
+      - if: ${{ !cancelled() }}
+        run: pnpm exec playwright test --project=visual --output=test-results/visual --reporter=list
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
