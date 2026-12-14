@@ -59,16 +59,24 @@ function loadWorkspace(): Workspace {
 }
 
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
-function saveWorkspace(w: Workspace) {
+let unsaved: Workspace | null = null;
+function writeWorkspace() {
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    try {
-      localStorage.setItem(WORKSPACE_KEY, JSON.stringify({ ...w, blankStart: true }));
-    } catch {
-      /* storage full or blocked: the workspace stays in memory */
-    }
-  }, 250);
+  if (!unsaved) return;
+  try {
+    localStorage.setItem(WORKSPACE_KEY, JSON.stringify({ ...unsaved, blankStart: true }));
+  } catch {
+    /* storage full or blocked: the workspace stays in memory */
+  }
+  unsaved = null;
 }
+function saveWorkspace(w: Workspace) {
+  unsaved = w;
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(writeWorkspace, 250);
+}
+// An edit made just before the window closes or reloads is kept.
+if (typeof window !== "undefined") window.addEventListener("pagehide", writeWorkspace);
 
 /** A closed dashboard, kept to reopen where it was. */
 export interface ClosedDashboard {

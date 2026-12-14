@@ -16,6 +16,7 @@ async function openStudio(page: Page, errors: string[]) {
   await page.goto("/");
   await page.getByRole("button", { name: "Studio", exact: true }).click();
   await page.getByLabel("Open log file").setInputFiles({ name: "doglog.wpilog", mimeType: "application/octet-stream", buffer: Buffer.from(doglogLog()) });
+  await page.getByRole("button", { name: "Build from this log" }).click();
   await expect(pane(page, "Line graph")).toBeVisible();
 }
 
@@ -137,8 +138,13 @@ test("dashboards: undo and redo per dashboard, deleting says so and can be undon
   await expect(pane(page, "Line graph")).toHaveCount(0);
   await keys(page, "Control+z");
   await expect(pane(page, "Line graph")).toBeVisible();
+  // Building it from the log was an edit too.
+  await keys(page, "Control+z");
+  await expect(page.getByRole("button", { name: "Build from this log" })).toBeVisible();
   await keys(page, "Control+z");
   await expect(notice(page)).toContainText("Nothing to undo on this dashboard.");
+  await keys(page, "Control+Shift+z");
+  await expect(pane(page, "Line graph")).toBeVisible();
   await page.getByRole("tab", { name: /Shooter/ }).click();
   await expect(pane(page, "Table")).toBeVisible();
 
