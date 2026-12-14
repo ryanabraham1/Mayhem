@@ -7,9 +7,9 @@ import { invoke, nativeRead } from "../native";
 import { DEFAULT_SEASON, type Season } from "../core/seasons.ts";
 import { useRobotRepo } from "../robotRepo";
 import type { Shaded, WeldPart } from "../core/weld.ts";
-import { bundledAssets, forget, matte, model, type AssetConfig, type PieceShape } from "../../three/advantageScope.ts";
+import { bundledAssets, forget, matte, model, seasonField as pickSeasonField, type AssetConfig, type PieceShape } from "../../three/advantageScope.ts";
 import { tagMesh, tagPrint } from "../../three/aprilTags.ts";
-import { aim, exposeScene, sceneReport } from "../../three/inspect.ts";
+import { aim, exposeScene, FIELD_DEPTH, sceneReport } from "../../three/inspect.ts";
 
 // One model cache for the whole app (three/advantageScope.ts): Studio's 3D field and this replay
 // share every GLB they load. Its geometry and materials belong to the cache: nothing here disposes them.
@@ -297,11 +297,12 @@ const fetching = new Map<string, Promise<unknown>>();
  * keeps it). `onFetch` hears when it has to download.
  */
 export async function seasonField(season: Season, onFetch?: () => void, repo = ""): Promise<{ field: Asset; list: Asset[] }> {
-  const find = (list: Asset[]) => list.find((a) => a.kind === "field" && season.advantageScopeField.test(a.name));
+  const find = (list: Asset[]) => pickSeasonField(list, season);
   let list = await assets(repo);
   let field = find(list);
-  const ours = field ? undefined : find(await bundledAssets().catch(() => []));
-  if (ours) return { field: ours, list: [...list, ours] };
+  // The season's named field (WPILib's layout) that ships with the app beats another version of it on this computer.
+  const ours = field?.name === season.advantageScopeAsset ? undefined : find(await bundledAssets().catch(() => []));
+  if (ours && (!field || ours.name === season.advantageScopeAsset)) return { field: ours, list: [...list, ours] };
   if (!field) {
     onFetch?.();
     const name = season.advantageScopeAsset;
@@ -686,11 +687,12 @@ export function Replay3D({
     fill.position.set(-6, 5, 8);
     scene.add(fill);
     THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
-    const camera = new THREE.PerspectiveCamera(45, 1, 0.05, 200);
+    const camera = new THREE.PerspectiveCamera(45, 1, FIELD_DEPTH.near, FIELD_DEPTH.far);
     camera.up.set(0, 0, 1);
     camera.position.set(-6, -6, 5);
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
+    controls.minDistance = FIELD_DEPTH.minDistance;
     // A still picture is not drawn again: that kept the GPU busy for as long as a replay was open.
     // It is out of date when the models load, the camera moves, the canvas changes size or its GPU
     // context comes back; and when the replay's time or view changes (`shown`).

@@ -7,7 +7,7 @@ import { useRobotRepo } from "../robotRepo";
 import type { LiveScene } from "../core/review/livesim.ts";
 import type { Season } from "../core/seasons.ts";
 import { Button, Segmented } from "../ui";
-import { aim, exposeScene, pickAt, sceneReport } from "../../three/inspect.ts";
+import { aim, exposeScene, FIELD_DEPTH, pickAt, sceneReport } from "../../three/inspect.ts";
 
 export type InsetView = "quarter" | "side" | "top";
 const BLUE = 0x2f6fde;
@@ -178,13 +178,15 @@ export function Live3D({
       setStatus("This computer can't draw 3D (no WebGL). Switch to 2D.");
       return;
     }
-    // Quality steps, best first: pixel ratio and the shortest time between frames (ms).
+    // Quality steps, best first: pixel ratio and the shortest time between frames (ms). Fewer frames
+    // before fewer pixels: below one pixel per screen pixel, bolts and edges turn to speckle that
+    // crawls as the camera moves, and AprilTags lose their cells.
     const steps = [
       [Math.min(1.5, window.devicePixelRatio), 0],
       [1, 33],
-      [0.75, 50],
-      [0.5, 100],
-      [0.5, 250],
+      [1, 66],
+      [1, 125],
+      [0.75, 250],
     ];
     let quality = 0;
     let judged = performance.now();
@@ -222,12 +224,14 @@ export function Live3D({
     sun.position.set(3, -5, 12);
     world.add(sun);
     THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
-    const camera = new THREE.PerspectiveCamera(45, 1, 0.05, 200);
+    const camera = new THREE.PerspectiveCamera(45, 1, FIELD_DEPTH.near, FIELD_DEPTH.far);
     camera.up.set(0, 0, 1);
     camera.position.set(-7, -7, 6);
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
-    const close = new THREE.PerspectiveCamera(40, 4 / 3, 0.02, 50);
+    controls.minDistance = FIELD_DEPTH.minDistance;
+    // The close-up is never nearer than INSET_ZOOM.min to the robot nor farther than INSET_ZOOM.max.
+    const close = new THREE.PerspectiveCamera(40, 4 / 3, 0.05, 20);
     close.up.set(0, 0, 1);
     // The close-up's own orbit controls (the field view's kind), on its surface: the person moves its
     // camera with them; each drawing then puts the camera back with the robot, at the chosen angle.
