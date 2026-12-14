@@ -103,26 +103,22 @@ test("downloads the season's real field, draws the team's robot CAD with its mov
     throw error;
   });
   const state = await desktop(page);
+  // The first download fails: the simple field says why and can be tried again.
+  state.ascope.fail = "GitHub refused the download (503).";
   await openLog(page);
   const pane = await newField3d(page, "/RealOutputs/Odometry/Robot");
   const view = pane.getByLabel(/^3D field view/);
   await expect(view).toBeVisible();
 
-  // No field model on this computer: the simple field, and a button that says what it downloads.
+  // No field model on this computer: Studio downloads the real one without being asked.
   const note = pane.getByRole("status", { name: "3D field notes" });
-  await expect(note).toContainText("Simple field.");
-  const download = note.getByRole("button", { name: "Download 2026 field (4.9 MB)" });
-  await expect(download).toBeVisible();
+  await expect(note).toContainText("Simple field. The real 2026 field could not be downloaded.");
+  await expect(note).toContainText("GitHub refused the download (503).");
   // The team's CAD (from AdvantageScope's userAssets) is the robot, without being asked.
   await expect(pane.getByLabel("Robot model")).toHaveValue("");
   await expect(pane.getByLabel("Robot model").locator("option").first()).toHaveText("Team robot");
   await page.screenshot({ path: test.info().outputPath("simple-field.png") });
-
-  // A failed download says why and can be tried again.
-  state.ascope.fail = "GitHub refused the download (503).";
-  await download.click();
-  await expect(note).toContainText("GitHub refused the download (503).");
-  await download.click();
+  await note.getByRole("button", { name: "Try again (4.9 MB)" }).click();
   await expect(note).toBeHidden();
   expect(state.ascope.downloads).toEqual(["Field3d_2026FRCFieldV2"]);
 

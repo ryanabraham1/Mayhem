@@ -1156,7 +1156,13 @@ export default function Field3D({ pane }: { pane: Pane }) {
         const offered = (await downloadables()).filter((d) => season.advantageScopeField.test(d.name));
         // 2025 had two field builds; the welded one is the common one.
         const offer = offered.find((d) => !/AndyMark/.test(d.name)) ?? offered[0];
-        if (!disposed) setInfo((i) => ({ ...i, loading: false, offer, why: offer ? undefined : "none" }));
+        if (disposed) return;
+        setInfo((i) => ({ ...i, loading: false, offer, why: offer ? undefined : "none" }));
+        // The real field comes without asking: download it now (once, however many panes want it).
+        if (offer) {
+          setProgress({});
+          downloadAsset(offer.name).catch((e) => !disposed && setProgress({ error: String(e instanceof Error ? e.message : e) }));
+        }
       } catch (e) {
         if (!disposed) setInfo((i) => ({ ...i, loading: false, why: String(e instanceof Error ? e.message : e) }));
       }
@@ -1240,7 +1246,9 @@ export default function Field3D({ pane }: { pane: Pane }) {
   const hasRobotSignal = types.includes("robot");
   const hasOverride = types.includes("camera");
   const showRobotNote = hasRobotSignal && !info.loading && !info.robots.some((r) => r.user) && robotChoice !== BOX;
-  const fieldNote = !info.loading && !info.field;
+  // Downloading the real field: a quiet progress line, not the simple-field note.
+  const fetching = !info.loading && !info.field && !!info.offer && !progress?.error;
+  const fieldNote = !info.loading && !info.field && !fetching;
   const fixedChoices = info.cameras.length ? info.cameras : hasOverride ? ["Camera override"] : [];
   const cameraModes = CAMERAS.filter((c) => c.id !== "fixed" || fixedChoices.length || mode === "fixed");
   const fixedOff = mode === "fixed" && !fixedChoices.length;
@@ -1303,6 +1311,12 @@ export default function Field3D({ pane }: { pane: Pane }) {
           )}
         </div>
         {info.loading && <div className="st-three-note is-quiet">Loading the 3D field…</div>}
+        {fetching && (
+          <div className="st-three-note is-quiet" role="status" aria-label="3D field download">
+            {pct !== undefined ? `Downloading the ${season.year} field… ${pct}%` : `Downloading the ${season.year} field…`}
+            <span className="st-three-progress" style={{ "--p": `${pct ?? 0}%` } as CSSProperties} data-indeterminate={pct === undefined || undefined} aria-hidden />
+          </div>
+        )}
         {fixedOff && !info.loading && (
           <div className="st-three-note is-quiet" role="status">
             This robot model has no cameras. Add a camera override pose, or pick a robot model with cameras.
@@ -1317,7 +1331,7 @@ export default function Field3D({ pane }: { pane: Pane }) {
               <p>
                 <strong>Simple field.</strong>{" "}
                 {info.offer
-                  ? `Get the real ${season.year} field from AdvantageScope's model library.`
+                  ? `The real ${season.year} field could not be downloaded.`
                   : info.why === "web"
                     ? "The real field model downloads in the Mayhem desktop app."
                     : info.why === "none"
@@ -1327,10 +1341,17 @@ export default function Field3D({ pane }: { pane: Pane }) {
             )}
             {fieldNote && info.offer && (
               <div className="st-three-actions">
-                <button type="button" className="st-btn st-btn-sm st-btn-primary" disabled={busy} onClick={() => downloadAsset(info.offer!.name).catch(() => undefined)}>
-                  {busy ? (pct !== undefined ? `Downloading… ${pct}%` : "Downloading…") : `Download ${season.year} field (${MB(info.offer.size)})`}
+                <button
+                  type="button"
+                  className="st-btn st-btn-sm st-btn-primary"
+                  disabled={busy}
+                  onClick={() => {
+                    setProgress({});
+                    downloadAsset(info.offer!.name).catch((e) => setProgress({ error: String(e instanceof Error ? e.message : e) }));
+                  }}
+                >
+                  Try again ({MB(info.offer.size)})
                 </button>
-                {busy && <span className="st-three-progress" style={{ "--p": `${pct ?? 0}%` } as CSSProperties} data-indeterminate={pct === undefined || undefined} aria-hidden />}
               </div>
             )}
             {progress?.error && <p className="st-three-error">{progress.error}</p>}
