@@ -38,6 +38,7 @@ async function openStudio(page: Page, errors: string[], name: string, buffer: Bu
   await page.getByRole("button", { name: "Studio", exact: true }).click();
   await page.getByLabel("Open log file").setInputFiles({ name, mimeType: "application/octet-stream", buffer });
   await expect(page.getByRole("tree", { name: "Signal list" })).toBeVisible();
+  await page.getByRole("button", { name: "Build from this log" }).click();
 }
 
 /** The signal list's row for a signal (searched by name). */
@@ -204,6 +205,7 @@ test("live: scrolling the line graph back to the newest data follows it again", 
     await page.getByLabel("Robot address").fill(`localhost:${robot.port}`);
     await page.getByLabel("Live robot").getByRole("button", { name: "Connect" }).click();
     await expect(page.getByLabel("Live robot")).toContainText("Streaming from 127.0.0.1");
+    await page.getByRole("button", { name: "Line graph", exact: true }).click();
     const graph = pane(page, "Line graph");
     await expect(graph).toBeVisible();
     const back = page.getByRole("button", { name: "Back to live" });
