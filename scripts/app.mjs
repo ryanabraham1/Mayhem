@@ -98,7 +98,7 @@ async function daemon(options) {
     const path = state.picks.shift();
     if (path) chooser.setFiles(path).catch((e) => errors.push(`file picker: ${e.message}`));
   });
-  await installBridge(page, createBridge(state), { agents: true });
+  await installBridge(page, createBridge(state), { agents: true, bundled: true });
   await page.goto(url);
   // Open the project the way a person does: Settings → Open project file.
   const project = options.project ? resolve(options.project) : join(repo, "robot.mayhem.json");
