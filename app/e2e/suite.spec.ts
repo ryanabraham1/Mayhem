@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 // Exercise the real worker/parser with a deterministic WPILOG, never mocked worker results.
 // @ts-expect-error JavaScript fixture generator has no declaration file.
 import { demoLog } from "../../scripts/make-demo-log.mjs";
@@ -75,7 +75,10 @@ test("analyzes a full match log far over the 2 million sample budget, thinned, w
   // 152 s, 481 signals at 50 Hz: about 4M samples, the size of a real match (the team site used to refuse it).
   test.setTimeout(120_000);
   await page.getByRole("button", { name: "Logs", exact: true }).click();
-  await page.getByLabel("Import recording").first().setInputFiles({ name: "match.wpilog", mimeType: "application/octet-stream", buffer: Buffer.from(matchLog(152, 481).buffer) });
+  // Playwright passes files over 50 MB only by path.
+  const file = test.info().outputPath("match.wpilog");
+  await writeFile(file, new Uint8Array(matchLog(152, 481).buffer));
+  await page.getByLabel("Import recording").first().setInputFiles(file);
   await expect(page.getByText("Min battery 6.80 V · peak draw 180 A")).toBeVisible({ timeout: 60_000 });
   await expect(page.getByText(/^152\.0 s · \d+ signals/)).toBeVisible();
   await expect(page.getByText(/sample limit|No partial analysis/)).toHaveCount(0);
