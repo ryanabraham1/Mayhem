@@ -4,7 +4,7 @@
  */
 import type { Recording } from "../analysis.ts";
 import type { MachineManifest } from "../machines.ts";
-import { checkExpectations, compareOutcomes, outcomeOf, probeInput, type Check, type Outcome, type Physics, type Scenario } from "./scenarios.ts";
+import { checkExpectations, compareOutcomes, outcomeOf, probeInput, signalQueries, type Check, type Outcome, type Physics, type Scenario, type WaitResult } from "./scenarios.ts";
 import type { ProofSummary } from "./proofs.ts";
 
 export interface SimRunner {
@@ -90,8 +90,8 @@ export async function runSimProof(
     try {
       const run = await runner.run(dir, r.scenario.id, JSON.stringify(probeInput(r.scenario)));
       if (!run.ok || !run.log) throw new Error(`The simulation stopped early.\n${run.output}`);
-      const physics = run.result ? (JSON.parse(run.result).physics as Physics | undefined) : undefined;
-      r[side] = outcomeOf(await runner.readLog(run.log), machines, physics);
+      const result = run.result ? (JSON.parse(run.result) as { physics?: Physics; waits?: WaitResult[] }) : {};
+      r[side] = outcomeOf(await runner.readLog(run.log), machines, result.physics, undefined, { channels: signalQueries(r.scenario), waits: result.waits });
       r.logs[side] = run.log;
     } catch (e) {
       if (side === "after") r.error = (e as Error).message;

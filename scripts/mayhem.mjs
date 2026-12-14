@@ -42,8 +42,8 @@ const { buildReport, WORKTREE, GENERATED_FILE, scenarioChanges, SCENARIOS_FILE, 
 const { syncHeader, VENDOR_SNAPSHOT_FILE } = await import("../app/src/suite/core/generated-header.ts");
 const { compareWithCommit } = await import("./exporter-compat.mjs");
 const { gitSnapshot, mainRef, recordProof, reviewBranches } = await import("./review-git.mjs");
-const { nodeRunner } = await import("./review-sim.mjs");
-const { scenarioSet, describeTrack } = await import("../app/src/suite/core/review/scenarios.ts");
+const { nodeRunner, simSession } = await import("./review-sim.mjs");
+const { scenarioSet, describeTrack, compileSteps, STEP_HELP, EXPECT_HELP } = await import("../app/src/suite/core/review/scenarios.ts");
 const { runSimProof, summarizeProof, scenarioTests } = await import("../app/src/suite/core/review/simproof.ts");
 const { scenarioCoverage } = await import("../app/src/suite/core/review/coverage.ts");
 const { checkMachines } = await import("../app/src/suite/core/review/modelcheck.ts");
@@ -292,7 +292,7 @@ const tools = [
   {
     name: "run_scenarios",
     description:
-      "Sim proof (docs/SUITE_AGENTS.md, Sim proof): build a revision of the robot repo with Mayhem's probe test and run scenarios through the robot's own simulation: every controller button tapped and held from teleop, every auto in the root *.mayhem.json, and the team's tools/mayhem/scenarios.json (plain steps such as \"hold A 2\" and expectations such as \"Shooter mode is SHOOTING by 1.5 s\"). With `before`, each scenario also runs on that revision and differences in what the robot does (machine states, drive mode, auto result) are reported; the team rule is that the same driver inputs give the same outcomes. Takes about a minute per revision the first time (cached per commit). Needs the robot's Gradle/WPILib toolchain on this computer. Red → green: with `before`/`base`, every scenario this change adds or changes in scenarios.json, and every inline one, gets a `tests` verdict from its run on both versions: `red-green` (fails before, passes now: it reproduces what the change fixes), `passes-on-base` (guards old behavior, shows no fix), `still-failing`, `breaks`; `testsNext` says what to do. For a bug fix, write the scenario first and see it fail (inline `scenarios`, before: \"HEAD\"), then fix until it is red-green, then commit it in tools/mayhem/scenarios.json; the commit's proof records which new scenarios reproduced the bug. On a full run, `coverage` lists machine states no scenario checks: `unchecked` gaps carry a `draft` scenario built from the run that reached the state (confirm with the person that the behavior is intended before adding it), `unreached` gaps the transitions and inputs that lead there. When `after` is a commit, this tool records the result on that commit (a git note); the person reviewing the change in the Mayhem app sees that record, so run it on your committed work with `base: \"main\"` and every scenario (no names or groups) before saying a change is ready, and do not describe a proof in words instead.",
+      "Sim proof (docs/SUITE_AGENTS.md, Sim proof): build a revision of the robot repo with Mayhem's probe test and run scenarios through the robot's own simulation: every controller button tapped and held from teleop, every auto in the root *.mayhem.json, and the team's tools/mayhem/scenarios.json (plain steps such as \"hold A 2\" and expectations such as \"Shooter mode is SHOOTING by 1.5 s\"; every step and expectation is listed under \`scenarios\`). With `before`, each scenario also runs on that revision and differences in what the robot does (machine states, drive mode, auto result) are reported; the team rule is that the same driver inputs give the same outcomes. Takes about a minute per revision the first time (cached per commit). Needs the robot's Gradle/WPILib toolchain on this computer. Red → green: with `before`/`base`, every scenario this change adds or changes in scenarios.json, and every inline one, gets a `tests` verdict from its run on both versions: `red-green` (fails before, passes now: it reproduces what the change fixes), `passes-on-base` (guards old behavior, shows no fix), `still-failing`, `breaks`; `testsNext` says what to do. For a bug fix, write the scenario first and see it fail (inline `scenarios`, before: \"HEAD\"), then fix until it is red-green, then commit it in tools/mayhem/scenarios.json; the commit's proof records which new scenarios reproduced the bug. On a full run, `coverage` lists machine states no scenario checks: `unchecked` gaps carry a `draft` scenario built from the run that reached the state (confirm with the person that the behavior is intended before adding it), `unreached` gaps the transitions and inputs that lead there. When `after` is a commit, this tool records the result on that commit (a git note); the person reviewing the change in the Mayhem app sees that record, so run it on your committed work with `base: \"main\"` and every scenario (no names or groups) before saying a change is ready, and do not describe a proof in words instead.",
     inputSchema: {
       type: "object",
       properties: {
@@ -306,12 +306,47 @@ const tools = [
         names: { type: "array", items: { type: "string" }, description: "Only scenarios whose name contains one of these (case-insensitive), e.g. [\"Hold A\", \"Outpost\"]." },
         scenarios: {
           type: "array",
-          description: "Extra scenarios to run now without editing scenarios.json (same format: { name, steps, expect }). With `scenarios` and no groups/names, only these run.",
+          description: `Extra scenarios to run now without editing scenarios.json (same format: { name, steps, expect }). With \`scenarios\` and no groups/names, only these run. Steps: ${STEP_HELP} Expectations: ${EXPECT_HELP}`,
           items: { type: "object", properties: { name: { type: "string" }, steps: { type: "array", items: { type: "string" } }, expect: { type: "array", items: { type: "string" } }, alliance: { type: "string" }, field: { type: "boolean" } }, required: ["name", "steps"] },
         },
       },
       required: ["repo"],
     },
+  },
+  {
+    name: "sim_start",
+    description:
+      "Start a live robot simulation you drive step by step (the robot's own code, built with Mayhem's probe, on stepped time with the physics world), instead of writing a whole scenario first. Use it to explore a bug you don't understand yet: do a few steps with sim_do, read what the robot did, decide the next steps. Returns a `session` id and the robot's state (time, mode, every Mayhem machine's state, pose, battery, physics metrics). Builds the revision first (about 45 s for the working tree the first time, cached after). Once you know the behavior, write it down as a run_scenarios scenario (same step lines) so it is checked on every change; a live session proves nothing to a reviewer. Call sim_stop when done.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        repo: { type: "string", description: "Robot repository directory." },
+        rev: { type: "string", description: "Revision to run (default WORKTREE, the uncommitted files)." },
+        alliance: { type: "string", enum: ["blue", "red"] },
+        field: { type: "boolean", description: "Simulate the full field (walls, bumps, game pieces). Default true." },
+      },
+      required: ["repo"],
+    },
+  },
+  {
+    name: "sim_do",
+    description: `Run step lines in a live simulation (sim_start), in order, then return the robot's state after them: time, mode, match time, e-stop, every Mayhem machine's state (\`states\`, by machine id), \`pose\` and \`physics\` (battery, hits, tipping, pieces), and each \`wait until\` result (\`waits\`). Steps are scenario lines: ${STEP_HELP} Also: \`read\` lists NetworkTables topic substrings whose current values to return (e.g. ["Shooter/", "Mayhem/Auto"]); \`topics\` a prefix to list topic names under (discover what to read, e.g. "/"); \`devices: true\` lists every WPILib SimDevice with its values (> input, < output), which \`set <device> <value> <v>\` writes. The robot keeps its state between calls; an empty \`steps\` just reads.`,
+    inputSchema: {
+      type: "object",
+      properties: {
+        session: { type: "string" },
+        steps: { type: "array", items: { type: "string" }, description: 'Scenario step lines, e.g. ["teleop", "operator press A", "wait until ShooterMode is SHOOTING within 3 s", "wait 0.5"].' },
+        read: { type: "array", items: { type: "string" } },
+        topics: { type: "string" },
+        devices: { type: "boolean" },
+      },
+      required: ["session"],
+    },
+  },
+  {
+    name: "sim_stop",
+    description: "End a live simulation (the robot is disabled and its log closed). Returns the WPILOG of the whole session, with a log_diagnose call in `next`; log_states, log_table and plot_auto read it too.",
+    inputSchema: { type: "object", properties: { session: { type: "string" } }, required: ["session"] },
   },
   {
     name: "check_machines",
@@ -958,6 +993,38 @@ function testsNext(tests, compared) {
   return notes.join(" ");
 }
 
+/** Live sim sessions this process runs (sim_start … sim_stop). */
+const sessions = new Map();
+const sessionOf = (id) => {
+  const s = sessions.get(id);
+  if (!s) throw new Error(`No live simulation "${id}"${sessions.size ? ` (running: ${[...sessions.keys()].join(", ")})` : ""}. Start one with sim_start.`);
+  return s;
+};
+
+export async function simStart(args) {
+  if (typeof args.repo !== "string" || !args.repo) throw new Error("A robot repository directory is required.");
+  const session = await simSession(resolve(args.repo), { rev: args.rev ?? WORKTREE, alliance: args.alliance === "red" ? "red" : "blue", field: args.field !== false });
+  sessions.set(session.id, session);
+  return { session: session.id, built: session.cached ? "cached" : "built", state: session.first, next: { tool: "sim_do", args: { session: session.id, steps: ["teleop", "wait 0.5"] } } };
+}
+
+export async function simDo(args) {
+  const session = sessionOf(args.session);
+  const steps = compileSteps(Array.isArray(args.steps) ? args.steps.map(String) : []);
+  const request = { steps, ...(Array.isArray(args.read) ? { read: args.read.map(String) } : {}), ...(typeof args.topics === "string" ? { topics: args.topics } : {}), ...(args.devices ? { devices: true } : {}) };
+  const state = await session.request(request);
+  if (state.error) throw new Error(state.error);
+  const failed = (state.waits ?? []).filter((w) => !w.met);
+  return { ...state, ...(failed.length ? { note: `${failed.length} wait until never came true: ${failed.map((w) => w.text).join("; ")}. The robot kept running to the deadline.` } : {}) };
+}
+
+export async function simStop(args) {
+  const session = sessionOf(args.session);
+  sessions.delete(args.session);
+  const { log, result, exitCode } = await session.stop();
+  return { log, seconds: result?.seconds, exitCode, ...(log ? { next: { tool: "log_diagnose", args: { path: log } } } : {}) };
+}
+
 export async function execute(name, args) {
   if (name === "list_changes") {
     if (typeof args.repo !== "string" || !args.repo) throw new Error("A robot repository directory is required.");
@@ -965,6 +1032,9 @@ export async function execute(name, args) {
   }
   if (name === "behavior_diff") return behaviorDiff(args);
   if (name === "run_scenarios") return runScenarios(args);
+  if (name === "sim_start") return simStart(args);
+  if (name === "sim_do") return simDo(args);
+  if (name === "sim_stop") return simStop(args);
   if (name === "verify_change") return verifyChange(args);
   if (name === "check_machines") {
     if (typeof args.repo !== "string" || !args.repo) throw new Error("A robot repository directory is required.");
@@ -1266,7 +1336,7 @@ async function main() {
             capabilities: { tools: {} },
             serverInfo: { name: "mayhem-suite", version: "0.1.0" },
             instructions:
-              "Use live-pose goals and measured-condition transitions by default. You may implement arbitrary C++ and custom action callbacks. The visual model documents behavior, not a restriction on capabilities. People review your robot code changes in the Mayhem app by behavior, per branch: work on a branch (never main), commit, then run behavior_diff and run_scenarios with base \"main\" and after \"HEAD\" before saying a change is ready; run_scenarios records the sim proof on the commit, which is what the reviewer reads. Fixing a bug is test-first: write the scenario that shows it, see run_scenarios fail it on the unfixed code, fix until its `tests` verdict is red-green, and commit the scenario; close `coverage` gaps on the machines you touch. Before saying a change is ready, run verify_change on the commit and fix its reasons; check_machines model-checks the state machines. Given a log (a sim run or a match), start with log_diagnose and run each finding's `next`; after a fix, rerun the same scenario and log_compare the two logs. For autos: change them with edit_auto (small ops, it reports what each change did), run optimize_auto on them (it makes the path faster within the BLine model and returns edit_auto ops; apply: true saves), look at them with plot_auto (read the PNG; pass a run_scenarios log to see the real run), and fix every motion issue (overshoot and crawl back, heading swing, creeping in) that simulate_auto, run_scenarios or log_diagnose reports, using its suggest ops. See docs/SUITE_AGENTS.md.",
+              "Use live-pose goals and measured-condition transitions by default. You may implement arbitrary C++ and custom action callbacks. The visual model documents behavior, not a restriction on capabilities. People review your robot code changes in the Mayhem app by behavior, per branch: work on a branch (never main), commit, then run behavior_diff and run_scenarios with base \"main\" and after \"HEAD\" before saying a change is ready; run_scenarios records the sim proof on the commit, which is what the reviewer reads. Fixing a bug is test-first: write the scenario that shows it, see run_scenarios fail it on the unfixed code, fix until its `tests` verdict is red-green, and commit the scenario; close `coverage` gaps on the machines you touch. Before saying a change is ready, run verify_change on the commit and fix its reasons; check_machines model-checks the state machines. To see what the robot does before you know what to check, drive its simulation step by step with sim_start, sim_do and sim_stop, then turn what you learn into a scenario. Given a log (a sim run or a match), start with log_diagnose and run each finding's `next`; after a fix, rerun the same scenario and log_compare the two logs. For autos: change them with edit_auto (small ops, it reports what each change did), run optimize_auto on them (it makes the path faster within the BLine model and returns edit_auto ops; apply: true saves), look at them with plot_auto (read the PNG; pass a run_scenarios log to see the real run), and fix every motion issue (overshoot and crawl back, heading swing, creeping in) that simulate_auto, run_scenarios or log_diagnose reports, using its suggest ops. See docs/SUITE_AGENTS.md.",
           };
         else if (request.method === "tools/list") result = { tools };
         else if (request.method === "tools/call") {
@@ -1420,6 +1490,35 @@ async function main() {
     }
     return;
   }
+  if (command === "sim-shell") {
+    // sim-shell <repo> [rev] [--red] [--no-field]: a live simulation driven from stdin, one line at a
+    // time: a scenario step, or `read <substring>…`, `topics <prefix>`, `devices`. Prints the
+    // robot's state (JSON) after each line; at the end, the session's log.
+    const rest = process.argv.slice(4);
+    const opts = { repo: path, rev: rest.find((a) => !a.startsWith("--")), alliance: rest.includes("--red") ? "red" : "blue", field: !rest.includes("--no-field") };
+    process.stderr.write("Building and starting the robot simulation…\n");
+    const started = await simStart(opts);
+    console.log(JSON.stringify(started.state));
+    process.stderr.write(`Ready. Steps: ${STEP_HELP}\n`);
+    for await (const raw of createInterface({ input: process.stdin })) {
+      const line = raw.trim();
+      if (!line || line.startsWith("#")) continue;
+      if (/^(quit|exit|stop)$/i.test(line)) break;
+      const [verb, ...words] = line.split(/\s+/);
+      const args = { session: started.session };
+      if (verb === "read") args.read = words;
+      else if (verb === "topics") args.topics = words[0] ?? "/";
+      else if (verb === "devices") args.devices = true;
+      else args.steps = [line];
+      try {
+        console.log(JSON.stringify(await simDo(args)));
+      } catch (e) {
+        console.log(JSON.stringify({ error: e.message }));
+      }
+    }
+    console.log(JSON.stringify(await simStop({ session: started.session })));
+    return;
+  }
   if (command === "sim") {
     // sim <repo> [after] [--before <rev> | --base <branch>] [--only button,auto,custom] [--by <name>] [--json]
     const rest = process.argv.slice(4);
@@ -1551,7 +1650,7 @@ async function main() {
   };
   if (!names[command])
     throw new Error(
-      "Usage: node scripts/mayhem.mjs example | tool <mcp tool> '<JSON>' | review <robot repo> [before] [after] [--json] | sim <robot repo> [after] [--before <rev> | --base <branch>] [--only button,auto,custom] [--json] | verify <robot repo> [after] [--base main] [--by <name>] [--refactor] [--json] | check <robot repo> [rev] [--base main] [--json] | diagnose <log> [--project <file>] [--ignore a,b] [--json] | compare <before log> <after log> [--project <file>] [--ignore a,b] [--json] | inspect <file> | validate <file> | simulate <file> [options JSON] | analyze <log> [options JSON] | save <file> <{project,expectedRevision}> | cpp <file> [--out <header>] [--check <header>] | vendor <robot dir> [--dest <dir>] [--snapshot <file>] [--check] | machine apply <file> <spec> [--dry-run] | machine spec <file> <machine> | route import-mtraj <file> <spec> [--dry-run] | plot <file> [{routine, log, out}] | edit <file> <{ops, routine, dryRun, plot}> | optimize <file> [{routine, lock, maxMove, phases, apply, plot}] | open <file> | live <robot-address> [options JSON] | mcp",
+      "Usage: node scripts/mayhem.mjs example | tool <mcp tool> '<JSON>' | review <robot repo> [before] [after] [--json] | sim <robot repo> [after] [--before <rev> | --base <branch>] [--only button,auto,custom] [--json] | sim-shell <robot repo> [rev] [--red] [--no-field] (step lines on stdin) | verify <robot repo> [after] [--base main] [--by <name>] [--refactor] [--json] | check <robot repo> [rev] [--base main] [--json] | diagnose <log> [--project <file>] [--ignore a,b] [--json] | compare <before log> <after log> [--project <file>] [--ignore a,b] [--json] | inspect <file> | validate <file> | simulate <file> [options JSON] | analyze <log> [options JSON] | save <file> <{project,expectedRevision}> | cpp <file> [--out <header>] [--check <header>] | vendor <robot dir> [--dest <dir>] [--snapshot <file>] [--check] | machine apply <file> <spec> [--dry-run] | machine spec <file> <machine> | route import-mtraj <file> <spec> [--dry-run] | plot <file> [{routine, log, out}] | edit <file> <{ops, routine, dryRun, plot}> | optimize <file> [{routine, lock, maxMove, phases, apply, plot}] | open <file> | live <robot-address> [options JSON] | mcp",
     );
   const args = { ...(json ? JSON.parse(json) : {}), path };
   if (command === "validate")

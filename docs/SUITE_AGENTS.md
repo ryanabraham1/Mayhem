@@ -79,7 +79,7 @@ The same functions are available as MCP tools over newline-delimited JSON-RPC on
 }
 ```
 
-Tools: `inspect_project`, `validate_project`, `save_project`, `simulate_auto`, `edit_auto`, `plot_auto`, `optimize_auto` (see "Autos: change, look, fix" and "Making autos fast"), `export_cpp`, `vendor_cpp`, `open_in_app`, `apply_machine_spec`, `machine_spec`, `import_mtraj_route` (see "Authoring machines and routines"), `behavior_diff` (see "Behavior review"), `run_scenarios` (see "Sim proof"), `list_changes` (see "How your changes get reviewed"), `log_diagnose`, `log_compare`, `log_states`, `analyze_log`, `inspect_live_robot`, and the log-investigation tools below. They do not deploy robot code. Use your normal robot project build/deploy tools.
+Tools: `inspect_project`, `validate_project`, `save_project`, `simulate_auto`, `edit_auto`, `plot_auto`, `optimize_auto` (see "Autos: change, look, fix" and "Making autos fast"), `export_cpp`, `vendor_cpp`, `open_in_app`, `apply_machine_spec`, `machine_spec`, `import_mtraj_route` (see "Authoring machines and routines"), `behavior_diff` (see "Behavior review"), `run_scenarios`, `sim_start`, `sim_do`, `sim_stop` (see "Sim proof"), `list_changes` (see "How your changes get reviewed"), `log_diagnose`, `log_compare`, `log_states`, `analyze_log`, `inspect_live_robot`, and the log-investigation tools below. They do not deploy robot code. Use your normal robot project build/deploy tools.
 
 ## Autos: change, look, fix
 
@@ -363,7 +363,14 @@ Risk: **red** = a CAN ID, motor direction, brake/coast, current limit, travel li
 } ] }
 ```
 
-Steps: `teleop` | `auto` | `disabled`, `select auto <name>`, `wait <s>`, `press <button>`, `hold <button> <s>`, `down`/`up <button>`, `stick left|right <x> <y>` (forward +y). Buttons: A B X Y LB RB LT RT Back Start LS RS Up Down Left Right. Expectations: `<machine> is <STATE> by|at <t> s`, `<machine> reaches <STATE>`, `<machine> never <STATE>`, `auto completes`, `no tip-over`, `no collisions`, `battery stays above <v> V` (machine and state by name or id; seconds from the scenario start). A machine state that flips back and forth (6+ changes 0.1 s apart) always fails.
+Steps:
+- Modes and autos: `teleop` | `auto` | `disabled`, `select auto <name>`.
+- Time: `wait <s>`, and `wait until <machine or NT topic> is|above|below <value> [within <s> s]` (default 10 s), e.g. `wait until Shooter mode is SHOOTING within 3 s` or `wait until /RealOutputs/Shooter/VelocityRPS above 50`. Prefer it to a fixed wait when the next input depends on the robot getting somewhere; a wait that never comes true fails the scenario.
+- The driver's controller (port 0): `press <button>` (tap), `hold <button> <s>`, `down`/`up <button>`, `stick left|right <x> <y>` (forward +y), `trigger LT|RT <0..1>` (part-way). Prefix `operator` for the operator's controller (port 1), or `controller <port>` for another: `operator hold X 1`. Buttons: A B X Y LB RB LT RT Back Start LS RS Up Down Left Right.
+- Driver Station and field: `match time <s>` (counts down while enabled, as the FMS does), `game data <text>`, `fms on|off`, `estop` / `estop off`, `station red|blue <1-3>`.
+- Sensors: `set DIO <channel> true|false`, `set AI <channel> <volts>`, `set <SimDevice> <value> <v>` (a HAL SimDevice value; `sim_do {devices: true}` lists them with their direction, `>` an input to robot code). Phoenix 6 registers its limit switches this way (`set "CANDIO:Talon FX (v6)[19]/Fwd Limit" value true`); its other sensors (CANrange distance, encoder positions) come from the physics world and can't be forced.
+
+Expectations: `<machine> is <STATE> by|at <t> s`, `<machine> reaches <STATE>`, `<machine> never <STATE>`, `value <log channel> is|above|below <v> [by|at <t> s]`, `value <log channel> never is|above|below <v>` (the channel by its exact name or its ending, e.g. `value Shooter/VelocityRPS above 50 by 2 s`), `robot within <r> m of <x>, <y> [by|at <t> s]` (blue-origin meters, the simulated true pose), `auto completes`, `no tip-over`, `no collisions`, `battery stays above <v> V` (machine and state by name or id; seconds from the scenario start). A machine state that flips back and forth (6+ changes 0.1 s apart) always fails.
 
 Outcomes are compared on every machine's `Mayhem/States/<id>/state` log channel, the drive mode, the auto status and the simulated robot pose; a difference in what the robot does for the same inputs is reported. Builds and runs are cached per commit in `~/.mayhem/review-sim`. The project file, `machines.json` and the generated `MayhemProject.h` must agree: `behavior_diff` reports red when a source changed but the generated code did not, because the robot (and the sim) would still run the old behavior.
 
@@ -373,6 +380,12 @@ Outcomes are compared on every machine's `Mayhem/States/<id>/state` log channel,
 2. `run_scenarios` with `after: "WORKTREE"` and either `names` (a few existing scenarios) or inline `scenarios` for the behavior you are testing. The working tree rebuilds incrementally (~45 s); a run of a few scenarios takes seconds. Each failed or changed result carries a `timeline` (every machine's states, flickering collapsed) and its log path.
 3. `log_diagnose` on that log (or on a log the person hands you): the failures, errors first, each with an `id`, evidence and a `next` call that shows it. Run `next`, read the code it points at, and fix the cause. For a state-machine problem, `log_states` on that log: each transition with the inputs at that moment; a flickering burst names both directions and the inputs that kept both guards true.
 4. Run the same scenario on the fix and `log_compare {before, after}` the two logs: `fixed`, `new`, `persisting` (better/worse) and the metrics that moved. Keep going until the finding you set out to fix is in `fixed` and nothing is in `new`. Fix and repeat. Before handing off, add the scenario that reproduces the bug to `tools/mayhem/scenarios.json` so it stays fixed (it must be `red-green`, see below), commit, and run everything on the commit: `run_scenarios {base: "main", after: "HEAD"}` (CLI: `sim <repo> HEAD --base main`).
+
+### Live sim: explore before you write the scenario
+
+When you don't yet know what the robot does (a bug report you can't explain, a sensor-driven state no scenario reaches), drive the robot's simulation step by step instead of guessing a whole scenario: `sim_start {repo}` builds the working tree (or `rev`) with the probe and keeps the robot program running on stepped time with the physics world; `sim_do {session, steps: [...]}` runs scenario step lines and returns the robot's state after them (time, mode, match time, every machine's state, pose, battery and physics metrics, each `wait until` result); `read: ["Shooter/"]` adds the current values of matching NetworkTables topics, `topics: "/"` lists topic names, `devices: true` lists WPILib SimDevices. `sim_stop` ends it and returns the session's WPILOG (with a `log_diagnose` call in `next`). From a shell: `node scripts/mayhem.mjs sim-shell <repo> [rev] [--red] [--no-field]` reads one step (or `read <substring>…`, `topics <prefix>`, `devices`) per stdin line and prints the state as JSON after each.
+
+A live session proves nothing to the person reviewing: once you know the behavior, write it as a scenario with the same step lines and run it with `run_scenarios` (red → green, below).
 
 ### Test first: red → green
 

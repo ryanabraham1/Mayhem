@@ -1,6 +1,7 @@
 // The desktop app's native commands (app/src-tauri), implemented in Node so the web build can run
 // every page the way the desktop app does: in the browser tests (app/e2e) and the agent's app driver
-// (scripts/app.mjs). Files, git and the sim proof are real; the robot, the team website and GitHub
+// (scripts/app.mjs). Files, git and the sim proof are real (a test repo with no Gradle wrapper gets a
+// scripted stand-in sim, scripts/fake-sim.mjs); the robot, the team website and GitHub
 // are fakes held in `state`, so nothing here reaches a real robot, website or pull request.
 //
 // Every command the app invokes must be handled here: an unknown one throws, and
@@ -214,9 +215,23 @@ export function createBridge(state) {
       writeFileSync(path, args.text);
       return null;
     }
-    // Sim proof: the CLI's runner (the robot's real Gradle build).
-    if (cmd === "review_sim_prepare") return (await nodeRunner(repo)).prepare(args.rev);
-    if (cmd === "review_sim_run") return (await nodeRunner(repo)).run(args.dir, args.id, args.scenario);
+    // Sim proof: the CLI's runner (the robot's real Gradle build). A test repo without a Gradle
+    // wrapper gets scripts/fake-sim.mjs instead, which plays the steps on a toy shooter.
+    if (cmd === "review_sim_prepare") {
+      if (existsSync(join(repo, "gradlew"))) return (await nodeRunner(repo)).prepare(args.rev);
+      const dir = join(state.dataDir, "fake-sim", String(args.rev).replace(/[^\w.-]/g, "_"));
+      mkdirSync(dir, { recursive: true });
+      return { dir, cached: false };
+    }
+    if (cmd === "review_sim_run") {
+      if (existsSync(join(repo, "gradlew"))) return (await nodeRunner(repo)).run(args.dir, args.id, args.scenario);
+      const { fakeRun } = await import("./fake-sim.mjs");
+      const out = join(args.dir, args.id);
+      mkdirSync(out, { recursive: true });
+      const { log, result } = fakeRun(JSON.parse(args.scenario));
+      writeFileSync(join(out, "run.wpilog"), log);
+      return { log: join(out, "run.wpilog"), result, ok: true, output: "" };
+    }
     // GitHub (github.rs): no pull request unless one is faked; merges and main updates are recorded, not done.
     if (cmd === "review_pr")
       return { kind: "found", prs: state.prs ?? [], repo: { nameWithOwner: "team/robot", mergeCommitAllowed: true, squashMergeAllowed: true, rebaseMergeAllowed: true, viewerDefaultMergeMethod: "MERGE" } };

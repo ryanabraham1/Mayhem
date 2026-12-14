@@ -10,12 +10,10 @@
  *       "expect": ["Shooter mode is SHOOTING by 1.5 s", "Intake mode never OUTTAKING"]
  *   } ] }
  *
- * Steps: `teleop` | `auto` | `disabled`, `select auto <name>`, `wait <s>`, `press <button>` (tap),
- * `hold <button> <s>`, `down <button>` / `up <button>`, `stick left|right <x> <y>` (forward is +y).
- * Buttons: A B X Y LB RB LT RT Back Start LS RS Up Down Left Right (D-pad).
- * Expectations: `<machine> is <STATE> by <t> s`, `<machine> is <STATE> at <t> s`,
- * `<machine> reaches <STATE>`, `<machine> never <STATE>`, `auto completes`, `no tip-over`,
- * `no collisions`, `battery stays above <v> V`. Times are seconds from the scenario's start.
+ * Steps (see STEP_HELP): modes, `select auto`, `wait`, `wait until`, driver and operator buttons,
+ * sticks and triggers, Driver Station / FMS state, and simulated sensors. Expectations (see
+ * EXPECT_HELP): machine states, any logged value, where the robot is, the auto, tipping,
+ * collisions and the battery. Times are seconds from the scenario's start.
  */
 import { seasonOf } from "../seasons.ts";
 import { valueAt, type Recording } from "../analysis.ts";
@@ -25,12 +23,33 @@ import type { SuiteProject } from "../model.ts";
 export const BUTTONS = ["A", "B", "X", "Y", "LB", "RB", "LT", "RT", "Back", "Start", "LS", "RS", "Up", "Down", "Left", "Right"] as const;
 export type Button = (typeof BUTTONS)[number];
 
+/** Every step line, for tool descriptions and errors. */
+export const STEP_HELP =
+  "`teleop` | `auto` | `disabled`; `select auto <name>`; `wait <s>`; `wait until <machine or NT topic> is|above|below <value> [within <s> s]` (default 10 s; a wait that never comes true fails the scenario); " +
+  "`press <button>` (tap), `hold <button> <s>`, `down <button>`, `up <button>`, `stick left|right <x> <y>` (forward is +y), `trigger LT|RT <0..1>`: the driver's controller (port 0); prefix `operator` for port 1 or `controller <port>` for any other (`operator press A`); " +
+  "`match time <s>` (counts down while enabled), `game data <text>`, `fms on|off`, `estop` / `estop off`, `station red|blue <1-3>`; " +
+  "`set DIO <channel> true|false`, `set AI <channel> <volts>`, `set <SimDevice> <value> <v>` (a HAL SimDevice value; `sim_do {devices: true}` lists them, e.g. a Talon FX limit switch: `set \"CANDIO:Talon FX (v6)[19]/Fwd Limit\" value true`). " +
+  `Buttons: ${BUTTONS.join(" ")}.`;
+
+/** Every expectation line. */
+export const EXPECT_HELP =
+  "`<machine> is <STATE> by|at <t> s`, `<machine> reaches <STATE>`, `<machine> never <STATE>`; " +
+  "`value <log channel> is|above|below <v> [by|at <t> s]`, `value <log channel> never is|above|below <v>` (channel: exact name or its ending, e.g. Shooter/VelocityRPS); " +
+  "`robot within <r> m of <x>, <y> [by|at <t> s]` (blue-origin meters); `auto completes`, `no tip-over`, `no collisions`, `battery stays above <v> V`.";
+
 export type ProbeStep =
   | { kind: "mode"; mode: "teleop" | "auto" | "disabled" }
   | { kind: "auto"; name: string }
-  | { kind: "button"; button: Button; down: boolean }
-  | { kind: "axis"; axis: "leftX" | "leftY" | "rightX" | "rightY"; value: number }
-  | { kind: "wait"; seconds: number };
+  | { kind: "button"; button: Button; down: boolean; controller?: number }
+  | { kind: "axis"; axis: "leftX" | "leftY" | "rightX" | "rightY" | "leftTrigger" | "rightTrigger"; value: number; controller?: number }
+  | { kind: "wait"; seconds: number }
+  | { kind: "waitUntil"; text: string; topics: string[]; op: "is" | "above" | "below"; value: string; seconds: number }
+  | { kind: "matchTime"; seconds: number }
+  | { kind: "gameData"; text: string }
+  | { kind: "fms"; on: boolean }
+  | { kind: "estop"; on: boolean }
+  | { kind: "station"; alliance: "red" | "blue"; number: number }
+  | { kind: "device"; type: "DIO" | "AI" | "SimDevice"; device: string; key?: string; value: string };
 
 export interface Scenario {
   id: string;
@@ -60,28 +79,68 @@ const seconds = (text: string | undefined, line: string) => {
   if (!Number.isFinite(n) || n < 0 || n > 180) throw new Error(`Expected seconds in "${line}".`);
   return n;
 };
+/** Where a `wait until` subject is published: an NT topic, or a machine's Mayhem state topic. */
+export function waitTopics(subject: string): string[] {
+  if (subject.startsWith("/")) return [subject];
+  const pascal = subject.replace(/(^|[\s_-]+)(\w)/g, (_, __, c: string) => c.toUpperCase());
+  return [...new Set([`Mayhem/States/${subject}/state`, `Mayhem/States/${pascal}/state`, subject])];
+}
+const unquote = (s: string) => s.replace(/^"(.*)"$/, "$1");
 
 /** Plain step lines to the probe's step list. */
 export function compileSteps(lines: string[]): ProbeStep[] {
   const out: ProbeStep[] = [];
   for (const raw of lines) {
     const line = raw.trim();
-    const [verb, ...rest] = line.split(/\s+/);
+    let words = line.split(/\s+/);
+    // Whose controller: the driver's (port 0) unless the line starts with operator / controller <n>.
+    let controller = 0;
+    if (/^operator$/i.test(words[0] ?? "")) {
+      controller = 1;
+      words = words.slice(1);
+    } else if (/^driver$/i.test(words[0] ?? "")) words = words.slice(1);
+    else if (/^controller$/i.test(words[0] ?? "") && /^[0-5]$/.test(words[1] ?? "")) {
+      controller = Number(words[1]);
+      words = words.slice(2);
+    }
+    const port = controller ? { controller } : {};
+    const [verb, ...rest] = words;
     const v = verb?.toLowerCase();
+    const controllerStep = ["press", "hold", "down", "up", "stick", "trigger"].includes(v ?? "");
+    if (controller && !controllerStep) throw new Error(`"${line}": only press, hold, down, up, stick and trigger take a controller.`);
+    let m: RegExpExecArray | null;
     if (v === "teleop" || v === "auto" || v === "disabled") {
       if (rest.length) throw new Error(`"${line}": use "select auto <name>" to choose an auto.`);
       out.push({ kind: "mode", mode: v });
     } else if (v === "select" && rest[0]?.toLowerCase() === "auto" && rest.length > 1) out.push({ kind: "auto", name: rest.slice(1).join(" ") });
-    else if (v === "wait") out.push({ kind: "wait", seconds: seconds(rest[0], line) });
-    else if (v === "press") out.push({ kind: "button", button: button(rest[0] ?? ""), down: true }, { kind: "wait", seconds: 0.06 }, { kind: "button", button: button(rest[0] ?? ""), down: false });
-    else if (v === "hold") out.push({ kind: "button", button: button(rest[0] ?? ""), down: true }, { kind: "wait", seconds: seconds(rest[1], line) }, { kind: "button", button: button(rest[0] ?? ""), down: false });
-    else if (v === "down" || v === "up") out.push({ kind: "button", button: button(rest[0] ?? ""), down: v === "down" });
+    else if ((m = /^wait until (.+?) (is|above|below) (\S+?)(?: within ([\d.]+)\s*s?)?$/i.exec(line))) {
+      const max = m[4] === undefined ? 10 : seconds(m[4], line);
+      out.push({ kind: "waitUntil", text: line, topics: waitTopics(unquote(m[1])), op: m[2].toLowerCase() as "is", value: unquote(m[3]), seconds: max });
+    } else if (v === "wait") out.push({ kind: "wait", seconds: seconds(rest[0], line) });
+    else if (v === "press") out.push({ kind: "button", button: button(rest[0] ?? ""), down: true, ...port }, { kind: "wait", seconds: 0.06 }, { kind: "button", button: button(rest[0] ?? ""), down: false, ...port });
+    else if (v === "hold") out.push({ kind: "button", button: button(rest[0] ?? ""), down: true, ...port }, { kind: "wait", seconds: seconds(rest[1], line) }, { kind: "button", button: button(rest[0] ?? ""), down: false, ...port });
+    else if (v === "down" || v === "up") out.push({ kind: "button", button: button(rest[0] ?? ""), down: v === "down", ...port });
     else if (v === "stick" && (rest[0] === "left" || rest[0] === "right") && rest.length === 3) {
       const [x, y] = [Number(rest[1]), Number(rest[2])];
       if (![x, y].every((n) => Number.isFinite(n) && Math.abs(n) <= 1)) throw new Error(`Stick values must be -1..1 in "${line}".`);
       // Xbox: pushing a stick forward reads negative Y.
-      out.push({ kind: "axis", axis: rest[0] === "left" ? "leftX" : "rightX", value: x }, { kind: "axis", axis: rest[0] === "left" ? "leftY" : "rightY", value: -y });
-    } else throw new Error(`Unknown step "${line}".`);
+      out.push({ kind: "axis", axis: rest[0] === "left" ? "leftX" : "rightX", value: x, ...port }, { kind: "axis", axis: rest[0] === "left" ? "leftY" : "rightY", value: -y, ...port });
+    } else if (v === "trigger" && /^(LT|RT)$/i.test(rest[0] ?? "") && rest.length === 2) {
+      const x = Number(rest[1]);
+      if (!Number.isFinite(x) || x < 0 || x > 1) throw new Error(`Trigger values must be 0..1 in "${line}".`);
+      out.push({ kind: "axis", axis: /^LT$/i.test(rest[0]) ? "leftTrigger" : "rightTrigger", value: x, ...port });
+    } else if ((m = /^match time ([\d.]+)\s*s?$/i.exec(line))) out.push({ kind: "matchTime", seconds: seconds(m[1], line) });
+    else if ((m = /^game data(?: (.*))?$/i.exec(line))) out.push({ kind: "gameData", text: unquote(m[1] ?? "") });
+    else if ((m = /^fms (on|off)$/i.exec(line))) out.push({ kind: "fms", on: m[1].toLowerCase() === "on" });
+    else if ((m = /^estop(?: (on|off|clear))?$/i.exec(line))) out.push({ kind: "estop", on: !m[1] || m[1].toLowerCase() === "on" });
+    else if ((m = /^station (red|blue) ([123])$/i.exec(line))) out.push({ kind: "station", alliance: m[1].toLowerCase() as "red", number: Number(m[2]) });
+    else if ((m = /^set (DIO|AI) (\d+) (\S+)$/i.exec(line))) {
+      const type = m[1].toUpperCase() as "DIO" | "AI";
+      if (type === "DIO" && !/^(true|false|1|0)$/i.test(m[3])) throw new Error(`"${line}": a DIO is true or false.`);
+      if (type === "AI" && !Number.isFinite(Number(m[3]))) throw new Error(`"${line}": an analog input takes volts.`);
+      out.push({ kind: "device", type, device: m[2], value: m[3].toLowerCase() });
+    } else if ((m = /^set ("[^"]+"|\S+) ("[^"]+"|\S+) (\S+)$/i.exec(line))) out.push({ kind: "device", type: "SimDevice", device: unquote(m[1]), key: unquote(m[2]), value: m[3] });
+    else throw new Error(`Unknown step "${line}". Steps: ${STEP_HELP}`);
   }
   return out;
 }
@@ -145,7 +204,9 @@ export type Expectation =
   | { kind: "auto-completes" }
   | { kind: "no-tip" }
   | { kind: "no-collisions" }
-  | { kind: "battery"; volts: number };
+  | { kind: "battery"; volts: number }
+  | { kind: "value"; channel: string; op: "is" | "above" | "below"; value: string; by?: number; at?: number; never?: boolean }
+  | { kind: "near"; radius: number; x: number; y: number; by?: number; at?: number };
 
 export function parseExpectation(text: string): Expectation {
   const t = text.trim();
@@ -154,13 +215,22 @@ export function parseExpectation(text: string): Expectation {
   if (/^no collisions$/i.test(t)) return { kind: "no-collisions" };
   let m = /^battery stays above ([\d.]+)\s*V$/i.exec(t);
   if (m) return { kind: "battery", volts: Number(m[1]) };
+  m = /^value (.+?) (never )?(is|above|below) (\S+?)(?: (by|at) ([\d.]+)\s*s)?$/i.exec(t);
+  if (m) {
+    if (m[2] && m[5]) throw new Error(`"${t}": "never" checks the whole run; leave out "${m[5]} ${m[6]} s".`);
+    const op = m[3].toLowerCase() as "is" | "above" | "below";
+    if (op !== "is" && !Number.isFinite(Number(m[4]))) throw new Error(`"${t}": ${op} needs a number.`);
+    return { kind: "value", channel: m[1].replace(/^"(.*)"$/, "$1"), op, value: m[4].replace(/^"(.*)"$/, "$1"), ...(m[2] ? { never: true } : {}), ...(m[5] ? { [m[5].toLowerCase()]: Number(m[6]) } : {}) };
+  }
+  m = /^robot within ([\d.]+)\s*m of \(?\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*\)?(?: (by|at) ([\d.]+)\s*s)?$/i.exec(t);
+  if (m) return { kind: "near", radius: Number(m[1]), x: Number(m[2]), y: Number(m[3]), ...(m[4] ? { [m[4].toLowerCase()]: Number(m[5]) } : {}) };
   m = /^(.+?) is (\S+) (by|at) ([\d.]+)\s*s$/i.exec(t);
   if (m) return { kind: "state", machine: m[1], state: m[2], [m[3].toLowerCase()]: Number(m[4]) };
   m = /^(.+?) reaches (\S+)$/i.exec(t);
   if (m) return { kind: "state", machine: m[1], state: m[2] };
   m = /^(.+?) never (\S+)$/i.exec(t);
   if (m) return { kind: "state", machine: m[1], state: m[2], never: true };
-  throw new Error(`Can't read expectation "${t}".`);
+  throw new Error(`Can't read expectation "${t}". Expectations: ${EXPECT_HELP}`);
 }
 
 export interface Physics {
@@ -170,6 +240,23 @@ export interface Physics {
   minBatteryVolts?: number;
   maxTotalCurrent?: number;
   end?: [number, number, number];
+}
+
+/** A `wait until` step as the probe ran it. */
+export interface WaitResult {
+  text: string;
+  /** Scenario seconds the wait started, and when it came true. */
+  from: number;
+  met: boolean;
+  time?: number;
+  topic?: string;
+  last?: unknown;
+}
+
+/** A logged channel a `value` expectation reads: every change, seconds from the scenario's start. */
+export interface Signal {
+  channel: string;
+  changes: { time: number; value: number | boolean | string }[];
 }
 
 /** A channel the scenario outcome is judged and compared on. */
@@ -185,6 +272,10 @@ export interface Outcome {
   poses: { time: number; x: number; y: number; heading: number }[];
   autoStatus?: string;
   physics?: Physics;
+  /** `wait until` steps, from the probe. */
+  waits?: WaitResult[];
+  /** Channels `value` expectations read, by the channel text the expectation names. */
+  signals?: Record<string, Signal | null>;
   /** Scenario seconds since the log started (the robot program's boot). */
   offset: number;
   /** Scenario seconds when the log's first sample was written; anything earlier is not in it. */
@@ -250,7 +341,7 @@ function poseChannels(recording: Recording) {
 }
 
 /** The scenario's outcome from its log: state timelines, path and auto status. */
-export function outcomeOf(recording: Recording, machines: MachineManifest[], physics?: Physics, durationHint?: number): Outcome {
+export function outcomeOf(recording: Recording, machines: MachineManifest[], physics?: Physics, durationHint?: number, extra: { channels?: string[]; waits?: WaitResult[] } = {}): Outcome {
   // The harness's clock starts with the robot program, at the scenario's start.
   const firsts = recording.channels.flatMap((c) => (c.samples.length ? [c.samples[0].time] : []));
   const offset = Math.min(...firsts.concat([0]));
@@ -288,11 +379,60 @@ export function outcomeOf(recording: Recording, machines: MachineManifest[], phy
     poses,
     ...(status?.samples.length ? { autoStatus: String(status.samples[status.samples.length - 1].value) } : {}),
     ...(physics ? { physics } : {}),
+    ...(extra.waits?.length ? { waits: extra.waits } : {}),
+    ...(extra.channels?.length ? { signals: Object.fromEntries(extra.channels.map((q) => [q, signalOf(recording, q, offset)])) } : {}),
     offset,
     ...(machineStart < Infinity ? { logStart: machineStart - offset } : {}),
     duration: durationHint ?? end - offset,
   };
 }
+
+/** The channels a scenario's `value` expectations read. */
+export function signalQueries(s: Scenario): string[] {
+  const out = new Set<string>();
+  for (const line of s.expect) {
+    try {
+      const e = parseExpectation(line);
+      if (e.kind === "value") out.add(e.channel);
+    } catch {
+      // reported by checkExpectations
+    }
+  }
+  return [...out];
+}
+
+/** The logged channel a `value` expectation names: exact, then by its ending, then containing it. */
+export function findChannel(recording: Recording, query: string) {
+  const q = query.replace(/^\/+/, "");
+  const usable = recording.channels.filter((c) => !c.name.startsWith("NT:") && c.samples.length && ["number", "boolean", "string"].includes(typeof c.samples[0].value));
+  return (
+    usable.find((c) => c.name === query || c.name === `/${q}`) ??
+    usable.find((c) => c.name.endsWith(`/${q}`)) ??
+    usable.find((c) => c.name.toLowerCase().endsWith(`/${q.toLowerCase()}`)) ??
+    usable.find((c) => c.name.toLowerCase().includes(q.toLowerCase()))
+  );
+}
+
+function signalOf(recording: Recording, query: string, offset: number): Signal | null {
+  const c = findChannel(recording, query);
+  if (!c) return null;
+  const changes: Signal["changes"] = [];
+  for (const s of c.samples) {
+    const value = s.value as number | boolean | string;
+    if (changes.length && changes[changes.length - 1].value === value) continue;
+    changes.push({ time: s.time - offset, value });
+  }
+  return { channel: c.name, changes };
+}
+
+const valueMatches = (v: number | boolean | string, op: "is" | "above" | "below", want: string) => {
+  const n = typeof v === "number" ? v : typeof v === "boolean" ? Number(v) : NaN;
+  if (op === "above") return n > Number(want);
+  if (op === "below") return n < Number(want);
+  if (typeof v === "number" && Number.isFinite(Number(want))) return Math.abs(v - Number(want)) <= 1e-6 * Math.max(1, Math.abs(Number(want)));
+  return String(v).toLowerCase() === want.toLowerCase();
+};
+const show = (v: unknown) => (typeof v === "number" ? String(Math.round(v * 1000) / 1000) : String(v));
 
 /** State of a track at a scenario time. */
 const stateAt = (t: Track, time: number) => [...t.changes].reverse().find((c) => c.time <= time + 1e-6)?.value;
@@ -308,7 +448,12 @@ export function checkExpectations(s: Scenario, o: Outcome, machines: MachineMani
     const f = flapping(t);
     return f ? [{ text: `${t.name} doesn't flicker`, pass: false, detail: `Flips between ${f.values.join(" and ")} ${f.count} times (${f.from.toFixed(1)}–${f.to.toFixed(1)} s)` }] : [];
   });
-  return [...stutter, ...s.expect.map((text) => {
+  const waits: Check[] = (o.waits ?? []).map((w) => ({
+    text: w.text,
+    pass: w.met,
+    detail: w.met ? `Came true at ${(w.time ?? 0).toFixed(2)} s` : w.topic ? `Never came true (${w.topic} was ${show(w.last)} at the end)` : "No NetworkTables topic matches it",
+  }));
+  return [...stutter, ...waits, ...s.expect.map((text) => {
     let e: Expectation;
     try {
       e = parseExpectation(text);
@@ -321,6 +466,33 @@ export function checkExpectations(s: Scenario, o: Outcome, machines: MachineMani
     if (e.kind === "no-collisions") {
       const hits = o.physics?.hits ?? [];
       return { text, pass: hits.length === 0, detail: hits.length ? hits.slice(0, 3).join("; ") : "No hits" };
+    }
+    if (e.kind === "value") {
+      const sig = o.signals?.[e.channel];
+      if (!sig) return { text, pass: false, detail: o.signals ? `No logged channel matches "${e.channel}"` : "Not read from this run's log" };
+      const what = `${e.op} ${e.value}`;
+      const first = sig.changes.find((c) => valueMatches(c.value, e.op, e.value));
+      if (e.never) return { text, pass: !first, detail: first ? `${sig.channel} was ${show(first.value)} at ${first.time.toFixed(2)} s` : `${sig.channel} never ${what}` };
+      if (e.at !== undefined) {
+        const now = [...sig.changes].reverse().find((c) => c.time <= e.at! + 1e-6);
+        return { text, pass: !!now && valueMatches(now.value, e.op, e.value), detail: `${sig.channel} at ${e.at} s: ${now ? show(now.value) : "nothing logged"}` };
+      }
+      const pass = !!first && (e.by === undefined || first.time <= e.by + 1e-6);
+      const range = sig.changes.filter((c) => typeof c.value === "number").map((c) => c.value as number);
+      const seen = range.length ? `ranged ${show(Math.min(...range))} to ${show(Math.max(...range))}` : `was ${[...new Set(sig.changes.map((c) => show(c.value)))].slice(0, 5).join(", ")}`;
+      return { text, pass, detail: first ? `${sig.channel} ${what} at ${first.time.toFixed(2)} s` : `${sig.channel} never ${what} (${seen})` };
+    }
+    if (e.kind === "near") {
+      const dist = (p: Outcome["poses"][number]) => Math.hypot(p.x - e.x, p.y - e.y);
+      if (!o.poses.length) return { text, pass: false, detail: "No robot pose logged" };
+      if (e.at !== undefined) {
+        const p = [...o.poses].reverse().find((q) => q.time <= e.at! + 1e-6) ?? o.poses[0];
+        return { text, pass: dist(p) <= e.radius, detail: `At ${e.at} s: ${dist(p).toFixed(2)} m away (${p.x.toFixed(2)}, ${p.y.toFixed(2)})` };
+      }
+      const first = o.poses.find((p) => dist(p) <= e.radius);
+      const closest = o.poses.reduce((b, p) => (dist(p) < dist(b) ? p : b));
+      const pass = !!first && (e.by === undefined || first.time <= e.by + 1e-6);
+      return { text, pass, detail: first ? `Within ${e.radius} m at ${first.time.toFixed(2)} s` : `Closest ${dist(closest).toFixed(2)} m, at ${closest.time.toFixed(2)} s (${closest.x.toFixed(2)}, ${closest.y.toFixed(2)})` };
     }
     if (e.kind === "battery") {
       const v = o.physics?.minBatteryVolts;
@@ -444,15 +616,36 @@ export function compareOutcomes(before: Outcome, after: Outcome, tolerance = 0.1
   return { same: differences.length === 0, differences };
 }
 
-/** A scenario's steps as what happens when: "Teleop" at 0 s, "Tap X" at 0.5 s, … (waits only move the clock). */
-export function stepTimeline(lines: string[]): { time: number; text: string }[] {
+/**
+ * A scenario's steps as what happens when: "Teleop" at 0 s, "Tap X" at 0.5 s, … (waits only move the
+ * clock). A `wait until` takes as long as it took in `waits` (a run's), or its whole limit without one.
+ */
+export function stepTimeline(lines: string[], waits: WaitResult[] = []): { time: number; text: string }[] {
   const out: { time: number; text: string }[] = [];
-  let t = 0;
+  let t = 0,
+    w = 0;
   for (const raw of lines) {
-    const [verb, ...rest] = raw.trim().split(/\s+/);
+    let words = raw.trim().split(/\s+/);
+    let who = "";
+    if (/^operator$/i.test(words[0] ?? "")) {
+      who = "Operator: ";
+      words = words.slice(1);
+    } else if (/^driver$/i.test(words[0] ?? "")) words = words.slice(1);
+    else if (/^controller$/i.test(words[0] ?? "")) {
+      who = `Controller ${words[1]}: `;
+      words = words.slice(2);
+    }
+    const [verb, ...rest] = words;
     const v = verb?.toLowerCase();
-    const at = (text: string) => out.push({ time: Math.round(t * 100) / 100, text });
-    if (v === "wait") t += Number(rest[0]) || 0;
+    const at = (text: string) => out.push({ time: Math.round(t * 100) / 100, text: who + text });
+    const until = /^wait until (.+)$/i.exec(raw.trim());
+    if (until) {
+      at(`Wait until ${until[1]}`);
+      const run = waits[w++],
+        limit = Number(/within ([\d.]+)/i.exec(raw)?.[1]) || 10;
+      t = run?.met && run.time !== undefined ? run.time : t + limit;
+    }
+    else if (v === "wait") t += Number(rest[0]) || 0;
     else if (v === "teleop") at("Teleop");
     else if (v === "auto") at("Auto starts");
     else if (v === "disabled") at("Disabled");
@@ -466,7 +659,12 @@ export function stepTimeline(lines: string[]): { time: number; text: string }[] 
     } else if (v === "down") at(`Press and keep holding ${rest[0]}`);
     else if (v === "up") at(`Let go of ${rest[0]}`);
     else if (v === "stick") at(`${rest[0] === "left" ? "Left" : "Right"} stick to ${rest[1]}, ${rest[2]}`);
-    else if (raw.trim()) at(raw.trim());
+    else if (v === "trigger") at(`${rest[0]?.toUpperCase()} trigger to ${rest[1]}`);
+    else if (v === "estop") at(/off|clear/i.test(rest[0] ?? "") ? "E-stop cleared" : "E-stop");
+    else if (v === "fms") at(rest[0]?.toLowerCase() === "on" ? "Field (FMS) attached" : "Field (FMS) detached");
+    else if (v === "station") at(`Driver station ${rest[0]} ${rest[1]}`);
+    else if (v === "set") at(`Sensor ${rest.join(" ")}`);
+    else if (raw.trim()) at(who ? words.join(" ") : raw.trim().replace(/^./, (c) => c.toUpperCase()));
   }
   return out;
 }

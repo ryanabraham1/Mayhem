@@ -229,7 +229,7 @@ export function Replay({ result, onTime, season = DEFAULT_SEASON }: { result: Sc
 
 /** What the scenario does, when, and the verdict in one line. */
 function ScenarioHead({ r }: { r: ScenarioResult }) {
-  const steps = stepTimeline(r.scenario.steps).filter((s) => s.text !== "Disabled" || s.time > 0);
+  const steps = stepTimeline(r.scenario.steps, r.after?.waits ?? r.before?.waits).filter((s) => s.text !== "Disabled" || s.time > 0);
   const failing = r.checks.find((c) => !c.pass);
   const verdict = r.error
     ? { tone: "bad", text: "The simulation stopped early" }
