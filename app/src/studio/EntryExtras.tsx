@@ -137,13 +137,15 @@ export function TuneInput({ name, ntType, current, tuned, label }: { name: strin
       value={draft ?? shown}
       onFocus={(e) => {
         setDraft(shown);
-        requestAnimationFrame(() => e.target.select());
+        const input = e.currentTarget;
+        requestAnimationFrame(() => { if (document.activeElement === input) input.select(); });
       }}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={commit}
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
       onKeyDown={(e) => {
+        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") return;
         e.stopPropagation();
         if (e.key === "Enter") (e.target as HTMLInputElement).blur();
         if (e.key === "Escape") {

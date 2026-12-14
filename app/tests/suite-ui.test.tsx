@@ -1,6 +1,6 @@
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import SuiteApp from "../src/suite/SuiteApp";
+import SuiteApp, { preloadPages } from "../src/suite/SuiteApp";
 import { PROJECT_KEY } from "../src/suite/storage";
 import { IDBFactory } from "fake-indexeddb";
 class FakeWorker {
@@ -20,6 +20,9 @@ class Point {
   }
 }
 Object.assign(globalThis, { DOMPoint: Point });
+// Pages are separate chunks; load them all so a page shows on the first render, as after startup.
+beforeAll(() => preloadPages());
+
 beforeEach(() => {
   localStorage.clear();
   vi.stubGlobal("indexedDB", new IDBFactory());

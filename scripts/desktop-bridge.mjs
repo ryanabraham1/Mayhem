@@ -12,7 +12,7 @@ import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { inflateRawSync } from "node:zlib";
-import { basename, delimiter, dirname, extname, join, resolve } from "node:path";
+import { basename, delimiter, dirname, extname, join, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gitSnapshot, reaches, readProofNotes, reviewBranches } from "./review-git.mjs";
 // The sim runner is loaded on first use: it locates its probe file when imported.
@@ -342,6 +342,11 @@ export function createBridge(state) {
     }
 
     // Project files and the generated header (projects.rs).
+    if (cmd === "suite_project_stamp") {
+      if (!existsSync(args.path)) return null;
+      const st = statSync(args.path);
+      return `${st.size}:${Math.round(st.mtimeMs * 1e6)}`;
+    }
     if (cmd === "read_suite_project") {
       if (args.allowMissing && !existsSync(args.path)) return null;
       return readProject(args.path);
@@ -601,6 +606,26 @@ export function createBridge(state) {
       state.teamAccount = null;
       return null;
     }
+    if (cmd === "team_dashboards") {
+      signedIn(args.site);
+      const rows = state.dashboards ??= [];
+      const b = args.body;
+      if (!b) return { dashboards: rows.map(({ layout, ...row }) => row) };
+      if (b.action === "create") {
+        const row = { id: String(rows.length + 1), revision: 1, layout: b.layout, name: b.layout.name, mine: true, shared: false };
+        rows.push(row);
+        return row;
+      }
+      const row = rows.find((r) => r.id === b.id);
+      if (!row) return { error: "Missing dashboard" };
+      if (b.action === "open") return row;
+      if (b.revision !== row.revision) return { error: "The cloud copy changed." };
+      if (b.action === "delete") rows.splice(rows.indexOf(row), 1);
+      if (b.action === "share") row.shared = b.shared;
+      if (b.action === "save") Object.assign(row, { layout: b.layout, name: b.layout.name });
+      row.revision++;
+      return row;
+    }
     if (cmd === "list_team_logs") {
       signedIn(args.site);
       return { logs: state.team.map(({ path, ...log }) => log), next: null };
@@ -803,8 +828,13 @@ function unzip(zip) {
 /**
  * Installs the bridge on a Playwright page: window.__TAURI_INTERNALS__ calls `handle`.
  * `agents`: let AI agents reach the page through the local agent bridge (off in tests, which have no agent).
+ * `bundled`: the field models that ship with the app (/ascope/, scripts/fetch-field-models.mjs). Tests get
+ * none unless they say (a folder laid out like public/ascope, e.g. from writeBundledFields), so they never
+ * depend on the real models; `true` serves the app's real ones (the app driver). `bundledRequests`: an
+ * array that records each request for them.
  */
-export async function installBridge(page, handle, { agents = false } = {}) {
+export async function installBridge(page, handle, { agents = false, bundled, bundledRequests } = {}) {
+  if (bundled !== true) await routeBundled(page, bundled, bundledRequests);
   // File bytes cross as base64 in slices: one Playwright message can't carry a 100 MB log.
   const SLICE = 8 * 1024 * 1024;
   const parked = new Map();
@@ -866,6 +896,38 @@ export async function installBridge(page, handle, { agents = false } = {}) {
     },
     { agents, SLICE },
   );
+}
+
+/**
+ * Serves the app's bundled field models (/ascope/…) from `dir` (laid out like public/ascope) on `page`,
+ * or none (404) without one, and records each request in `requests`.
+ */
+export async function routeBundled(page, dir, requests = []) {
+  await page.route(/\/ascope\//, (route) => {
+    const path = new URL(route.request().url()).pathname;
+    requests.push(path);
+    const file = dir && normalize(decodeURIComponent(path.slice(path.indexOf("/ascope/") + "/ascope/".length)));
+    if (!file || file.startsWith("..") || !existsSync(join(dir, file))) return route.fulfill({ status: 404 });
+    return route.fulfill({ status: 200, contentType: file.endsWith(".json") ? "application/json" : "application/gzip", body: readFileSync(join(dir, file)) });
+  });
+  return requests;
+}
+
+/**
+ * A fake bundled field (scripts/fetch-field-models.mjs's layout: index.json and <name>/<model>.gz) in `dir`:
+ * the test field writeFakeAscopeAsset makes, as `name`.
+ */
+export function writeBundledFields(dir, name = "Field3d_2026FRCFieldV2") {
+  writeFakeAscopeAsset(dir, name);
+  const folder = join(dir, name);
+  const models = readdirSync(folder).filter((f) => f.endsWith(".glb")).sort();
+  for (const f of models) {
+    writeFileSync(join(folder, `${f}.gz`), gzipSync(readFileSync(join(folder, f))));
+    rmSync(join(folder, f));
+  }
+  const config = JSON.parse(readFileSync(join(folder, "config.json"), "utf8"));
+  writeFileSync(join(dir, "index.json"), JSON.stringify({ assets: [{ kind: "field", name, config, models, gzip: true }] }));
+  return dir;
 }
 
 /** Removes a bridge's data folder (library, downloads). */

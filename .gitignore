@@ -7,6 +7,8 @@ __pycache__/
 node_modules/
 app/dist/
 app/dist-studio/
+# Season field models, downloaded at build time (scripts/fetch-field-models.mjs)
+app/public/ascope/
 app/src-tauri/target/
 
 # Java

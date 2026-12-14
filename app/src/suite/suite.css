@@ -1378,27 +1378,6 @@ label.mx-btn {
   color: var(--mx-ink-2);
 }
 
-/* Keep field art and path colors independent of panel theme. */
-.mx-field-wrap, .mx-mini-field {
-  --mx-stage: #20212c;
-  --carpet: #292c3b;
-  --structure: #344257;
-  --structure-stroke: #708198;
-  --blue-alliance: #559aff;
-  --red-alliance: #ff6868;
-  --field-line: #60718a;
-  --border-strong: #77899e;
-  --mx-path: var(--mx-highlight);
-  --mx-path-soft: color-mix(in srgb, var(--mx-path) 22%, transparent);
-  --mx-trail: color-mix(in srgb, var(--mx-path) 44%, transparent);
-  --mx-halo: #152337;
-  --mx-start: #60dfc3;
-  --mx-start-soft: #16b49777;
-}
-.mx-field-wrap svg.mx-field, .mx-field-backdrop {
-  --mx-ink: #f4f8ff;
-  --mx-muted: #b4c3d6;
-}
 .mx-field-wrap {
   position: relative;
   flex: 1;
@@ -1986,7 +1965,13 @@ svg.mx-field {
   stroke: var(--mx-accent);
   stroke-width: 2.5;
   stroke-dasharray: 7 5;
-  animation: mx-flow 0.9s linear infinite;
+  /* A few passes when the edge goes live, then still: an endless dash animation repaints the graph every frame. */
+  animation: mx-flow 0.9s linear 3;
+}
+@media (prefers-reduced-motion: reduce) {
+  .mx-edge.is-live path {
+    animation: none;
+  }
 }
 @keyframes mx-flow {
   to {
@@ -3635,4 +3620,9 @@ svg.mx-field {
   margin: 0 0 12px;
   font-size: 16px;
   font-weight: 600;
+}
+
+.mx-page-loading {
+  flex: 1;
+  min-height: 0;
 }

@@ -19,7 +19,7 @@ import {
 import { LEVEL_TEXT, WORKTREE, type Area, type Level, type ReviewReport } from "../core/review/report.ts";
 import { desktop } from "../native";
 import { chooseRepo as pickRepo, useAuthor } from "../robotRepo";
-import { setRobotTab } from "../robot/RobotPage";
+import { setRobotTab } from "../robot/robotTab";
 import { summarizeProof } from "../core/review/simproof.ts";
 import { Badge, Button, EmptyState, FileButton, PageHeader, Segmented, type Tone } from "../ui";
 import { AutosView } from "./AutosView";

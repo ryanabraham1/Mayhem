@@ -14,6 +14,8 @@ async function desktop(page: Page, file: string) {
     if (cmd === "take_opened_projects") return control.opened.splice(0);
     if (cmd === "review_branches") return { main: null, branches: [] };
     if (cmd === "review_proofs") return [];
+    // The file's fingerprint (projects.rs uses size and modified time): here, what a read returns.
+    if (cmd === "suite_project_stamp") return existsSync(args.path) ? JSON.stringify(control.frozen ?? readFileSync(args.path, "utf8")) : null;
     if (cmd === "read_suite_project") {
       if (args.allowMissing && !existsSync(args.path)) return null;
       return control.frozen ?? JSON.parse(readFileSync(args.path, "utf8"));

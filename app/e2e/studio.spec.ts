@@ -36,12 +36,26 @@ test("opens a log, builds a dashboard from it, and is driven by mouse and keyboa
   await openStudio(page);
   await page.getByLabel("Open log file").setInputFiles({ name: "match.wpilog", mimeType: "application/octet-stream", buffer: matchLog() });
 
-  // The first log fills the empty dashboard: the pose on a field, voltage with enabled on a graph, the console.
+  // Explicitly build the dashboard: the pose on a field, voltage with enabled on a graph, the console.
   await expect(page.getByLabel("Library").getByText("match.wpilog")).toBeVisible();
+  await page.getByRole("button", { name: "Build from this log" }).click();
   await expect(pane(page, "2D field")).toBeVisible();
   await expect(pane(page, "Line graph")).toContainText("SystemStats/BatteryVoltage");
   await expect(pane(page, "Line graph")).toContainText("DS:enabled");
   await expect(pane(page, "Console")).toContainText("Warning: brownout risk");
+
+  // A fixed section of the field must stay pixel-identical as the robot moves.
+  const field = pane(page, "2D field").getByLabel("2D field view");
+  const background = () => field.evaluate((c: HTMLCanvasElement) => {
+    const ctx = c.getContext("2d")!;
+    return Array.from(ctx.getImageData(Math.floor(c.width / 2) - 8, Math.floor(c.height / 2) - 8, 16, 16).data);
+  });
+  await expect.poll(async () => (await background()).some((x) => x !== 0)).toBe(true);
+  const before = await background();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
+  await expect.poll(() => pane(page, "Line graph").getByRole("button", { name: "Hide SystemStats/BatteryVoltage" }).textContent()).not.toContain("12.5");
+  await page.getByRole("button", { name: "Pause", exact: true }).click();
+  expect(await background()).toEqual(before);
 
   // Seeking moves every view's values: the chip shows the value at the cursor.
   const chip = pane(page, "Line graph").getByRole("button", { name: "Hide SystemStats/BatteryVoltage" });
@@ -91,7 +105,8 @@ test("streams a robot's NetworkTables live, follows it, looks back, and saves th
     await page.getByLabel("Live robot").getByRole("button", { name: "Connect" }).click();
     await expect(page.getByLabel("Live robot")).toContainText("Streaming from 127.0.0.1");
 
-    // The empty dashboard fills from what the robot publishes, and values keep changing.
+    // Build a dashboard from what the robot publishes, and values keep changing.
+    await page.getByRole("button", { name: "Build from this log" }).click();
     await expect(pane(page, "2D field")).toBeVisible();
     const clock = page.getByLabel("Timeline", { exact: true }).locator(".st-time strong");
     const first = await clock.textContent();
@@ -128,6 +143,7 @@ test("connects the Robot page to a simulator on this computer, and Studio watche
     // A dashboard built for a log from another robot comes first.
     await openStudio(page);
     await page.getByLabel("Open log file").setInputFiles({ name: "match.wpilog", mimeType: "application/octet-stream", buffer: matchLog() });
+    await page.getByRole("button", { name: "Build from this log" }).click();
     await expect(pane(page, "2D field").getByRole("listitem")).toContainText("Odometry/Robot");
 
     // Robot → Connection: the simulator's address (it isn't on NetworkTables' usual port).
@@ -135,7 +151,7 @@ test("connects the Robot page to a simulator on this computer, and Studio watche
     await page.getByRole("group", { name: "Robot section" }).getByRole("button", { name: "Connection" }).click();
     await expect(page.getByRole("button", { name: /AdvantageScope/ })).toHaveCount(0);
     await expect(page.getByLabel("AdvantageScope path")).toHaveCount(0);
-    await page.getByLabel("Robot address").fill(`localhost:${robot.port}`);
+    await page.getByRole("combobox", { name: "Robot address" }).fill(`localhost:${robot.port}`);
     await page.getByRole("button", { name: "Connect", exact: true }).click();
     await expect(page.getByText("Connected", { exact: true })).toBeVisible();
     await expect(page.getByText(/\d+ live values/)).toBeVisible();
@@ -179,6 +195,7 @@ test("keeps a live session when the app closes, to open, save or delete later", 
     await expect(recent.getByRole("listitem")).toHaveCount(1);
     await recent.getByRole("button", { name: /^Open live session/ }).click();
     await expect(page.getByRole("tree", { name: "Signal list" })).toContainText("AdvantageKit");
+    await page.getByRole("button", { name: "Build from this log" }).click();
     await expect(pane(page, "2D field")).toBeVisible();
 
     const download = page.waitForEvent("download");

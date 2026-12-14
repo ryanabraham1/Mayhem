@@ -9,7 +9,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LiveLog, encodeValue } from "../src/studio/core/live.ts";
-import { bridgeState, createBridge, installBridge, writeFakeAscopeAsset } from "../../scripts/desktop-bridge.mjs";
+import { bridgeState, createBridge, installBridge, routeBundled, writeFakeAscopeAsset } from "../../scripts/desktop-bridge.mjs";
 
 const quarter = (yaw: number) => [Math.cos(yaw / 2), 0, 0, Math.sin(yaw / 2)];
 
@@ -70,8 +70,10 @@ function objectsLog() {
 
 async function openLog(page: Page) {
   await page.goto("/");
+  await page.getByRole("button", { name: "Toggle navigation" }).click();
   await page.getByRole("button", { name: "Studio", exact: true }).click();
   await page.getByLabel("Open log file").setInputFiles({ name: "objects.wpilog", mimeType: "application/octet-stream", buffer: objectsLog() });
+  await page.getByRole("button", { name: "Build from this log" }).click();
   await expect(page.getByRole("region", { name: "2D field", exact: true })).toBeVisible();
 }
 
@@ -147,6 +149,8 @@ test("picks each source's 3D type like AdvantageScope: attachments to the robot,
   page.on("pageerror", (error) => {
     throw error;
   });
+  // The web build with no field model (none shipped either): the simple field.
+  await routeBundled(page);
   await openLog(page);
   const pane = await newField3d(page, "/RealOutputs/Odometry/Robot");
   const view = pane.getByLabel(/^3D field view/);

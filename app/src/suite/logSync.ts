@@ -25,8 +25,6 @@ export interface SyncConfig {
 }
 export type UploadDetail = "full" | "standard" | "light";
 export const SYNC_KEY = "mayhem.log-transfer.v1";
-/** Where pasted device tokens used to live (in the web view). Moved into Mayhem's private account file on start. */
-const LEGACY_TOKEN_KEY = "mayhem.upload-token.v1";
 export const syncDefaults: SyncConfig = {
   source: "robot",
   folder: "",
@@ -37,22 +35,20 @@ export const syncDefaults: SyncConfig = {
   includeNew: false,
   nameContains: "",
   autoUpload: false,
-  site: "https://www.warriorb.org",
+  site: "https://3256-apps.vercel.app",
   cloudPaused: false,
   uploadDetail: "standard",
   maxUploadMB: 50,
-};
-/** The team website moved; a site saved under its old address means the new one. */
-const MOVED_SITES: Record<string, string> = {
-  "https://3256tools.vercel.app": "https://www.warriorb.org",
 };
 export function teamSite(site: string): string {
   const trimmed = site.trim().replace(/\/+$/, "");
   if (!trimmed) return "";
   const address = /^[a-z][a-z\d+.-]*:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
-  // Use the canonical team host so authenticated requests don't need a redirect.
-  if (/^https:\/\/(?:www\.)?warriorb\.org$/i.test(address)) return syncDefaults.site;
-  return MOVED_SITES[address] ?? address;
+  if (/^https:\/\/(?:(?:www\.)?warriorb\.org|3256tools\.vercel\.app)$/i.test(address)) return syncDefaults.site;
+  return address;
+}
+export function dashboardRequest(body: Record<string, unknown> | null): Promise<unknown> {
+  return invoke("team_dashboards", { site: loadSyncConfig().site, body });
 }
 export function loadSyncConfig(): SyncConfig {
   try {
@@ -208,8 +204,7 @@ export function useLogSync({
       }),
     [notify],
   );
-  // Which account this computer uses for the team website. A token pasted in an older Mayhem
-  // (kept in the web view's storage) moves into the private account file once, then is removed.
+  // Legacy web-storage tokens have no origin. Only use the native account bound to this site.
   useEffect(() => {
     if (!desktop || !site) return;
     let live = true;
@@ -219,15 +214,6 @@ export function useLogSync({
       try {
         const saved = await invoke<unknown>("team_account", { site });
         found = isAccount(saved) ? saved : null;
-        let legacy = "";
-        try {
-          legacy = localStorage.getItem(LEGACY_TOKEN_KEY) ?? "";
-        } catch {}
-        if (!found && legacy.trim()) {
-          const moved = await invoke<unknown>("team_use_token", { site, token: legacy });
-          found = isAccount(moved) ? moved : null;
-        }
-        if (found) localStorage.removeItem(LEGACY_TOKEN_KEY);
       } catch {
         /* Not signed in; the Team cloud offers Sign in with 3256 Tools. */
       }

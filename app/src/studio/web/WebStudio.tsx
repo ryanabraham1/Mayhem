@@ -189,6 +189,16 @@ export function WebStudio() {
     if (!config.cloud) return {};
     const api = config.cloud;
     return {
+      dashboards: {
+        site: location.origin,
+        request: async (body) => {
+          const res = await fetch(api + "/dashboards", {
+            method: body ? "POST" : "GET", cache: "no-store", credentials: "same-origin",
+            headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined,
+          });
+          return res.json();
+        },
+      },
       openLibraryLog: async (id) => {
         const { name, bytes } = await fetchCloud(api, id);
         await useStudio.getState().openBuffer(name, bytes);

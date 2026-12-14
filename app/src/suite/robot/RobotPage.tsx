@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { savedRobotTab, setRobotTab, type RobotTab } from "./robotTab";
 import {
   ArrowDownToLine,
   Cable,
@@ -16,7 +17,7 @@ import {
 import { desktop } from "../native";
 import { robotAddresses, useLive, useRobot } from "../robot";
 import { useLogLibrary } from "../logLibrary";
-import { teamSite, type UploadDetail } from "../logSync";
+import { syncDefaults, teamSite, type UploadDetail } from "../logSync";
 import { SignalsEditor } from "../SignalsEditor";
 import { RobotNow } from "./RobotNow";
 import { RobotValues } from "./RobotValues";
@@ -374,7 +375,7 @@ function UploadPanel() {
       <Field label="Team website">
         <input
           aria-label="Team website"
-          placeholder="https://www.warriorb.org"
+          placeholder={syncDefaults.site}
           value={c.site}
           onChange={(e) => sync.update({ site: e.target.value })}
           onBlur={() => sync.update({ site: teamSite(c.site) })}
@@ -407,23 +408,7 @@ function UploadPanel() {
   );
 }
 
-export type RobotTab = "now" | "values" | "specs" | "connection" | "logs";
-const TAB_KEY = "mayhem.robot-tab.v1";
-const tabs = ["now", "values", "specs", "connection", "logs"] as const;
-
-/** Remember which Robot tab to show next, e.g. before navigating there. */
-export function setRobotTab(tab: RobotTab) {
-  try {
-    localStorage.setItem(TAB_KEY, tab);
-  } catch {}
-}
-function savedTab(): RobotTab {
-  try {
-    const saved = localStorage.getItem(TAB_KEY) as RobotTab | null;
-    if (saved && tabs.includes(saved)) return saved;
-  } catch {}
-  return "now";
-}
+export { setRobotTab, type RobotTab } from "./robotTab";
 
 function LimitsPanel({ s }: { s: SuiteState }) {
   const { project } = s;
@@ -502,7 +487,7 @@ function LimitsPanel({ s }: { s: SuiteState }) {
 
 export function RobotPage({ s, openChanges }: { s: SuiteState; openChanges: () => void }) {
   const { project } = s;
-  const [tab, setTabState] = useState(savedTab);
+  const [tab, setTabState] = useState(savedRobotTab);
   const setTab = (next: RobotTab) => {
     setTabState(next);
     setRobotTab(next);

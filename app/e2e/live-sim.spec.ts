@@ -1,4 +1,8 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { writeBundledFields } from "../../scripts/desktop-bridge.mjs";
 import { desktop, fixtureRepo } from "./reviewBridge";
 
 // The live sim on a robot with no toolchain here: the probe's session (probe.cpp MAYHEM_SESSION) is
@@ -6,9 +10,9 @@ import { desktop, fixtureRepo } from "./reviewBridge";
 // waits move it by the left stick and turn it by the right; the Shooter shoots while A is held and
 // the robot is enabled, like the fixture's machines.json says. AdvantageScope's field model can't
 // be downloaded here, so the 3D view says so and the test drives on the 2D field.
-test("drives the robot code live: 3D by default, keyboard driving, robot modes, go to a state, controller buttons and match controls", async ({ page }) => {
-  const repo = fixtureRepo();
-  await desktop(page, repo);
+
+/** A tiny robot in the page that plays the probe's session protocol (see the first test). */
+async function liveRobot(page: Page) {
   await page.addInitScript(() => {
     type Step = { kind: string; [k: string]: any };
     const robot = { time: 0, mode: "disabled", x: 3, y: 4, heading: 0, a: false, estop: false, axes: {} as Record<string, number>, stopped: false };
@@ -77,6 +81,12 @@ test("drives the robot code live: 3D by default, keyboard driving, robot modes, 
       return invoke(cmd, args);
     };
   });
+}
+
+test("drives the robot code live: 3D by default, keyboard driving, robot modes, go to a state, controller buttons and match controls", async ({ page }) => {
+  const repo = fixtureRepo();
+  await desktop(page, repo);
+  await liveRobot(page);
   await page.goto("/");
   await page.getByRole("navigation", { name: "Suite tools" }).getByRole("button", { name: "Simulation" }).click();
   await page.getByRole("button", { name: "Choose robot code folder" }).click();
@@ -159,4 +169,21 @@ test("drives the robot code live: 3D by default, keyboard driving, robot modes, 
   await page.getByRole("button", { name: "Stop", exact: true }).click();
   await expect(page.getByText("/sim/sessions/session-1/robot.wpilog")).toBeVisible();
   expect(await page.evaluate(() => (window as any).__liveRobot.stopped)).toBe(true);
+});
+
+test("the live 3D view shows the season field that ships with the app, without downloading it", async ({ page }) => {
+  const repo = fixtureRepo();
+  const bundledRequests: string[] = [];
+  await desktop(page, repo, { bundled: writeBundledFields(mkdtempSync(join(tmpdir(), "live-bundled-"))), bundledRequests });
+  await liveRobot(page);
+  await page.goto("/");
+  await page.getByRole("navigation", { name: "Suite tools" }).getByRole("button", { name: "Simulation" }).click();
+  await page.getByRole("button", { name: "Choose robot code folder" }).click();
+  await page.getByRole("button", { name: "Start", exact: true }).click();
+  const view = page.getByRole("region", { name: "Field in 3D" });
+  await expect(view).toBeVisible();
+  await expect.poll(() => bundledRequests).toContain("/ascope/Field3d_2026FRCFieldV2/model.glb.gz");
+  await expect(view.locator(".mx-live-3d-status")).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).__liveFetched)).toEqual([]);
+  await page.screenshot({ path: test.info().outputPath("live-bundled-field.png") });
 });

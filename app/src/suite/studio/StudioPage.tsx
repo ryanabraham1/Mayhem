@@ -5,6 +5,7 @@ import { useStudio } from "../../studio/store";
 import { readStoredLog, useLogLibrary } from "../logLibrary";
 import { desktop, nativeRead } from "../native";
 import { useStudioLink } from "./studioLink";
+import { dashboardRequest, loadSyncConfig } from "../logSync";
 import { useRobot } from "../robot";
 import { robotAddress } from "../../studio/core/nt4";
 import { dsPartner } from "../../studio/core/convert";
@@ -45,6 +46,7 @@ export default function StudioPage() {
       },
       ...(desktop
         ? {
+            dashboards: { request: dashboardRequest, site: loadSyncConfig().site },
             convertHoot: convertHootOnDesktop,
             video: desktopVideoHost,
             openWindow: openDesktopWindow,
