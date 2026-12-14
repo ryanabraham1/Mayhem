@@ -386,8 +386,8 @@ export default function Field3D({ pane }: { pane: Pane }) {
   const log = useStudio((s) => s.log);
   const themeKey = useThemeKey();
   const [version, setVersion] = useState(0);
-  /** Kept across rebuilds of the view (a finished field download redraws it): pointer over it, and its focus. */
-  const flyKeys = useRef({ hovering: false, focused: false });
+  /** Kept across rebuilds of the view (a finished field download redraws it): pointer over it, its focus, keys held down. */
+  const flyKeys = useRef({ hovering: false, focused: false, held: new Set<string>() });
   const [info, setInfo] = useState<Info>({ loading: true, robots: [], cameras: [] });
   const [progress, setProgress] = useState<{ received?: number; total?: number; error?: string } | undefined>();
   const [setup, setSetup] = useState(false);
@@ -536,7 +536,8 @@ export default function Field3D({ pane }: { pane: Pane }) {
 
     // Fly: W/S forward and back (level with the floor), A/D sideways, Q/E down and up, Shift faster.
     // The camera and the point it turns around move together, so dragging still turns from where you are.
-    const held = new Set<string>();
+    // Keys still held when the view is rebuilt keep flying the new one.
+    const held = flyKeys.current.held;
     let shiftHeld = false;
     // I/K look up and down, J/L turn left and right (AdvantageScope's keys).
     const FLY_KEYS = new Set(["KeyW", "KeyA", "KeyS", "KeyD", "KeyQ", "KeyE", "KeyI", "KeyJ", "KeyK", "KeyL"]);
@@ -1268,6 +1269,8 @@ export default function Field3D({ pane }: { pane: Pane }) {
       moved = true;
       controls.update();
     }
+    // Keys still held from before a rebuild go on flying.
+    if (held.size) flyStart();
 
     (async () => {
       let list: Asset[] = [];
