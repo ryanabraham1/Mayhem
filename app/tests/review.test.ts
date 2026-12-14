@@ -12,7 +12,8 @@ import { readSettings } from "../src/suite/core/review/settings";
 import { parseExplainer, robotParts } from "../src/suite/core/review/explainer";
 import { sampleProject } from "../src/suite/core/sample";
 import { machineFromSpec } from "../src/suite/core/authoring";
-import { checkExpectations, compareOutcomes, compileSteps, machineDifferences, parseExpectation, scenarioSet, stepTimeline, type Outcome } from "../src/suite/core/review/scenarios";
+import type { Recording } from "../src/suite/core/analysis";
+import { checkExpectations, compareOutcomes, compileSteps, machineDifferences, outcomeOf, parseExpectation, scenarioSet, signalQueries, stepTimeline, type Outcome } from "../src/suite/core/review/scenarios";
 import { execute } from "../../scripts/mayhem.mjs";
 import { reaches, readProofNotes, recordProof } from "../../scripts/review-git.mjs";
 import { parseProofNote, proofFor, proofText, withProof } from "../src/suite/core/review/proofs";
@@ -301,7 +302,7 @@ describe("sim proof scenarios", () => {
     expect(scenarios.filter((s) => s.group === "button")).toHaveLength(32);
     expect(scenarios.filter((s) => s.group === "auto")).toHaveLength(sampleProject.routines.length);
     expect(scenarios.find((s) => s.group === "custom")).toMatchObject({ id: "custom-hold-a", expect: ["Shooter is ON by 1 s"] });
-    expect(errors).toEqual(['scenarios.json #2: Unknown step "fly".']);
+    expect(errors).toEqual([expect.stringMatching(/^scenarios\.json #2: Unknown step "fly"\. Steps: /)]);
   });
   it("says what a scenario does and when", () => {
     expect(stepTimeline(["teleop", "wait 0.5", "press X", "wait 1.5", "press X", "hold A 2", "wait 1"])).toEqual([
@@ -341,6 +342,78 @@ describe("sim proof scenarios", () => {
     const flicker = Array.from({ length: 20 }, (_, i) => [2 + i * 0.02, i % 2 ? "OFF" : "SHOOTING"] as [number, string]);
     const checks = checkExpectations({ ...s, expect: [] }, outcome([[0, "OFF"], ...flicker]), [machine]);
     expect(checks).toEqual([expect.objectContaining({ pass: false, detail: "Flips between SHOOTING and OFF 20 times (2.0–2.4 s)" })]);
+  });
+  it("reads operator, trigger, Driver Station, sensor and wait-until steps", () => {
+    expect(compileSteps(["operator press A", "controller 2 down B", "operator stick right 0.5 1", "trigger LT 0.4", "operator trigger RT 1"])).toEqual([
+      { kind: "button", button: "A", down: true, controller: 1 },
+      { kind: "wait", seconds: 0.06 },
+      { kind: "button", button: "A", down: false, controller: 1 },
+      { kind: "button", button: "B", down: true, controller: 2 },
+      { kind: "axis", axis: "rightX", value: 0.5, controller: 1 },
+      { kind: "axis", axis: "rightY", value: -1, controller: 1 },
+      { kind: "axis", axis: "leftTrigger", value: 0.4 },
+      { kind: "axis", axis: "rightTrigger", value: 1, controller: 1 },
+    ]);
+    expect(compileSteps(["match time 20", "game data B", "fms on", "estop", "estop off", "station red 3"])).toEqual([
+      { kind: "matchTime", seconds: 20 },
+      { kind: "gameData", text: "B" },
+      { kind: "fms", on: true },
+      { kind: "estop", on: true },
+      { kind: "estop", on: false },
+      { kind: "station", alliance: "red", number: 3 },
+    ]);
+    expect(compileSteps(["set DIO 3 true", "set AI 0 2.5", 'set "Gyro:Pigeon2[1]" yaw 90'])).toEqual([
+      { kind: "device", type: "DIO", device: "3", value: "true" },
+      { kind: "device", type: "AI", device: "0", value: "2.5" },
+      { kind: "device", type: "SimDevice", device: "Gyro:Pigeon2[1]", key: "yaw", value: "90" },
+    ]);
+    expect(compileSteps(["wait until Shooter mode is SHOOTING within 3 s", "wait until /Shooter/Velocity above 40"])).toEqual([
+      { kind: "waitUntil", text: "wait until Shooter mode is SHOOTING within 3 s", topics: ["Mayhem/States/Shooter mode/state", "Mayhem/States/ShooterMode/state", "Shooter mode"], op: "is", value: "SHOOTING", seconds: 3 },
+      { kind: "waitUntil", text: "wait until /Shooter/Velocity above 40", topics: ["/Shooter/Velocity"], op: "above", value: "40", seconds: 10 },
+    ]);
+    expect(() => compileSteps(["operator teleop"])).toThrow(/only press, hold/);
+    expect(() => compileSteps(["trigger LT 2"])).toThrow(/0\.\.1/);
+    expect(() => compileSteps(["set DIO 1 maybe"])).toThrow(/true or false/);
+    expect(stepTimeline(["teleop", "operator press A", "wait 1", "wait until Shooter mode is SHOOTING", "estop"]).map((s) => s.text)).toEqual([
+      "Teleop",
+      "Operator: Tap A",
+      "Wait until Shooter mode is SHOOTING",
+      "E-stop",
+    ]);
+    const lines = ["teleop", "wait until Shooter is SHOOTING within 2 s", "press A", "wait until Shooter is OFF within 1 s", "press B"];
+    expect(stepTimeline(lines, [{ text: lines[1], from: 0, met: true, time: 1.24 }, { text: lines[3], from: 1.3, met: false }]).map((s) => s.time)).toEqual([0, 0, 1.24, 1.3, 2.3]);
+  });
+  it("judges logged values, where the robot is and wait-until steps", () => {
+    expect(parseExpectation("value Shooter/VelocityRPS above 50 by 2 s")).toEqual({ kind: "value", channel: "Shooter/VelocityRPS", op: "above", value: "50", by: 2 });
+    expect(parseExpectation("value Intake/HasPiece never is true")).toEqual({ kind: "value", channel: "Intake/HasPiece", op: "is", value: "true", never: true });
+    expect(parseExpectation("robot within 0.3 m of (3.2, 4.1) by 5 s")).toEqual({ kind: "near", radius: 0.3, x: 3.2, y: 4.1, by: 5 });
+    expect(() => parseExpectation("value X above fast")).toThrow(/needs a number/);
+    const recording = {
+      name: "r",
+      duration: 4,
+      warnings: [],
+      channels: [
+        { name: "/RealOutputs/Shooter/VelocityRPS", type: "double", samples: [0, 1, 2, 3].map((t) => ({ time: t, value: t * 20 })) },
+        { name: "/RealOutputs/Intake/HasPiece", type: "boolean", samples: [{ time: 0, value: false }] },
+      ],
+    } as unknown as Recording;
+    const s = {
+      id: "v",
+      name: "v",
+      group: "custom" as const,
+      alliance: "blue" as const,
+      field: false,
+      steps: [],
+      expect: ["value Shooter/VelocityRPS above 50 by 2 s", "value Shooter/VelocityRPS above 50 by 3 s", "value intake/haspiece never is true", "value Nope is 1", "robot within 0.5 m of 2, 0 by 3 s", "robot within 0.5 m of 9, 9"],
+    };
+    const o = outcomeOf(recording, [], undefined, 4, { channels: signalQueries(s), waits: [{ text: "wait until Shooter mode is SHOOTING", from: 0, met: false, topic: "/Mayhem/States/ShooterMode/state", last: "OFF" }] });
+    o.poses = [0, 1, 2, 3].map((t) => ({ time: t, x: t, y: 0, heading: 0 }));
+    const checks = checkExpectations(s, o, []);
+    expect(checks.map((c) => c.pass)).toEqual([false, false, true, true, false, true, false]);
+    expect(checks[0].detail).toBe("Never came true (/Mayhem/States/ShooterMode/state was OFF at the end)");
+    expect(checks[1].detail).toBe("/RealOutputs/Shooter/VelocityRPS above 50 at 3.00 s");
+    expect(checks[4].detail).toBe('No logged channel matches "Nope"');
+    expect(checks[6].detail).toMatch(/^Closest/);
   });
   it("compares before and after runs: states, timing, auto result and path", () => {
     expect(compareOutcomes(outcome([[0, "OFF"], [1, "SHOOTING"]]), outcome([[0, "OFF"], [1, "REV"]])).differences).toEqual(["Shooter: now also REV; no longer SHOOTING"]);

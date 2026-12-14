@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { constants } from "node:fs";
 import { chmod, copyFile, cp, mkdir, readdir, readFile, rm, rmdir, stat, unlink, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
+import { availableParallelism, homedir, totalmem } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -96,6 +96,12 @@ async function lockDir(dir) {
   }
 }
 
+/**
+ * Compilers to run at once. Each robot-code compile takes about 0.5–1 GB, so one per core can run a
+ * 16-core, 12 GB computer out of memory; keep 1.5 GB of RAM per compiler.
+ */
+export const buildWorkers = (memory = totalmem(), cores = availableParallelism()) => Math.max(1, Math.min(cores, Math.floor(memory / 1.5e9)));
+
 async function gradleBuild(src, sha) {
   const env = { ...process.env, MAYHEM_BUILD_SHA: sha, MAYHEM_BUILD_BRANCH: "sim proof", ...((await javaHome()) ? { JAVA_HOME: await javaHome() } : {}) };
   const gradlew = process.platform === "win32" ? "gradlew.bat" : "./gradlew";
@@ -104,7 +110,7 @@ async function gradleBuild(src, sha) {
   let log = "";
   for (const offline of [true, false]) {
     try {
-      const out = await run(gradlew, [task, "-q", ...(offline ? ["--offline"] : [])], { cwd: src, env, maxBuffer: 64 << 20 });
+      const out = await run(gradlew, [task, "-q", `--max-workers=${buildWorkers()}`, ...(offline ? ["--offline"] : [])], { cwd: src, env, maxBuffer: 64 << 20 });
       log = out.stdout + out.stderr;
       if (existsSync(exePath(src))) return;
     } catch (e) {
@@ -242,5 +248,82 @@ export async function nodeRunner(repo) {
       // Agents read whole logs; Node has room for far more samples than the app window.
       return parseWPILog(buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength), path.split("/").pop(), { maxSamples: 10_000_000 });
     },
+  };
+}
+
+/**
+ * A live sim session: the robot program built with the probe, kept running on stepped time, driven
+ * one request at a time over stdin (probe.cpp, MAYHEM_SESSION). Each request is
+ * `{ steps: [probe steps], read?, topics?, devices? }`; the reply is the robot's state after them.
+ */
+export async function simSession(repo, { rev = WORKTREE, alliance = "blue", field = true, steps = [] } = {}) {
+  const runner = await nodeRunner(repo);
+  const { dir, cached } = await runner.prepare(rev);
+  const src = join(dir, "src"), id = `session-${Date.now().toString(36)}-${process.pid}`, out = join(dir, "sessions", id), input = join(out, "scenario.json");
+  await mkdir(out, { recursive: true });
+  await writeFile(input, JSON.stringify({ alliance, field, steps }));
+  const child = spawn(exePath(src), ["--gtest_filter=MayhemReviewProbe.*"], {
+    cwd: src,
+    env: { ...process.env, ROBOT_DEPLOY_DIR: join(src, "src/main/deploy"), ROBOT_LOG_DIR: out, MAYHEM_SCENARIO: input, MAYHEM_RESULT: join(out, "result.json"), MAYHEM_SESSION: "1" },
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  let tail = "", buffer = "", exited = null;
+  const waiting = [];
+  const note = (text) => (tail = (tail + text).split("\n").slice(-40).join("\n"));
+  child.stderr.on("data", (d) => note(String(d)));
+  child.stdout.on("data", (d) => {
+    buffer += String(d);
+    let i;
+    while ((i = buffer.indexOf("\n")) >= 0) {
+      const line = buffer.slice(0, i);
+      buffer = buffer.slice(i + 1);
+      if (line.startsWith("@@mayhem ")) waiting.shift()?.resolve(JSON.parse(line.slice(9)));
+      else note(line + "\n");
+    }
+  });
+  const closed = new Promise((done) => child.on("close", (code) => {
+    exited = code;
+    for (const w of waiting.splice(0)) w.reject(new Error(`The simulation exited (code ${code}).\n${tail}`));
+    done(code);
+  }));
+  const next = (timeoutMs) =>
+    new Promise((resolve, reject) => {
+      if (exited !== null) return reject(new Error(`The simulation has exited (code ${exited}).\n${tail}`));
+      const timer = setTimeout(() => reject(new Error(`The simulation did not answer within ${timeoutMs / 1000} s.\n${tail}`)), timeoutMs);
+      waiting.push({ resolve: (v) => (clearTimeout(timer), resolve(v)), reject: (e) => (clearTimeout(timer), reject(e)) });
+    });
+  const findLog = async () => (await readdir(out).catch(() => [])).filter((f) => f.endsWith(".wpilog")).map((f) => join(out, f))[0];
+  const first = await next(180_000);
+  let queue = Promise.resolve();
+  return {
+    id,
+    dir: out,
+    cached,
+    first,
+    /** Runs one request; requests run in order. */
+    request(req, timeoutMs = 300_000) {
+      const run = queue.then(() => {
+        const reply = next(timeoutMs);
+        child.stdin.write(JSON.stringify(req) + "\n");
+        return reply;
+      });
+      queue = run.catch(() => {});
+      return run;
+    },
+    /** Ends the program (it disables the robot and closes its log); returns the log and the probe's result. */
+    async stop() {
+      if (exited === null) {
+        child.stdin.write(JSON.stringify({ quit: true }) + "\n");
+        child.stdin.end();
+        const timer = setTimeout(() => child.kill("SIGKILL"), 20_000);
+        await closed;
+        clearTimeout(timer);
+      }
+      return { log: await findLog(), result: JSON.parse(await readFile(join(out, "result.json"), "utf8").catch(() => "null")), exitCode: exited };
+    },
+    get running() {
+      return exited === null;
+    },
+    logPath: findLog,
   };
 }

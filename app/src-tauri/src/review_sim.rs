@@ -144,6 +144,26 @@ impl Drop for DirLock {
     }
 }
 
+/// Compilers to run at once: each robot-code compile takes about 0.5–1 GB, so one per core can run
+/// a 16-core, 12 GB computer out of memory. Keeps 1.5 GB of RAM per compiler (scripts/review-sim.mjs
+/// does the same).
+fn build_workers(memory_bytes: u64, cores: usize) -> usize {
+    ((memory_bytes as f64 / 1.5e9).floor() as usize).clamp(1, cores.max(1))
+}
+
+/// Total RAM, when the system says.
+fn total_memory() -> Option<u64> {
+    if let Ok(text) = fs::read_to_string("/proc/meminfo") {
+        let kb = text.lines().find(|l| l.starts_with("MemTotal:"))?.split_whitespace().nth(1)?.parse::<u64>().ok()?;
+        return Some(kb * 1024);
+    }
+    if cfg!(target_os = "macos") {
+        let out = Command::new("sysctl").args(["-n", "hw.memsize"]).output().ok()?;
+        return String::from_utf8_lossy(&out.stdout).trim().parse().ok();
+    }
+    None
+}
+
 /// Builds the probe test program in `src`; returns the last lines of Gradle's output.
 fn gradle_build(src: &Path, sha: &str) -> Result<String, String> {
     let (task_platform, _) = platform();
@@ -158,6 +178,10 @@ fn gradle_build(src: &Path, sha: &str) -> Result<String, String> {
         cmd.current_dir(src).arg(&task).arg("-q").env("MAYHEM_BUILD_SHA", sha).env("MAYHEM_BUILD_BRANCH", "sim proof");
         if offline {
             cmd.arg("--offline");
+        }
+        if let Some(memory) = total_memory() {
+            let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
+            cmd.arg(format!("--max-workers={}", build_workers(memory, cores)));
         }
         if let Some(java) = java_home() {
             cmd.env("JAVA_HOME", java);
@@ -389,6 +413,13 @@ pub async fn review_sim_run(dir: String, id: String, scenario: String) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn build_workers_leave_room_for_each_compiler() {
+        assert_eq!(build_workers(12 * 1024 * 1024 * 1024, 16), 8);
+        assert_eq!(build_workers(64 * 1024 * 1024 * 1024, 16), 16);
+        assert_eq!(build_workers(1024 * 1024 * 1024, 8), 1);
+    }
 
     #[test]
     fn prune_leaves_folders_still_being_built() {
