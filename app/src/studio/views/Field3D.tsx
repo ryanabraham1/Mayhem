@@ -34,6 +34,7 @@ import type { Season } from "../../suite/core/seasons.ts";
 import { desktop } from "../../suite/native";
 import { useRobotRepo } from "../../suite/robotRepo";
 import { knownTag, tagTexture, type TagFamily } from "../../three/aprilTags.ts";
+import { robotSizeFor } from "./robotSize.ts";
 import {
   IN,
   assets,
@@ -140,7 +141,7 @@ function simpleField(season: Season, theme: Theme) {
 }
 
 /** A clean bumper box: alliance-coloured bumpers, a dark frame and a white arrow at the front. */
-function boxRobot(size: number) {
+function boxRobot([length, width]: [number, number]) {
   const g = new THREE.Group();
   const bumper = new THREE.MeshStandardMaterial({ color: "#2d56d6", roughness: 0.6 });
   const frame = new THREE.MeshStandardMaterial({ color: "#2b2e36", roughness: 0.55, metalness: 0.1 });
@@ -149,17 +150,17 @@ function boxRobot(size: number) {
     bt = 0.085,
     z0 = 0.02;
   for (const [x, y, lx, ly] of [
-    [0, size / 2 - bt / 2, size, bt],
-    [0, -size / 2 + bt / 2, size, bt],
-    [size / 2 - bt / 2, 0, bt, size - 2 * bt],
-    [-size / 2 + bt / 2, 0, bt, size - 2 * bt],
+    [0, width / 2 - bt / 2, length, bt],
+    [0, -width / 2 + bt / 2, length, bt],
+    [length / 2 - bt / 2, 0, bt, width - 2 * bt],
+    [-length / 2 + bt / 2, 0, bt, width - 2 * bt],
   ]) {
     const m = new THREE.Mesh(new THREE.BoxGeometry(lx, ly, bh), bumper);
     m.position.set(x, y, z0 + bh / 2);
     g.add(m);
   }
-  const inner = size - 2 * bt;
-  const body = new THREE.Mesh(new THREE.BoxGeometry(inner, inner, 0.16), frame);
+  const inner = Math.min(length, width) - 2 * bt;
+  const body = new THREE.Mesh(new THREE.BoxGeometry(length - 2 * bt, width - 2 * bt, 0.16), frame);
   body.position.z = z0 + 0.08 + 0.02;
   g.add(body);
   const arrow = new THREE.Shape();
@@ -867,7 +868,7 @@ export default function Field3D({ pane }: { pane: Pane }) {
         // robotModel(): child 0 holds the base, the rest are the articulated components.
         return { obj, components: obj.children.slice(1) };
       }
-      const b = boxRobot(Number(paneRef.current.options?.robotSize ?? 0.9));
+      const b = boxRobot(robotSizeFor(paneRef.current.options).size);
       return { obj: b.obj, components: [], bumper: b.bumper };
     };
     const segmentsFor = (key: string, color: string, width: number) => {
@@ -892,11 +893,26 @@ export default function Field3D({ pane }: { pane: Pane }) {
     };
     const logIds = new WeakMap<LogData, number>();
     let nextLogId = 0;
+    // The box robots are rebuilt when the pane's robot size changes.
+    let boxSize = "";
 
     const render = () => {
       frame = 0;
       const s = useStudio.getState();
       const p = paneRef.current;
+      const robotBox = robotSizeFor(p.options).size.join("x");
+      if (robotBox !== boxSize) {
+        // Each source picks its own model: only the box robots (the ones with bumpers) take the new size.
+        for (const [key, list] of robots)
+          if (list.some((r) => r.bumper)) {
+            for (const r of list) {
+              scene.remove(r.obj);
+              disposeOwned(r.obj);
+            }
+            robots.delete(key);
+          }
+        boxSize = robotBox;
+      }
       const log = s.log;
       const time = s.time;
       const seen = new Set<string>();
@@ -1011,7 +1027,7 @@ export default function Field3D({ pane }: { pane: Pane }) {
               seen.add(k);
               const states = moduleStates(log.valueAt(c.sig.id, time), c.sig.id);
               const order = (c.opts.order ?? SWERVE_ORDERS[0].id).split(",").map((x) => CORNERS[x.trim()] ?? [0, 0]);
-              const [hx, hy] = template?.modules ?? [Number(p.options?.robotSize ?? 0.9) / 2 - 0.15, Number(p.options?.robotSize ?? 0.9) / 2 - 0.15];
+              const [hx, hy] = template?.modules ?? robotSizeFor(p.options).size.map((m) => m / 2 - 0.15);
               const pts: number[] = [];
               const v = new THREE.Vector3();
               const push = (rm: THREE.Matrix4, x: number, y: number) => {
@@ -1026,10 +1042,16 @@ export default function Field3D({ pane }: { pane: Pane }) {
                     speed = -speed;
                     angle += Math.PI;
                   }
-                  if (speed < 0.05) return;
-                  const len = 36 * IN * speed;
                   const [cx, cy] = [order[i][0] * hx, order[i][1] * hy];
                   const [dx, dy] = [Math.cos(angle), Math.sin(angle)];
+                  if (st.angleOnly) {
+                    // A module position: the wheel's direction, no speed arrow.
+                    push(rm, cx - dx * 0.1, cy - dy * 0.1);
+                    push(rm, cx + dx * 0.1, cy + dy * 0.1);
+                    return;
+                  }
+                  if (speed < 0.05) return;
+                  const len = 36 * IN * speed;
                   const [fx, fy] = [cx + dx * len, cy + dy * len];
                   const back = (s: number) => [fx - dx * 0.1 - dy * 0.1 * s, fy - dy * 0.1 + dx * 0.1 * s] as const;
                   push(rm, cx, cy);
