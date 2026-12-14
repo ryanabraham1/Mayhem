@@ -6,9 +6,10 @@ import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment
 import { sampleAt, track3D, type Track3D } from "./sim3d.ts";
 import { invoke, nativeRead } from "../native";
 import { DEFAULT_SEASON, type Season } from "../core/seasons.ts";
+import type { Shaded, WeldPart } from "../core/weld.ts";
 
 /** Robot and field models from AdvantageScope's asset folders (the team's CAD robot, the season field). */
-interface Asset {
+export interface Asset {
   kind: "robot" | "field";
   name: string;
   dir: string;
@@ -18,7 +19,7 @@ interface Asset {
 
 const loader = new GLTFLoader();
 const models = new Map<string, Promise<THREE.Group>>();
-function model(path: string) {
+export function model(path: string) {
   if (!models.has(path)) {
     const loading = invoke<ArrayBuffer | number[]>("ascope_model", { path })
       .then((raw) => (raw instanceof ArrayBuffer ? raw : Uint8Array.from(raw).buffer))
@@ -29,8 +30,76 @@ function model(path: string) {
   }
   return models.get(path)!;
 }
+/** Field models are welded on this grid (metres): every part bigger than this keeps its shape. */
+const FIELD_GRID = 0.005;
+const light = new Map<string, Promise<THREE.Group>>();
+/**
+ * A season field model, light enough to draw at sim rate on any computer: welded on a 5 mm grid
+ * in a worker (the 2026 field: 4.3M triangles in 2,967 meshes becomes 0.76M in one mesh per
+ * material) with its sharp edges kept. Parts whose names match `hide` are left out. The full
+ * model is not kept once this is made.
+ */
+export function fieldModel(path: string, hide?: RegExp) {
+  const key = `${path}|${hide ?? ""}`;
+  if (!light.has(key)) {
+    const making = model(path).then(async (heavy) => {
+      heavy.updateMatrixWorld(true);
+      const groups = new Map<THREE.Material, WeldPart[]>();
+      const v = new THREE.Vector3();
+      const walk = (o: THREE.Object3D) => {
+        if (hide?.test(o.name)) return;
+        if (o instanceof THREE.Mesh && !Array.isArray(o.material)) {
+          const pos = (o.geometry as THREE.BufferGeometry).getAttribute("position");
+          const positions = new Float32Array(pos.count * 3);
+          for (let i = 0; i < pos.count; i++) v.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld).toArray(positions, 3 * i);
+          const index = (o.geometry as THREE.BufferGeometry).index?.array;
+          const parts = groups.get(o.material) ?? [];
+          parts.push({ positions, index: index ? Uint32Array.from(index) : undefined });
+          groups.set(o.material, parts);
+        }
+        o.children.forEach(walk);
+      };
+      walk(heavy);
+      const materials = [...groups.keys()];
+      const parts = [...groups.values()];
+      const worker = new Worker(new URL("./weld.worker.ts", import.meta.url), { type: "module" });
+      const shaded = await new Promise<Shaded[]>((done, fail) => {
+        worker.onmessage = (e: MessageEvent<Shaded[]>) => done(e.data);
+        worker.onerror = (e) => fail(new Error(`Could not prepare the field model: ${e.message}`));
+        worker.postMessage({ groups: parts, grid: FIELD_GRID }, { transfer: parts.flat().flatMap((p) => [p.positions.buffer, ...(p.index ? [p.index.buffer] : [])]) });
+      }).finally(() => worker.terminate());
+      const root = new THREE.Group();
+      shaded.forEach((s, i) => {
+        const geometry = new THREE.BufferGeometry();
+        geometry.setAttribute("position", new THREE.BufferAttribute(s.positions, 3));
+        geometry.setAttribute("normal", new THREE.BufferAttribute(s.normals, 3));
+        geometry.setIndex(new THREE.BufferAttribute(s.index, 1));
+        const material = materials[i].clone();
+        // Welding keeps one face of each thin sheet: draw it from both sides.
+        material.side = THREE.DoubleSide;
+        const mesh = new THREE.Mesh(geometry, material);
+        mesh.name = materials[i].name;
+        root.add(mesh);
+      });
+      matte(root, true);
+      models.delete(path);
+      return root;
+    });
+    making.catch(() => light.get(key) === making && light.delete(key));
+    light.set(key, making);
+  }
+  return light.get(key)!;
+}
+
+/** The field model's parts to leave out: its game pieces when the sim logs every piece, and any staged by name. */
+export function hidden(season: Season, staged: string[] = []) {
+  const escape = (n: string) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const parts = [...(season.simLogsPieces ? [season.gamePiece.source] : []), ...(staged.length ? [`^(?:${staged.map(escape).join("|")})$`] : [])];
+  return parts.length ? new RegExp(parts.join("|"), "i") : undefined;
+}
+
 let assetList: Promise<Asset[]> | undefined;
-const assets = () => {
+export const assets = () => {
   if (!assetList) {
     const loading = invoke<Asset[]>("ascope_assets", {});
     loading.catch(() => assetList === loading && (assetList = undefined));
@@ -39,14 +108,41 @@ const assets = () => {
   return assetList;
 };
 
+const fetching = new Map<string, Promise<unknown>>();
+/**
+ * The season's field model: AdvantageScope's copy on this computer, or else the same asset from
+ * AdvantageScope's asset release (downloaded once; Mayhem keeps it). `onFetch` hears when it has
+ * to download.
+ */
+export async function seasonField(season: Season, onFetch?: () => void): Promise<{ field: Asset; list: Asset[] }> {
+  const find = (list: Asset[]) => list.find((a) => a.kind === "field" && season.advantageScopeField.test(a.name));
+  let list = await assets();
+  let field = find(list);
+  if (!field) {
+    onFetch?.();
+    const name = season.advantageScopeAsset;
+    if (!fetching.has(name)) {
+      const loading = invoke("ascope_fetch_field", { name });
+      loading.catch(() => fetching.get(name) === loading && fetching.delete(name));
+      fetching.set(name, loading);
+    }
+    await fetching.get(name);
+    assetList = undefined;
+    list = await assets();
+    field = find(list);
+  }
+  if (!field) throw new Error(`The ${season.year} field model (${season.advantageScopeAsset}) could not be found or downloaded.`);
+  return { field, list };
+}
+
 export async function loadTrack3D(path: string) {
   return track3D(await nativeRead(path));
 }
 
-const IN = 0.0254;
+export const IN = 0.0254;
 const axis = (a: string) => (a === "x" ? new THREE.Vector3(1, 0, 0) : a === "y" ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(0, 0, 1));
 /** AdvantageScope's `rotations` list (applied in order) as one quaternion. */
-const rotations = (list: { axis: string; degrees: number }[] | undefined) =>
+export const rotations = (list: { axis: string; degrees: number }[] | undefined) =>
   (list ?? []).reduce((q, r) => new THREE.Quaternion().setFromAxisAngle(axis(r.axis), (r.degrees * Math.PI) / 180).multiply(q), new THREE.Quaternion());
 
 /**
@@ -55,7 +151,7 @@ const rotations = (list: { axis: string; degrees: number }[] | undefined) =>
  * (the carpet) so robots stand out. The field's staged game pieces are hidden: the simulation logs
  * every piece itself (Sim/Fuel), where it really is.
  */
-function matte(root: THREE.Object3D, field: boolean, hide?: RegExp) {
+export function matte(root: THREE.Object3D, field: boolean, hide?: RegExp) {
   const seen = new Set<THREE.Material>();
   const hsl = { h: 0, s: 0, l: 0 };
   root.traverse((o) => {
@@ -83,7 +179,7 @@ interface PieceMesh {
  * The season's game piece from the field asset (AdvantageScope's model_N.glb for each entry in
  * `gamePieces`; Fuel in 2026, Algae or Coral in 2025), or a plain ball when the field has none.
  */
-async function pieceModel(field: Asset | undefined, name: RegExp): Promise<{ parts: { geometry: THREE.BufferGeometry; material: THREE.Material }[]; base: THREE.Matrix4 }> {
+export async function pieceModel(field: Asset | undefined, name: RegExp): Promise<{ parts: { geometry: THREE.BufferGeometry; material: THREE.Material }[]; base: THREE.Matrix4 }> {
   const config = field ? JSON.parse(field.config) : {};
   const index = Math.max(0, (config.gamePieces ?? []).findIndex((g: { name?: string }) => name.test(g.name ?? "")));
   const piece = config.gamePieces?.[index];
@@ -106,7 +202,7 @@ async function pieceModel(field: Asset | undefined, name: RegExp): Promise<{ par
   return { parts: [{ geometry: new THREE.SphereGeometry(0.075, 16, 12), material: new THREE.MeshStandardMaterial({ color: 0xf2a20e, roughness: 0.8 }) }], base: new THREE.Matrix4() };
 }
 
-function pieceMesh(shape: Awaited<ReturnType<typeof pieceModel>>, capacity: number): PieceMesh {
+export function pieceMesh(shape: Awaited<ReturnType<typeof pieceModel>>, capacity: number): PieceMesh {
   const meshes = shape.parts.map((p) => {
     const m = new THREE.InstancedMesh(p.geometry, p.material, Math.max(1, capacity));
     m.count = 0;
@@ -133,7 +229,7 @@ interface Rig {
 }
 
 /** A robot (base plus articulated components) from an AdvantageScope robot asset. */
-async function robotModel(asset: Asset) {
+export async function robotModel(asset: Asset) {
   const config = JSON.parse(asset.config);
   const root = new THREE.Group();
   const holder = new THREE.Group();
@@ -355,32 +451,30 @@ export function Replay3D({
 
     (async () => {
       try {
-        const list = await assets();
-        const field = list.find((a) => a.kind === "field" && season.advantageScopeField.test(a.name)) ?? list.find((a) => a.kind === "field" && !/FTC/.test(a.name));
+        const [{ field, list }, before, after] = await Promise.all([
+          seasonField(season, () => !cancelled && setStatus(`Downloading the ${season.year} field model…`)),
+          logs.before ? loadTrack3D(logs.before) : undefined,
+          logs.after ? loadTrack3D(logs.after) : undefined,
+        ]);
+        if (cancelled) return;
         const robot = list.find((a) => a.kind === "robot" && a.dir.includes("userAssets")) ?? list.find((a) => a.kind === "robot");
-        if (!field || !robot) throw new Error("Install AdvantageScope and add the team's robot model (tools/sim/cad-to-advantagescope.py) to see 3D replays.");
+        if (!robot) throw new Error("Add the team's robot model to AdvantageScope (tools/sim/cad-to-advantagescope.py) to see 3D replays.");
+        if (!before && !after) throw new Error("These runs did not log a 3D robot pose (/RealOutputs/Sim/RobotPose).");
         const fieldConfig = JSON.parse(field.config);
         const offset = new THREE.Vector2(((fieldConfig.widthInches ?? (season.field.length / IN)) * IN) / 2, ((fieldConfig.heightInches ?? (season.field.width / IN)) * IN) / 2);
         state.current!.offset = offset;
-        const fieldModel = (await model(`${field.dir}/model.glb`)).clone(true);
-        fieldModel.applyQuaternion(rotations(fieldConfig.rotations));
-        if (Array.isArray(fieldConfig.position)) fieldModel.position.set(...(fieldConfig.position as [number, number, number]));
-        matte(fieldModel, true, season.simLogsPieces ? season.gamePiece : undefined);
-        scene.add(fieldModel);
-        refresh();
-        const [before, after] = await Promise.all([logs.before ? loadTrack3D(logs.before) : undefined, logs.after ? loadTrack3D(logs.after) : undefined]);
-        if (cancelled) return;
-        if (!before && !after) throw new Error("These runs did not log a 3D robot pose (/RealOutputs/Sim/RobotPose).");
-        state.current!.tracks = { before, after };
-        const shape = await pieceModel(field, season.gamePiece);
         // 2025 runs that log every coral's pose (Sim/Coral) draw coral and algae as they really sit.
         const posedRun = (track?: Track3D) => season.year === 2025 && !!track?.coral.length;
         const posed = posedRun(before) || posedRun(after) ? { coral: await pieceModel(field, /coral/i), algae: await pieceModel(field, /algae/i) } : undefined;
-        // Those runs log every piece themselves, so the field's staged ones would be drawn twice.
-        if (posed) {
-          const staged = new Set(((fieldConfig.gamePieces ?? []) as { stagedObjects?: string[] }[]).flatMap((g) => g.stagedObjects ?? []).map((n) => THREE.PropertyBinding.sanitizeNodeName(n)));
-          fieldModel.traverse((o) => void (staged.has(o.name) && (o.visible = false)));
-        }
+        // Pieces the run logs itself are left out of the field model, or they would be drawn twice.
+        const staged = posed ? ((fieldConfig.gamePieces ?? []) as { stagedObjects?: string[] }[]).flatMap((g) => g.stagedObjects ?? []).map((n) => THREE.PropertyBinding.sanitizeNodeName(n)) : [];
+        const fieldRoot = (await fieldModel(`${field.dir}/model.glb`, hidden(season, staged))).clone();
+        fieldRoot.applyQuaternion(rotations(fieldConfig.rotations));
+        if (Array.isArray(fieldConfig.position)) fieldRoot.position.set(...(fieldConfig.position as [number, number, number]));
+        scene.add(fieldRoot);
+        refresh();
+        state.current!.tracks = { before, after };
+        const shape = await pieceModel(field, season.gamePiece);
         for (const [side, track] of [["before", before], ["after", after]] as const) {
           if (!track) continue;
           const rig = await buildRig(robot, shape, track, posedRun(track) ? posed : undefined);

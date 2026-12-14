@@ -32,6 +32,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <iostream>
 #include <map>
@@ -120,7 +121,15 @@ wpi::json NtJson(const nt::Value& v) {
   if (v.IsFloatArray()) return std::vector<float>(v.GetFloatArray().begin(), v.GetFloatArray().end());
   if (v.IsIntegerArray()) return std::vector<int64_t>(v.GetIntegerArray().begin(), v.GetIntegerArray().end());
   if (v.IsStringArray()) return std::vector<std::string>(v.GetStringArray().begin(), v.GetStringArray().end());
-  if (v.IsRaw()) return wpi::json{{"bytes", v.GetRaw().size()}};
+  if (v.IsRaw()) {
+    // Structs (Pose3d, Translation3d, their arrays) are packed little-endian doubles: the live
+    // sim's 3D view reads them as numbers. Anything else is only its size.
+    const auto raw = v.GetRaw();
+    if (raw.empty() || raw.size() % 8 != 0) return wpi::json{{"bytes", raw.size()}};
+    std::vector<double> doubles(raw.size() / 8);
+    std::memcpy(doubles.data(), raw.data(), raw.size());
+    return wpi::json{{"doubles", doubles}};
+  }
   return nullptr;
 }
 

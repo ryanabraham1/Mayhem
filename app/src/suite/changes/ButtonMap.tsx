@@ -1,39 +1,13 @@
 import type { MachineManifest } from "../core/machines.ts";
 import type { Outcome, Track } from "../core/review/scenarios.ts";
 import type { ScenarioResult } from "../core/review/simproof.ts";
+import { buttonPurposes } from "../core/review/livesim.ts";
 import { Badge } from "../ui";
 
 /** The probe presses at 1 s; a hold lasts 2 s. Lanes show 0.5 s before the press to the end. */
 const PRESS = 1;
 const FROM = 0.5;
 
-/** Driver input names start with the button: "A held (shoot)", "Left trigger held (outtake)". */
-const SPOKEN: [RegExp, string][] = [
-  [/^left trigger/i, "LT"],
-  [/^right trigger/i, "RT"],
-  [/^left bumper/i, "LB"],
-  [/^right bumper/i, "RB"],
-  [/^(d-?pad|pov) up/i, "Up"],
-  [/^(d-?pad|pov) down/i, "Down"],
-  [/^(d-?pad|pov) left/i, "Left"],
-  [/^(d-?pad|pov) right/i, "Right"],
-  [/^([ABXY])\b/, "$1"],
-];
-function purposes(machines: MachineManifest[]) {
-  const out = new Map<string, string[]>();
-  for (const m of machines)
-    for (const i of m.inputs)
-      if (i.category === "operator")
-        for (const [re, button] of SPOKEN) {
-          const hit = re.exec(i.name);
-          if (!hit) continue;
-          const key = button.replace("$1", hit[1] ?? "");
-          const what = /\(([^)]+)\)/.exec(i.name)?.[1] ?? i.name;
-          out.set(key, [...new Set([...(out.get(key) ?? []), what])]);
-          break;
-        }
-  return out;
-}
 
 const FACE: Record<string, string> = { A: "is-a", B: "is-b", X: "is-x", Y: "is-y" };
 const IDLE = /^(OFF|STOWED|PARKED|IDLE|NORMAL|NONE|DISABLED)$/i;
@@ -142,7 +116,7 @@ export function backgroundOf(results: ScenarioResult[]) {
 export function ButtonMap({ results, machines }: { results: ScenarioResult[]; machines: MachineManifest[] }) {
   const stateNames = new Map(machines.flatMap((m) => m.states.map((s) => [s.id, s.name] as const)));
   const nameOf = (v: string) => stateNames.get(v) ?? v.replace(/_/g, " ").toLowerCase().replace(/^./, (c) => c.toUpperCase());
-  const what = purposes(machines);
+  const what = buttonPurposes(machines);
   const buttons = [...new Set(results.map((r) => r.scenario.id.replace(/^(tap|hold)-/, "")))];
   const doesSomething = backgroundOf(results);
   const rows = buttons.map((button) => {

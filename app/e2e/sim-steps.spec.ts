@@ -27,6 +27,7 @@ test("runs a team scenario with operator, wait-until, match time and logged-valu
   await page.goto("/");
   await page.getByRole("button", { name: "Simulation", exact: true }).click();
   await page.getByRole("button", { name: "Choose robot code folder" }).first().click();
+  await page.getByRole("button", { name: "Scenarios", exact: true }).click();
   await page.getByRole("button", { name: "Run simulation" }).click();
   await expect(page.getByRole("button", { name: "Run again" })).toBeVisible({ timeout: 60_000 });
   await page.getByRole("button", { name: /^Team scenarios/ }).click();
