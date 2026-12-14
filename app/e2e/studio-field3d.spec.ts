@@ -197,7 +197,8 @@ test("moves freely around the 3D field: W A S D fly, Q and E go down and up, and
   await expect(view).toBeVisible();
   await pane.getByRole("status", { name: "3D field notes" }).getByRole("button", { name: "Hide note" }).click();
   await page.waitForTimeout(500);
-  const sees = async () => JSON.stringify(await colours(page, view));
+  // The whole picture, so any change shows (colour counts miss turning toward plain floor or sky).
+  const sees = async () => (await view.screenshot()).toString("base64");
 
   // Fly forward, across the field: the view changes and keeps the change.
   const start = await sees();
@@ -218,8 +219,19 @@ test("moves freely around the 3D field: W A S D fly, Q and E go down and up, and
     await expect.poll(sees).not.toBe(before);
   }
 
-  // Scrolling in never stops at a point: it keeps carrying the camera forward.
+  // I/J/K/L look around from where the camera is: the picture changes, the camera stays put.
   const at = async () => (await view.getAttribute("data-camera"))!.split(",").map(Number);
+  const aim = async () => (await view.getAttribute("data-target"))!;
+  for (const key of ["j", "i", "l", "k"]) {
+    const [before, from] = [await aim(), await at()];
+    await page.keyboard.down(key);
+    await page.waitForTimeout(400);
+    await page.keyboard.up(key);
+    await expect.poll(aim, { message: `look key ${key}` }).not.toBe(before);
+    expect(await at()).toEqual(from);
+  }
+
+  // Scrolling in never stops at a point: it keeps carrying the camera forward.
   const box = (await view.boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   for (let i = 0; i < 40; i++) await page.mouse.wheel(0, -400);
@@ -228,4 +240,14 @@ test("moves freely around the 3D field: W A S D fly, Q and E go down and up, and
   for (let i = 0; i < 20; i++) await page.mouse.wheel(0, -400);
   await expect.poll(async () => Math.hypot(...(await at()).map((v, i) => v - deep[i]))).toBeGreaterThan(0.5);
   await page.screenshot({ path: test.info().outputPath("free-camera.png") });
+
+  // The camera stays where it was left: switching dashboards and back keeps the view.
+  await page.waitForTimeout(600);
+  const left = await at();
+  await page.getByRole("button", { name: "New dashboard" }).click();
+  await page.getByRole("tab", { name: /^Main/ }).click();
+  await expect.poll(async () => (await pane.getByLabel(/^3D field view/).getAttribute("data-camera")) ?? "").toBe(left.map((v) => v.toFixed(2)).join(","));
+  // Choosing the Field preset goes back to the framed field.
+  await pane.getByRole("button", { name: "Field", exact: true }).click();
+  await expect.poll(async () => (await pane.getByLabel(/^3D field view/).getAttribute("data-camera")) ?? "").not.toBe(left.map((v) => v.toFixed(2)).join(","));
 });

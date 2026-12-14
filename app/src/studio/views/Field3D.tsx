@@ -399,7 +399,7 @@ export default function Field3D({ pane }: { pane: Pane }) {
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
     renderer.toneMapping = THREE.NeutralToneMapping;
-    renderer.domElement.setAttribute("aria-label", "3D field view. Drag to turn, right-drag to move, scroll to zoom, W A S D to fly, Q and E down and up, Shift to go faster.");
+    renderer.domElement.setAttribute("aria-label", "3D field view. Drag to turn, right-drag to move, scroll to zoom, W A S D to fly, Q and E down and up, I J K L to look around, Shift to go faster.");
     renderer.domElement.setAttribute("role", "img");
     // Focusable, so the keys fly the camera while the view has focus (a click gives it focus).
     renderer.domElement.tabIndex = 0;
@@ -502,6 +502,11 @@ export default function Field3D({ pane }: { pane: Pane }) {
       return at >= 0 ? at : 1;
     };
     const setCamera = (m: CameraMode, animate: boolean) => {
+      if (animate && paneRef.current.options?.view !== undefined)
+        useStudio.getState().updatePane(paneRef.current.id, (p) => {
+          const { view: _forget, ...options } = p.options ?? {};
+          return { ...p, options };
+        });
       following = undefined;
       moved = false;
       wantFollow = m === "follow";
@@ -526,7 +531,8 @@ export default function Field3D({ pane }: { pane: Pane }) {
     // The camera and the point it turns around move together, so dragging still turns from where you are.
     const held = new Set<string>();
     let shiftHeld = false;
-    const FLY_KEYS = new Set(["KeyW", "KeyA", "KeyS", "KeyD", "KeyQ", "KeyE"]);
+    // I/K look up and down, J/L turn left and right (AdvantageScope's keys).
+    const FLY_KEYS = new Set(["KeyW", "KeyA", "KeyS", "KeyD", "KeyQ", "KeyE", "KeyI", "KeyJ", "KeyK", "KeyL"]);
     let flyLast = 0;
     const flyStart = () => {
       framed = false;
@@ -554,7 +560,10 @@ export default function Field3D({ pane }: { pane: Pane }) {
     };
     const keyUp = (e: KeyboardEvent) => {
       shiftHeld = e.shiftKey;
-      if (held.delete(e.code)) e.preventDefault();
+      if (held.delete(e.code)) {
+        e.preventDefault();
+        if (!held.size) saveView();
+      }
     };
     const keyClear = () => held.clear();
     const canvas = renderer.domElement;
@@ -565,6 +574,7 @@ export default function Field3D({ pane }: { pane: Pane }) {
     canvas.addEventListener("pointerenter", () => (hovering = true));
     canvas.addEventListener("pointerleave", () => (hovering = false));
     const flyStep = new THREE.Vector3();
+    const look = new THREE.Vector3();
     const forward = new THREE.Vector3();
     const side = new THREE.Vector3();
     /** Moves the camera for the keys held since the last frame; true while any are held. */
@@ -591,10 +601,35 @@ export default function Field3D({ pane }: { pane: Pane }) {
         camera.position.add(flyStep);
         controls.target.add(flyStep);
       }
+      // Look around from where the camera is: the point it turns around moves, the camera stays.
+      const turn = 2.5 * dt;
+      const yaw = (held.has("KeyJ") ? turn : 0) - (held.has("KeyL") ? turn : 0);
+      const pitch = (held.has("KeyI") ? turn : 0) - (held.has("KeyK") ? turn : 0);
+      if (yaw || pitch) {
+        look.subVectors(controls.target, camera.position);
+        if (yaw) look.applyAxisAngle(camera.up, yaw);
+        if (pitch) {
+          const tilted = look.clone().applyAxisAngle(side.crossVectors(look, camera.up).normalize(), pitch);
+          // Not straight up or down, where turning has no meaning.
+          if (Math.abs(tilted.clone().normalize().z) < 0.97) look.copy(tilted);
+        }
+        controls.target.addVectors(camera.position, look);
+      }
       return true;
     };
+    // Where the person left the field camera is kept with the pane (AdvantageScope keeps it with the tab).
+    let saveTimer = 0;
+    const saveView = () => {
+      window.clearTimeout(saveTimer);
+      saveTimer = window.setTimeout(() => {
+        if (disposed || modeRef.current !== "orbit" || !moved) return;
+        const view = [...camera.position.toArray(), ...controls.target.toArray()].map((v) => Math.round(v * 1000) / 1000).join(",");
+        if (paneRef.current.options?.view === view) return;
+        useStudio.getState().updatePane(paneRef.current.id, (p) => ({ ...p, options: { ...p.options, view } }));
+      }, 400);
+    };
+    controls.addEventListener("end", saveView);
     // Zooming in close to the point the camera turns around carries it forward, so scrolling keeps going.
-    const look = new THREE.Vector3();
     canvas.addEventListener(
       "wheel",
       (e) => {
@@ -606,6 +641,7 @@ export default function Field3D({ pane }: { pane: Pane }) {
         framed = false;
         moved = true;
         schedule();
+        saveView();
       },
       { passive: true },
     );
@@ -1160,8 +1196,12 @@ export default function Field3D({ pane }: { pane: Pane }) {
       }
       if (fly(shiftHeld)) schedule();
       if (controls.update()) schedule();
-      // Where the camera is (field metres), for tests and agents reading the page.
+      // Where the camera is and the point it looks at (field metres), for tests and agents reading the page.
       renderer.domElement.dataset.camera = camera.position
+        .toArray()
+        .map((v) => v.toFixed(2))
+        .join(",");
+      renderer.domElement.dataset.target = controls.target
         .toArray()
         .map((v) => v.toFixed(2))
         .join(",");
@@ -1191,6 +1231,17 @@ export default function Field3D({ pane }: { pane: Pane }) {
     showSimple();
     resize();
     setCamera(modeRef.current, false);
+    // Back where the person left it, if they moved the field camera before.
+    const saved = String(paneRef.current.options?.view ?? "")
+      .split(",")
+      .map(Number);
+    if (modeRef.current === "orbit" && saved.length === 6 && saved.every(Number.isFinite)) {
+      camera.position.set(saved[0], saved[1], saved[2]);
+      controls.target.set(saved[3], saved[4], saved[5]);
+      framed = false;
+      moved = true;
+      controls.update();
+    }
 
     (async () => {
       let list: Asset[] = [];
@@ -1282,6 +1333,7 @@ export default function Field3D({ pane }: { pane: Pane }) {
       handle.current = undefined;
       cancelAnimationFrame(frame);
       ro.disconnect();
+      window.clearTimeout(saveTimer);
       window.removeEventListener("keydown", keyDown, true);
       window.removeEventListener("keyup", keyUp, true);
       window.removeEventListener("blur", keyClear);
