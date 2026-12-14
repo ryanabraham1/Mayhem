@@ -105,8 +105,66 @@ function mapDashboard(w: Workspace, id: string, f: (d: Dashboard) => Dashboard):
   return { ...w, dashboards: w.dashboards.map((d) => (d.id === id ? f(d) : d)) };
 }
 
+/**
+ * Pane options that change how a pane is looked at, not what the dashboard holds, so a locked dashboard still
+ * takes them: a graph's y zoom, a video's file and sync, a field's camera.
+ */
+export const VIEW_OPTIONS: ReadonlySet<string> = new Set(["leftMin", "leftMax", "rightMin", "rightMax", "video", "youtube", "offset", "locked", "camera", "station", "fixedCamera", "fov", "follow"]);
+
+/** Key order and absent-vs-undefined do not count as changes. */
+function canonical(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (!value || typeof value !== "object") return value;
+  const out: Record<string, unknown> = {};
+  for (const k of Object.keys(value).sort()) {
+    const v = (value as Record<string, unknown>)[k];
+    if (v !== undefined) out[k] = canonical(v);
+  }
+  return out;
+}
+
+/** What a lock protects: the tiling and every pane's kind, title, signals and settings, minus view settings
+ * (`VIEW_OPTIONS`, and whether a signal is hidden). Name, color, folder and the lock itself are not content. */
+function lockedContent(d: Dashboard): string {
+  const panes = Object.fromEntries(
+    Object.entries(d.panes).map(([id, p]) => [
+      id,
+      {
+        ...p,
+        options: Object.fromEntries(Object.entries(p.options ?? {}).filter(([k]) => !VIEW_OPTIONS.has(k))),
+        signals: p.signals.map(({ hidden: _hidden, ...rest }) => rest),
+      },
+    ]),
+  );
+  return JSON.stringify(canonical({ root: d.root, panes }));
+}
+
+/** Whether a lock refuses changing `before` into `after`: a locked dashboard that stays locked keeps its content. */
+export function lockRefuses(before: Dashboard, after: Dashboard): boolean {
+  return !!before.locked && !!after.locked && after !== before && lockedContent(before) !== lockedContent(after);
+}
+
+/** Applies `f` to one dashboard, unless the dashboard is locked and `f` changes its content (see `lockRefuses`). */
+export function editDashboard(w: Workspace, id: string, f: (d: Dashboard) => Dashboard): { workspace: Workspace; refused: boolean } {
+  const d = w.dashboards.find((x) => x.id === id);
+  if (!d) return { workspace: w, refused: false };
+  const next = f(d);
+  if (lockRefuses(d, next)) return { workspace: w, refused: true };
+  return { workspace: next === d ? w : mapDashboard(w, id, () => next), refused: false };
+}
+
 export function updateDashboard(w: Workspace, id: string, f: (d: Dashboard) => Dashboard): Workspace {
-  return mapDashboard(w, id, (d) => (d.locked ? d : f(d)));
+  return editDashboard(w, id, f).workspace;
+}
+
+/** A copy of a dashboard under a new id, with new pane ids so the copy's panes (pop-outs, focus, agents'
+ * references) are its own. Unlocked, so the copy can be changed. */
+export function duplicateDashboard(d: Dashboard, name = `${d.name} copy`): Dashboard {
+  const ids = new Map(Object.keys(d.panes).map((id) => [id, newId("pane")]));
+  const retile = (t: Tile): Tile => (t.type === "pane" ? { type: "pane", pane: ids.get(t.pane) ?? t.pane } : { ...t, sizes: [...t.sizes], children: t.children.map(retile) });
+  const panes: Record<string, Pane> = {};
+  for (const [id, p] of Object.entries(d.panes)) panes[ids.get(id)!] = { ...structuredClone(p), id: ids.get(id)! };
+  return { ...structuredClone(d), id: newId("dash"), name, locked: false, root: d.root ? retile(d.root) : null, panes };
 }
 
 /** Pane ids in reading order. */

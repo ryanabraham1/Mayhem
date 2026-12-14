@@ -66,7 +66,7 @@ export function deleteDefinition(name: string) {
   const d = activeDashboard(st.workspace);
   if (!(d.computed ?? []).some((c) => c.name === name)) return false;
   if (d.locked) {
-    showToast(`“${d.name}” is locked, so it can't change.`);
+    showToast(`“${d.name}” is locked, so it can't change.`, undefined, true);
     return false;
   }
   st.changeDashboard((x) => ({ ...x, computed: (x.computed ?? []).filter((c) => c.name !== name) }));

@@ -42,7 +42,9 @@ export function consoleLines(log: LogData, sources: string[]): ConsoleLine[] {
     if (!texts) continue;
     for (let i = 0; i < texts.t.length; i++) {
       const value = texts.v[i];
-      if (!value || (i > 0 && value === texts.v[i - 1])) continue;
+      // Each logged message is a line, repeats included ("retrying" twice is two lines). Only the very same
+      // record written twice (same time, same text) shows once.
+      if (!value || (i > 0 && texts.t[i] === texts.t[i - 1] && value === texts.v[i - 1])) continue;
       let style: AnsiStyle = {};
       for (const raw of value.split("\n")) {
         const start = style;

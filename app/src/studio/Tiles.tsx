@@ -1,13 +1,14 @@
 import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
 import { CAMERAS, cameraOf } from "./views/cameraModes.ts";
 import { Activity, Box, Gamepad2, Info, Map as MapIcon, Maximize2, Minimize2, MoreHorizontal, ScatterChart, Sigma, Table2, Terminal, Video, Wrench, X, Move3d, Navigation2 } from "lucide-react";
-import { autoDashboard, PANE_KINDS, PANE_LABEL, type Dashboard, type Pane, type PaneKind, type Side, type Tile } from "./core/layout.ts";
+import { activeDashboard, autoDashboard, PANE_KINDS, PANE_LABEL, type Dashboard, type Pane, type PaneKind, type Side, type Tile } from "./core/layout.ts";
 import { useStudio } from "./store";
 import { SIGNAL_MIME } from "./EntryBrowser";
 import { droppedSignals } from "./EntryExtras";
 import { addSignalSmart, bestKind } from "./actions";
 import { openMenu, type MenuItem } from "./Menu";
 import { popOut } from "./popout";
+import { PaneErrorBoundary } from "./PaneErrorBoundary";
 import { MOD } from "./shortcuts";
 import { LineGraph } from "./views/LineGraph";
 import { Field2D, addFieldSource, field2dMenu } from "./views/Field2D";
@@ -102,7 +103,9 @@ function paneMenu(pane: Pane, maximize: () => void, maximized: boolean, rename: 
       label: "Pop out into a window",
       hint: `${MOD}+Shift+T`,
       run: () => {
-        const dash = s.workspace.dashboards.find((d) => d.panes[pane.id]);
+        // The dashboard on screen first: an older copy of a dashboard may share its pane ids.
+        const shown = activeDashboard(s.workspace);
+        const dash = shown.panes[pane.id] === pane ? shown : (s.workspace.dashboards.find((d) => d.panes[pane.id] === pane) ?? s.workspace.dashboards.find((d) => d.panes[pane.id]));
         if (dash) popOut(dash.id, pane.id, pane.title ?? PANE_LABEL[pane.kind]).catch((e) => useStudio.setState({ error: e instanceof Error ? e.message : String(e) }));
       },
     },
@@ -215,7 +218,9 @@ function PaneFrame({ pane, maximized, setMaximized, locked }: { pane: Pane; maxi
         </span>
       </header>
       <div className="st-pane-body">
-        <PaneBody pane={pane} />
+        <PaneErrorBoundary resetKey={pane.kind}>
+          <PaneBody pane={pane} />
+        </PaneErrorBoundary>
       </div>
       {drop && <div className={`st-drop is-${drop}`} />}
     </section>

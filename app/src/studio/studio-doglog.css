@@ -1,7 +1,7 @@
-/* DogLog Studio parity: toasts, computed entries, values at the cursor, alert markers on the timeline. */
+/* DogLog Studio parity: notices with an action, computed entries, values at the cursor, alert markers on the timeline. */
 
-.st-toast { position: fixed; left: 50%; bottom: 64px; transform: translateX(-50%); z-index: 60; display: flex; align-items: center; gap: 10px; max-width: min(520px, calc(100vw - 32px)); padding: 8px 8px 8px 14px; border-radius: 10px; border: 1px solid var(--mx-line-strong); background: var(--mx-surface); color: var(--mx-ink); box-shadow: var(--mx-shadow-float); font-size: 13px; }
-.st-toast > span { flex: 1; min-width: 0; }
+.st-notice.has-action { pointer-events: auto; padding: 6px 6px 6px 14px; }
+.st-notice > span { flex: 1; min-width: 0; }
 
 /* Values at the cursor in the signal list. */
 .st-entry-value { margin-left: auto; flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mx-mono); font-size: 11px; color: var(--mx-muted); font-variant-numeric: tabular-nums; }

@@ -1,59 +1,22 @@
-/** Undo, redo, closing and reopening dashboards as the person does them (keys, palette, tab menu), with a toast
+/** Undo, redo, closing and reopening dashboards as the person does them (keys, palette, tab menu), with a notice
  * that says what happened and offers to take it back. The history itself lives in the store. */
-import { useEffect } from "react";
-import { X } from "lucide-react";
-import { create } from "zustand";
 import { activeDashboard } from "./core/layout.ts";
-import { useStudio } from "./store";
-import "./studio-doglog.css";
-
-interface Toast {
-  id: number;
-  text: string;
-  action?: { label: string; run: () => void };
-}
-
-const useToast = create<{ toast: Toast | null }>(() => ({ toast: null }));
-let toastId = 0;
+import { useStudio, type NoticeAction } from "./store";
 
 /** Shows a short message at the bottom of Studio, with an optional button (Undo). */
-export function showToast(text: string, action?: Toast["action"]) {
-  useToast.setState({ toast: { id: ++toastId, text, ...(action ? { action } : {}) } });
+export function showToast(text: string, action?: NoticeAction, locked = false) {
+  useStudio.getState().notify(text, { action, locked });
 }
 
-export function ToastHost() {
-  const toast = useToast((s) => s.toast);
-  useEffect(() => {
-    if (!toast) return;
-    const timer = setTimeout(() => useToast.setState((s) => (s.toast?.id === toast.id ? { toast: null } : s)), 6000);
-    return () => clearTimeout(timer);
-  }, [toast]);
-  if (!toast) return null;
-  return (
-    <div className="st-toast" role="status" aria-label="Notice">
-      <span>{toast.text}</span>
-      {toast.action && (
-        <button
-          className="st-btn st-btn-sm"
-          onClick={() => {
-            useToast.setState({ toast: null });
-            toast.action!.run();
-          }}
-        >
-          {toast.action.label}
-        </button>
-      )}
-      <button className="st-icon-btn" aria-label="Dismiss" onClick={() => useToast.setState({ toast: null })}>
-        <X size={13} />
-      </button>
-    </div>
-  );
+function unlock(id: string) {
+  const st = useStudio.getState();
+  st.setWorkspace({ ...st.workspace, dashboards: st.workspace.dashboards.map((x) => (x.id === id ? { ...x, locked: false } : x)) });
 }
 
 const lockedNotice = () => {
   const st = useStudio.getState();
   const d = activeDashboard(st.workspace);
-  showToast(`“${d.name}” is locked, so it can't change.`, { label: "Unlock", run: () => st.setWorkspace({ ...st.workspace, dashboards: st.workspace.dashboards.map((x) => (x.id === d.id ? { ...x, locked: false } : x)) }) });
+  showToast(`“${d.name}” is locked, so it can't change.`, { label: "Unlock", run: () => unlock(d.id) }, true);
 };
 
 export function undoDashboard() {
