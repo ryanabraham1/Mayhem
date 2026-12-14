@@ -45,14 +45,18 @@ test.beforeAll(async () => {
   dist = mkdtempSync(join(tmpdir(), "studio-web-"));
   // The build ships the real season fields; the test serves a small fake in their place.
   fields = writeBundledFields(mkdtempSync(join(tmpdir(), "studio-web-fields-")));
-  execFileSync("npx", ["vite", "build", "--config", "vite.studio.config.ts", "--outDir", dist, "--logLevel", "error"], { stdio: "inherit" });
+  execFileSync(process.execPath, [join("node_modules", "vite", "bin", "vite.js"), "build", "--config", "vite.studio.config.ts", "--outDir", dist, "--logLevel", "error"], { stdio: "inherit" });
   server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://x");
     const signedIn = /(?:^|;\s*)team=1/.test(req.headers.cookie ?? "");
     const json = (status: number, body: unknown) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
     if (url.pathname === "/api/robot-logs") {
       if (!signedIn) return json(401, { error: "Team sign-in or a device token is required" });
-      return json(200, { logs: [{ sha256: SHA, name: "qual-12.wpilog", size: LOG.length, created_at: "2026-03-14T18:00:00Z", device: { name: "Robot" } }], next: null });
+      // qual-12 is filed in Week 2/Quals, which holds an older log too: the folder's own page (?folder=) has it.
+      const folders = [{ name: "Week 2/Quals", count: 2 }];
+      if (url.searchParams.get("folder") === "Week 2/Quals")
+        return json(200, { logs: [{ sha256: "e".repeat(64), name: "qual-3.wpilog", size: 12, created_at: "2026-03-13T18:00:00Z", folder: "Week 2/Quals" }], next: null, folders });
+      return json(200, { logs: [{ sha256: SHA, name: "qual-12.wpilog", size: LOG.length, created_at: "2026-03-14T18:00:00Z", device: { name: "Robot" }, folder: "Week 2/Quals" }], next: null, folders });
     }
     if (url.pathname === `/api/robot-logs/${SHA}/file`) return signedIn ? json(200, { url: `/blob/${SHA}`, name: "qual-12.wpilog" }) : json(401, { error: "Sign in" });
     if (url.pathname === `/blob/${SHA}`) return res.writeHead(200, { "content-type": "application/octet-stream" }).end(gzipSync(LOG));
@@ -121,6 +125,14 @@ test("web Studio opens logs by URL and from the team site's library, without the
   // Signed in: the team's logs list, and one opens with its id in the address bar.
   await context.addCookies([{ name: "team", value: "1", url: origin }]);
   await team.getByRole("button", { name: "Refresh team logs" }).click();
+  // Grouped by the site's folders; a folder's older logs load on request.
+  await expect(team.getByRole("button", { name: "Week 2, 2 logs" })).toBeVisible();
+  await expect(team.getByRole("button", { name: "Week 2/Quals, 2 logs" })).toHaveAttribute("aria-expanded", "true");
+  await team.getByRole("button", { name: "Show 1 older in this folder" }).click();
+  await expect(team.getByRole("button", { name: /qual-3\.wpilog/ })).toBeVisible();
+  await team.getByRole("button", { name: "Week 2, 2 logs" }).click();
+  await expect(team.getByRole("button", { name: /qual-12\.wpilog/ })).toHaveCount(0);
+  await team.getByRole("button", { name: "Week 2, 2 logs" }).click();
   await team.getByRole("button", { name: /qual-12\.wpilog/ }).click();
   await expect(page.getByLabel("Library").getByText("qual-12.wpilog").first()).toBeVisible();
   await expect(page.getByText("This dashboard is empty")).toBeVisible();

@@ -17,7 +17,8 @@ import {
 import { desktop } from "../native";
 import { robotAddresses, useLive, useRobot } from "../robot";
 import { useLogLibrary } from "../logLibrary";
-import { syncDefaults, teamSite, type UploadDetail } from "../logSync";
+import { syncDefaults, teamSite, type LogSync, type UploadDetail } from "../logSync";
+import { normalizeFolder } from "../logFolders";
 import { SignalsEditor } from "../SignalsEditor";
 import { RobotNow } from "./RobotNow";
 import { RobotValues } from "./RobotValues";
@@ -351,6 +352,44 @@ function Group({ label, hint, children }: { label: string; hint?: ReactNode; chi
   );
 }
 
+/** The team folder new uploads go into; the website files a recording there unless someone already filed it. */
+function UploadFolderField({ sync }: { sync: LogSync }) {
+  const [draft, setDraft] = useState(sync.config.uploadFolder);
+  const [problem, setProblem] = useState("");
+  const save = () => {
+    try {
+      const folder = normalizeFolder(draft) ?? "";
+      setDraft(folder);
+      setProblem("");
+      if (folder !== sync.config.uploadFolder) sync.update({ uploadFolder: folder });
+    } catch (e) {
+      setProblem(e instanceof Error ? e.message : String(e));
+    }
+  };
+  return (
+    <Field
+      label="Upload folder"
+      hint={problem || "New uploads go into this team folder. Leave it empty to upload unfiled. Use / for a folder inside another."}
+    >
+      <input
+        aria-label="Upload folder"
+        aria-invalid={!!problem}
+        placeholder="None (e.g. Week 2/Quals)"
+        list="mx-upload-folders"
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={save}
+        onKeyDown={(e) => e.key === "Enter" && save()}
+      />
+      <datalist id="mx-upload-folders">
+        {sync.cloud.folders.map((f) => (
+          <option key={f.name} value={f.name} />
+        ))}
+      </datalist>
+    </Field>
+  );
+}
+
 function UploadPanel() {
   const { sync, logs } = useLogLibrary();
   const c = sync.config;
@@ -394,6 +433,7 @@ function UploadPanel() {
           ]}
         />
       </Group>
+      <UploadFolderField sync={sync} />
       <NumberField
         label="Largest upload"
         unit="MB"

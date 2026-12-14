@@ -114,6 +114,19 @@ describe("desktop bridge", () => {
     await expect(handle("upload_team_log", { path: saved, site, name: "match1.wpilog", expectedHash: hash, maxBytes: 10 })).rejects.toThrow(/upload limit/);
     const page = await handle("list_team_logs", { site });
     expect(page.logs.map((l: { name: string }) => l.name)).toEqual(["match1.wpilog"]);
+    // Folders: an upload can name one, recordings move between them, and a folder renames with its subfolders.
+    expect(page.logs[0].folder).toBeNull();
+    await handle("move_team_logs", { site, ids: [hash], folder: " Week 2 / Quals " });
+    expect(await handle("list_team_logs", { site, folder: "Week 2/Quals" })).toMatchObject({ logs: [{ sha256: hash, folder: "Week 2/Quals" }], folders: [{ name: "Week 2/Quals", count: 1 }] });
+    await handle("rename_team_log_folder", { site, from: "Week 2", to: "Champs" });
+    expect((await handle("list_team_logs", { site })).logs[0].folder).toBe("Champs/Quals");
+    await handle("rename_team_log_folder", { site, from: "Champs", to: null });
+    expect((await handle("list_team_logs", { site })).folders).toEqual([]);
+    state.teamFolderError = "Database offline";
+    await expect(handle("move_team_logs", { site, ids: [hash], folder: "A" })).rejects.toThrow("Database offline");
+    state.teamFolderError = undefined;
+    await handle("upload_team_log", { path: saved, site, name: "match1.wpilog", expectedHash: hash, folder: "Practice" });
+    expect((await handle("list_team_logs", { site })).logs[0].folder).toBe("Practice");
     const back = await handle("download_team_log", { site, sha256: hash, name: "match1.wpilog" });
     expect(readFileSync(back, "utf8")).toBe("WPILOG bytes");
     await expect(handle("delete_library_file", { path: local })).rejects.toThrow(/own library folder/);

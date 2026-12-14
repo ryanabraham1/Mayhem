@@ -3,6 +3,8 @@ import { ArrowLeft, Cloud, LogIn, Moon, RefreshCw, Search, Sun, X } from "lucide
 import { StudioApp } from "../StudioApp";
 import type { StudioHost } from "../commands";
 import { useStudio } from "../store";
+import { FolderGroupedList } from "../LibraryFolders";
+import type { FolderCount } from "../../suite/logFolders";
 import { download, fetchCloud, hostConfig, listCloud, nameFromUrl, SignInError, useDownload, type CloudLog, type HostConfig } from "./remote";
 
 const fail = (e: unknown) => useStudio.setState({ error: e instanceof Error ? e.message : String(e) });
@@ -65,6 +67,7 @@ const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { month
 function CloudSection({ api, login, current, open }: { api: string; login?: string; current: string | null; open: (id: string) => Promise<void> }) {
   const [logs, setLogs] = useState<CloudLog[] | null>(null);
   const [next, setNext] = useState<string | null>(null);
+  const [folders, setFolders] = useState<FolderCount[]>([]);
   const [problem, setProblem] = useState<{ text: string; signIn: boolean } | null>(null);
   const [filter, setFilter] = useState("");
   const [opening, setOpening] = useState<string | null>(null);
@@ -73,15 +76,26 @@ function CloudSection({ api, login, current, open }: { api: string; login?: stri
     let live = true;
     setProblem(null);
     listCloud(api)
-      .then((page) => live && (setLogs(page.logs), setNext(page.next)))
+      .then((page) => live && (setLogs(page.logs), setNext(page.next), setFolders(page.folders ?? [])))
       .catch((e) => live && setProblem({ text: e instanceof Error ? e.message : String(e), signIn: e instanceof SignInError }));
     return () => void (live = false);
   }, [api, reload]);
   const more = async () => {
     try {
       const page = await listCloud(api, next);
-      setLogs((l) => [...(l ?? []), ...page.logs]);
+      setLogs((l) => [...(l ?? []), ...page.logs.filter((n) => !l?.some((o) => o.sha256 === n.sha256))]);
       setNext(page.next);
+    } catch (e) {
+      fail(e);
+    }
+  };
+  /** The next page of one folder's logs, older than those loaded. */
+  const moreIn = async (folder: string) => {
+    try {
+      const oldest = logs?.filter((l) => l.folder === folder).at(-1)?.created_at;
+      const page = await listCloud(api, oldest, folder);
+      setLogs((l) => [...(l ?? []), ...page.logs.filter((n) => !l?.some((o) => o.sha256 === n.sha256))].sort((a, b) => b.created_at.localeCompare(a.created_at)));
+      setFolders(page.folders ?? folders);
     } catch (e) {
       fail(e);
     }
@@ -127,7 +141,17 @@ function CloudSection({ api, login, current, open }: { api: string; login?: stri
             </label>
           )}
           <ul className="st-lib-list sw-cloud-list">
-            {shown!.map((l) => (
+            <FolderGroupedList
+              items={shown!}
+              folders={folders}
+              filtering={!!words}
+              storageKey="mayhem.studio.team-folders.v1"
+              more={(folder, count) => (
+                <button className="st-link-btn sw-folder-more" onClick={() => void moreIn(folder)}>
+                  Show {count} older in this folder
+                </button>
+              )}
+              item={(l) => (
               <li key={l.sha256}>
                 <button
                   className="st-lib-item sw-cloud-item"
@@ -147,7 +171,8 @@ function CloudSection({ api, login, current, open }: { api: string; login?: stri
                   <em>{opening === l.sha256 ? "Opening…" : `${day(l.created_at)} · ${mb(l.size)}`}</em>
                 </button>
               </li>
-            ))}
+              )}
+            />
           </ul>
           {next && (
             <button className="st-btn st-btn-sm sw-self-start" onClick={more}>

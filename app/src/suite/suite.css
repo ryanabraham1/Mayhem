@@ -2375,6 +2375,100 @@ svg.mx-field {
   margin-right: 8px;
   color: var(--mx-good);
 }
+/* Team cloud folders (logs/TeamFolders.tsx) */
+.mx-cloud-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.mx-cloud-folder {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-top: 4px;
+  border: 1px dashed transparent;
+  border-radius: var(--mx-r-sm);
+}
+.mx-cloud-folder.is-drop {
+  border-color: var(--mx-accent);
+  background: var(--mx-accent-soft);
+}
+.mx-cloud-folder-toggle {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 4px;
+  border: 0;
+  background: transparent;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: left;
+}
+.mx-cloud-folder-toggle svg {
+  flex: none;
+  color: var(--mx-muted);
+}
+.mx-cloud-folder-toggle span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mx-cloud-folder-toggle small {
+  font-weight: 400;
+  color: var(--mx-muted);
+}
+.mx-cloud-folder .mx-icon-btn {
+  opacity: 0.6;
+}
+.mx-cloud-folder:hover .mx-icon-btn,
+.mx-cloud-folder .mx-icon-btn:focus-visible {
+  opacity: 1;
+}
+.mx-cloud-log[draggable="true"] {
+  cursor: grab;
+}
+.mx-cloud-log .mx-cloud-move {
+  opacity: 0;
+}
+.mx-cloud-log:hover .mx-cloud-move,
+.mx-cloud-log .mx-cloud-move:focus-visible {
+  opacity: 1;
+}
+@media (hover: none) {
+  .mx-cloud-log .mx-cloud-move {
+    opacity: 1;
+  }
+}
+.mx-cloud-more {
+  align-self: flex-start;
+  margin: 2px 10px 6px;
+  font-size: 12px;
+}
+.mx-folder-dialog {
+  width: min(440px, calc(100vw - 32px));
+}
+.mx-folder-dialog form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.mx-folder-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.mx-folder-field > span {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.mx-folder-field input[aria-invalid="true"] {
+  border-color: var(--mx-bad);
+}
+.mx-folder-dialog .mx-dialog-actions {
+  justify-content: flex-end;
+}
 .is-spinning svg {
   animation: mx-spin 0.9s linear infinite;
 }

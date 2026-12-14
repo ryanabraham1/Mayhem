@@ -13,6 +13,7 @@ import { Notice } from "./Notice";
 import { useStudioCommands, type StudioHost } from "./commands";
 import { addFiles, openFiles } from "./actions";
 import { addLibraryLog, OpenLogTools } from "./LogTools";
+import { FolderGroupedList } from "./LibraryFolders";
 import { CloudSync, copyLink, deleteRow, isDirty, openRow, shareRow, stopSyncing, syncDashboard, useCloud, type CloudHost, type CloudRow } from "./CloudDashboards";
 import { LiveOptions, useLiveSettingsSummary } from "./LiveOptions";
 import { openExportDialog } from "./ExportDialog";
@@ -577,7 +578,12 @@ function LibraryPanel({ host, extra, openFilePicker, overlay, close }: { host: S
             </p>
           ) : (
             <ul className="st-lib-list">
-              {shown!.map((l) => (
+              <FolderGroupedList
+                items={shown!}
+                filtering={!!filter.trim()}
+                storageKey="mayhem.studio.library-folders.v1"
+                otherLabel="Not in a team folder"
+                item={(l) => (
                 <li key={l.id} className="st-lib-item-wrap">
                   <button
                     className="st-lib-item"
@@ -626,7 +632,8 @@ function LibraryPanel({ host, extra, openFilePicker, overlay, close }: { host: S
                     </button>
                   )}
                 </li>
-              ))}
+                )}
+              />
             </ul>
           )}
         </section>

@@ -21,7 +21,8 @@ export interface StudioHost {
   /** "Add log": the bytes of a library log or a file on disk, to merge into the open log. */
   readLibraryLog?: (id: string) => Promise<{ name: string; buffer: ArrayBuffer }>;
   readPath?: (path: string) => Promise<{ name: string; buffer: ArrayBuffer }[]>;
-  library?: () => { id: string; name: string; duration?: number; importedAt?: string }[];
+  /** The app's log library; `folder` is a log's team-cloud folder, when it has one. */
+  library?: () => { id: string; name: string; duration?: number; importedAt?: string; folder?: string }[];
   /** Shows the app's Logs page, where logs are imported into the library; without it the library note has no link. */
   openLogs?: () => void;
   /** The robot address the app is set up for, as the live connection's default. */

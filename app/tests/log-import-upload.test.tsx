@@ -69,6 +69,7 @@ it("queues imports while signed out, then uploads a compacted copy once signed i
     expectedHash: saved[0].id,
     detail: "light",
     maxBytes: 20e6,
+    folder: null,
   });
   expect(saved[0].cloudUrl).toBe(`${site}/logs?log=match`);
   expect(notify).toHaveBeenCalledWith("Shared match.wpilog with the team: 108 MB → 4.7 MB uploaded.");
