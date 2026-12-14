@@ -140,6 +140,20 @@ inline constexpr double kLeftFaceAX = 0.0, kLeftFaceAY = 6.740;
 inline constexpr double kLeftFaceBX = 1.703, kLeftFaceBY = 8.052;
 /** Coral leaves the chute at this height (bottom of the opening). */
 inline constexpr double kChuteHeight = 37.5 * kInch;
+/**
+ * The chute's floor rises into the station at this angle from the carpet. (An estimate: the robots
+ * built to load from it take the coral about 55 deg down; not checked against the field drawings.)
+ */
+inline constexpr double kChuteAngle = 55.0 * kPi / 180;
+/**
+ * The opening runs along the station's face, this far in from each end. The human player drops the
+ * coral wherever along it the robot waits. (An estimate, not from the field drawings.)
+ */
+inline constexpr double kOpeningInsetM = 0.30;
+/** The chute's lip (at the face) overhangs the face below the opening by this much (an estimate). */
+inline constexpr double kLipOverhangM = 0.06;
+/** How far up into the station the chute's floor reaches (where the coral starts). */
+inline constexpr double kChuteFloorLengthM = 0.6;
 }  // namespace station
 
 namespace processor {
@@ -252,6 +266,41 @@ inline std::array<Point3, 2> ChuteExits(bool red) {
   const Point3 right{(station::kRightFaceAX + station::kRightFaceBX) / 2,
                      (station::kRightFaceAY + station::kRightFaceBY) / 2, station::kChuteHeight};
   return {Flip(left, red), Flip(right, red)};
+}
+/** A coral station chute: its opening's two ends (the lip, at the bottom of the opening) and the way out. */
+struct Chute {
+  Point3 a, b;
+  Vec3 out;  // horizontal, from the face toward the field
+  /** Down the chute: toward the field and down at kChuteAngle. */
+  Vec3 Down() const {
+    return {out[0] * std::cos(station::kChuteAngle), out[1] * std::cos(station::kChuteAngle),
+            -std::sin(station::kChuteAngle)};
+  }
+  /** The point of the opening nearest {@code p} (horizontally). */
+  Point3 Nearest(const Vec3& p) const {
+    const double dx = b.x - a.x, dy = b.y - a.y;
+    const double t = std::clamp(((p[0] - a.x) * dx + (p[1] - a.y) * dy) / (dx * dx + dy * dy), 0.0, 1.0);
+    return {a.x + t * dx, a.y + t * dy, a.z};
+  }
+};
+/** Each coral station's chute: [left station, right station]. */
+inline std::array<Chute, 2> Chutes(bool red) {
+  const auto chute = [&](double ax, double ay, double bx, double by) {
+    const double length = std::hypot(bx - ax, by - ay);
+    const double ux = (bx - ax) / length, uy = (by - ay) / length;
+    const double in = station::kOpeningInsetM;
+    Chute c{{ax + ux * in, ay + uy * in, station::kChuteHeight},
+            {bx - ux * in, by - uy * in, station::kChuteHeight},
+            {uy, -ux, 0}};
+    // Toward the field: away from the corner the station fills (the field's centre side).
+    if (c.out[0] * (kFieldLength / 2 - ax) + c.out[1] * (kFieldWidth / 2 - ay) < 0) c.out = {-uy, ux, 0};
+    c.a = Flip(c.a, red);
+    c.b = Flip(c.b, red);
+    if (red) c.out = {-c.out[0], -c.out[1], 0};
+    return c;
+  };
+  return {chute(station::kLeftFaceAX, station::kLeftFaceAY, station::kLeftFaceBX, station::kLeftFaceBY),
+          chute(station::kRightFaceAX, station::kRightFaceAY, station::kRightFaceBX, station::kRightFaceBY)};
 }
 /** Reef algae (per alliance: the six faces, then the three staged ones; blue then red). */
 inline std::vector<Point3> StartingAlgae() {
@@ -710,12 +759,13 @@ class Game {
   /** A coral our robot let go of: watched until it scores in a trough or lands (missed). */
   void TrackShot(int piece) { m_shots.push_back({piece, match.time}); }
 
-  /** The coral station within {@code within} of {@code p} (0 left, 1 right), or -1. */
+  /** The coral station whose chute opening is within {@code within} of {@code p} (0 left, 1 right), or -1. */
   int NearChute(const Vec3& p, double within, bool red) const {
-    const auto exits = ChuteExits(red);
+    const auto chutes = Chutes(red);
     int at = -1;
     for (int k = 0; k < 2; k++) {
-      const Vec3 d = sim::vec::Sub(p, Vec3{exits[k].x, exits[k].y, exits[k].z});
+      const Point3 q = chutes[k].Nearest(p);
+      const Vec3 d = sim::vec::Sub(p, Vec3{q.x, q.y, q.z});
       if (sim::vec::Norm(d) <= within) at = k;
     }
     return at;
@@ -735,9 +785,26 @@ class Game {
   }
 
   /**
-   * A coral out of chute {@code chute}, sliding down it: it rides out on the chute's floor, which
-   * ends at the exit (the bottom of the opening), its axis a radius off the floor toward the field,
-   * at the chute's speed along {@code travel} (down the chute); {@code field} faces the field.
+   * The human player's coral down chute {@code chute}, in line with {@code at} (the robot's
+   * intake: the nearest point of the opening): it starts up the chute on its floor, end first,
+   * moving down it at the chute's speed, and slides out over the lip (the bottom of the opening)
+   * with gravity. Returns the coral's index.
+   */
+  int DropFromChute(int chute, bool red, const Vec3& at) {
+    const Chute c = Chutes(red)[static_cast<std::size_t>(chute)];
+    const Point3 exit = c.Nearest(at);
+    const Vec3 travel = c.Down();
+    const Vec3 offFloor = Normalized(sim::vec::Sub(c.out, sim::vec::Scale(travel, sim::vec::Dot(c.out, travel))));
+    const Vec3 center =
+        sim::vec::Add(sim::vec::Sub(Vec3{exit.x, exit.y, exit.z}, sim::vec::Scale(travel, coral::kLengthM / 2 + 0.01)),
+                      sim::vec::Scale(offFloor, coral::kRadiusM + 0.003));
+    return m_coral->Spawn(CoralPoseAlong(center, travel), sim::vec::Scale(travel, coral::kChuteSpeed));
+  }
+
+  /**
+   * A coral out of chute {@code chute} along {@code travel}, from the middle of the opening, a
+   * radius off the floor toward {@code field}. Superseded by DropFromChute(chute, red, at), which
+   * takes the chute's own slope and drops in line with the robot.
    */
   void DropFromChute(int chute, bool red, const Vec3& travel, const Vec3& field) {
     const auto exits = ChuteExits(red);
@@ -1192,9 +1259,31 @@ class Game {
           if (red) {
             for (auto& p : v) p = {kFieldLength - p[0], kFieldWidth - p[1]};
           }
-          // (The face below the opening is set 10 cm lower: the chute's lip overhangs it, so a
-          // coral sliding out over the lip doesn't catch on a sharp edge.)
-          m_coralObstacles.AddPolygon("station", v, 0.0, station::kChuteHeight - 0.10);
+          // The face below the opening: the chute's lip overhangs it (kLipOverhangM), and its top
+          // is 25 cm under the lip, so a coral tipping off the lip falls past it to the carpet
+          // (nearer, a tilted coral beside its top edge was held up there: the coral solver's
+          // face-normal test does not see it clear the edge).
+          // (v: the corner, then the face's two ends.)
+          const double ex = v[2][0] - v[1][0], ey = v[2][1] - v[1][1], el = std::hypot(ex, ey);
+          double nx = -ey / el, ny = ex / el;  // square to the face, toward the corner
+          if (nx * (v[0][0] - v[1][0]) + ny * (v[0][1] - v[1][1]) < 0) nx = -nx, ny = -ny;
+          for (std::size_t i = 1; i < v.size(); ++i)
+            v[i] = {v[i][0] + nx * station::kLipOverhangM, v[i][1] + ny * station::kLipOverhangM};
+          m_coralObstacles.AddPolygon("station", v, 0.0, station::kChuteHeight - 0.25);
+        }
+        // Each chute's floor: a slab rising into the station from the lip at kChuteAngle, as wide
+        // as the opening (its frame: x up the chute, y along the face, z off the floor).
+        for (const Chute& c : Chutes(red)) {
+          MechanismCollider floor;
+          floor.name = "chute floor";
+          floor.shape = MechanismCollider::Shape::Polygon;
+          floor.robotFrame = false;
+          floor.position = {(c.a.x + c.b.x) / 2, (c.a.y + c.b.y) / 2, c.a.z};
+          floor.orientation = sim::vec::FromEuler(0, -station::kChuteAngle, std::atan2(-c.out[1], -c.out[0]));
+          floor.outline = {{0, 0}, {station::kChuteFloorLengthM, 0}, {station::kChuteFloorLengthM, -0.03}, {0, -0.03}};
+          floor.width = std::hypot(c.b.x - c.a.x, c.b.y - c.a.y);
+          floor.friction = 0.2;
+          m_coral->AddCollider(floor);
         }
       }
     }
