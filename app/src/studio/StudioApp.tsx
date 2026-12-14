@@ -1,26 +1,31 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Command, Download, FilePlus2, FolderOpen, Keyboard, LayoutGrid, Lock, MoreHorizontal, PanelLeft, PanelRight, PictureInPicture2, Plus, Radio, Search, Settings, TriangleAlert, Unplug, X } from "lucide-react";
+import { ChevronDown, ChevronRight, Command, Download, FilePlus2, FileText, FolderOpen, Keyboard, Lock, MoreHorizontal, PanelLeft, PanelRight, PictureInPicture2, Plus, Radio, Search, Settings, TriangleAlert, Unplug, X } from "lucide-react";
 import { useStudio } from "./store";
-import { activeDashboard, PANE_KINDS, PANE_LABEL, PALETTE, parseWorkspace, type Dashboard } from "./core/layout.ts";
+import { activeDashboard, duplicateDashboard, PANE_KINDS, PANE_LABEL, PALETTE, parseWorkspace, type Dashboard } from "./core/layout.ts";
 import { EntryBrowser } from "./EntryBrowser";
 import { DashboardView, PANE_ICON } from "./Tiles";
 import { Timeline } from "./Timeline";
 import { LiveSessions } from "./LiveSessions";
 import { CommandPalette } from "./CommandPalette";
-import { MenuHost, openMenu, type MenuItem } from "./Menu";
+import { MenuHost, openMenu, openMenuAt, type MenuItem } from "./Menu";
+import { Notice } from "./Notice";
 import { useStudioCommands, type StudioHost } from "./commands";
 import { addFiles, openFiles } from "./actions";
 import { addLibraryLog, OpenLogTools } from "./LogTools";
 import { CloudDashboards } from "./CloudDashboards";
-import { LiveOptions } from "./LiveOptions";
+import { LiveOptions, useLiveSettingsSummary } from "./LiveOptions";
+import { openExportDialog } from "./ExportDialog";
+import { useSignalTree } from "./signalTree";
 import { usePrefs } from "./prefs";
 import { ExportDialog } from "./ExportDialog";
 import { LOG_FILE_ACCEPT } from "./core/convert.ts";
 import { setHootConverter } from "./hoot";
 import { HootNotice } from "./HootNotice";
 import { formatTime } from "./views/canvas";
-import { useShortcuts, useShortcutCommands, type ShortcutHost } from "./shortcuts";
+import { ALT, MOD, NEW_VIEW_KEYS, useShortcuts, useShortcutCommands, type ShortcutHost } from "./shortcuts";
 import { ShortcutsHelp } from "./ShortcutsHelp";
+import { closeDashboard, reopenDashboard } from "./DashboardHistory";
+import { ComputedEditorHost } from "./ComputedEditor";
 import { popOut, setWindowOpener, useHubSync } from "./popout";
 import { setVideoHost } from "./video/videoHost";
 import "./studio.css";
@@ -34,14 +39,43 @@ function download(name: string, text: string) {
 }
 
 const LIBRARY_KEY = "mayhem.studio.library";
-const remembered = (key: string, fallback: boolean) => {
+/** An open or closed sidebar the person chose (null: never chose, so Studio picks by the window). */
+const remembered = (key: string): boolean | null => {
   try {
     const v = localStorage.getItem(key);
-    return v === null ? fallback : v === "open";
+    return v === null ? null : v === "open";
   } catch {
-    return fallback;
+    return null;
   }
 };
+/** Below this window width a dashboard of side-by-side views starts with the library closed, so each view keeps its room. */
+const LAPTOP = 1360;
+const useNarrow = () => {
+  const query = `(max-width: ${LAPTOP - 1}px)`;
+  const [narrow, setNarrow] = useState(() => typeof matchMedia !== "undefined" && matchMedia(query).matches);
+  useEffect(() => {
+    if (typeof matchMedia === "undefined") return;
+    const m = matchMedia(query);
+    const change = () => setNarrow(m.matches);
+    m.addEventListener("change", change);
+    return () => m.removeEventListener("change", change);
+  }, [query]);
+  return narrow;
+};
+/** Whether a dashboard puts views side by side (a row split anywhere in it). */
+const sideBySide = (d: Dashboard) => {
+  const walk = (t: Dashboard["root"]): boolean => !!t && t.type === "split" && (t.dir === "row" || t.children.some(walk));
+  return walk(d.root);
+};
+
+/** The views to add, with their icons and AdvantageScope's Alt+letter shortcuts. */
+export function addViewItems(): MenuItem[] {
+  return PANE_KINDS.map((k) => {
+    const Icon = PANE_ICON[k];
+    const key = NEW_VIEW_KEYS.find(([, kind]) => kind === k)?.[2];
+    return { label: PANE_LABEL[k], icon: <Icon size={15} />, hint: key ? `${ALT}+${key}` : undefined, run: () => useStudio.getState().addPane(k) };
+  });
+}
 const remember = (key: string, open: boolean) => {
   try {
     localStorage.setItem(key, open ? "open" : "closed");
@@ -76,7 +110,7 @@ function DashboardTabs({ editing, setEditing, importDashboards }: { editing: str
     const items: MenuItem[] = [
       { label: "Rename", run: () => setEditing(d.id) },
       { label: d.locked ? "Unlock" : "Lock", run: () => s().changeDashboard((x) => ({ ...x, locked: !d.locked }), d.id) },
-      { label: "Duplicate", run: () => s().setWorkspace({ ...s().workspace, dashboards: [...s().workspace.dashboards, { ...structuredClone(d), id: `dash-${Date.now().toString(36)}`, name: `${d.name} copy`, locked: false }] }) },
+      { label: "Duplicate", run: () => s().setWorkspace({ ...s().workspace, dashboards: [...s().workspace.dashboards, duplicateDashboard(d)] }) },
       { label: "Export…", run: () => download(`${d.name}.dashboard.json`, JSON.stringify({ version: 1, dashboards: [d], active: d.id }, null, 2)) },
       { separator: true },
       ...folders.filter((f) => f !== d.folder).map((f) => ({ label: `Move to ${f}`, run: () => s().changeDashboard((x) => ({ ...x, folder: f }), d.id) })),
@@ -93,7 +127,8 @@ function DashboardTabs({ editing, setEditing, importDashboards }: { editing: str
       { separator: true },
       ...PALETTE.slice(0, 8).map((c) => ({ label: "Color", swatch: c, checked: d.color === c, run: () => s().changeDashboard((x) => ({ ...x, color: c }), d.id) })),
       { separator: true },
-      { label: "Delete", danger: true, disabled: workspace.dashboards.length < 2, run: () => s().deleteDashboard(d.id) },
+      { label: "Reopen closed dashboard", disabled: !s().closed.length, run: reopenDashboard },
+      { label: "Delete", danger: true, disabled: workspace.dashboards.length < 2, run: () => closeDashboard(d.id) },
     ];
     openMenu(x, y, items);
   };
@@ -187,6 +222,7 @@ function DashboardTabs({ editing, setEditing, importDashboards }: { editing: str
           openMenu(e.clientX, e.clientY, [
             { label: "Empty dashboard", run: () => setEditing(useStudio.getState().newDashboard().id) },
             { label: "Built from this log", disabled: !hasLog, run: () => useStudio.getState().newDashboard(undefined, true) },
+            { label: "Reopen closed dashboard", disabled: !useStudio.getState().closed.length, run: reopenDashboard },
             { separator: true },
             { label: "Import dashboards…", run: importDashboards },
             { label: "Export all dashboards", run: () => download("mayhem-dashboards.json", JSON.stringify(useStudio.getState().workspace, null, 2)) },
@@ -218,6 +254,7 @@ function RobotSection({ defaultAddress, setRobot }: { defaultAddress?: string; s
     if (setRobot && defaultAddress !== undefined) setAddress(defaultAddress);
   }, [setRobot, defaultAddress]);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const changed = useLiveSettingsSummary();
   const insecure = typeof location !== "undefined" && location.protocol === "https:";
   const connect = () => {
     const a = address.trim() || defaultAddress || "sim";
@@ -239,16 +276,34 @@ function RobotSection({ defaultAddress, setRobot }: { defaultAddress?: string; s
     a.click();
     URL.revokeObjectURL(a.href);
   };
+  // Collapsed while a file is reviewed; open with nothing to show. An active connection or its error stays open.
+  const [userOpen, setUserOpen] = useState<boolean | null>(null);
+  // Once connected, it stays open after disconnecting: the person is using it.
+  useEffect(() => {
+    if (live) setUserOpen(true);
+  }, [live]);
+  const expanded = !!live || (userOpen ?? !log);
+  const stateText = live ? (live.state === "connected" ? `Streaming from ${live.host}` : live.state === "connecting" ? `Connecting to ${live.host}…` : (live.detail ?? `Waiting for ${live.host}…`)) : "";
   return (
-    <section className="st-lib-section" aria-label="Live robot">
+    <section className={`st-lib-section ${expanded ? "" : "is-collapsed"}`} aria-label="Live robot">
       <div className="st-lib-head">
-        <h2>Live robot</h2>
+        {live ? (
+          <h2>
+            <Radio size={14} aria-hidden /> Live robot
+          </h2>
+        ) : (
+          <button type="button" className="st-lib-disclosure" aria-expanded={expanded} onClick={() => setUserOpen(!expanded)}>
+            <Radio size={14} aria-hidden />
+            <span>Live robot</span>
+            <ChevronRight size={14} aria-hidden className="st-lib-chevron" />
+          </button>
+        )}
         {live && <span className={`st-live-dot is-${live.state}`} title={live.state} />}
-        {(!insecure || live) && (
+        {expanded && (!insecure || live) && (
           <button
             className={settingsOpen ? "st-icon-btn is-on" : "st-icon-btn"}
             aria-label="Live data settings"
-            title="Live data settings"
+            title={changed.length ? `Live data settings: ${changed.join(", ")}` : "Live data settings"}
             aria-expanded={settingsOpen}
             onClick={() => setSettingsOpen(!settingsOpen)}
           >
@@ -259,20 +314,20 @@ function RobotSection({ defaultAddress, setRobot }: { defaultAddress?: string; s
       {live ? (
         <>
           <p className="st-lib-note" role="status">
-            {live.state === "connected" ? `Streaming from ${live.host}` : live.state === "connecting" ? `Connecting to ${live.host}…` : (live.detail ?? `Waiting for ${live.host}…`)}
+            {stateText}
             {log && live.state === "connected" ? ` · ${log.entries.length.toLocaleString()} signals` : ""}
             {live.full ? ". The recording is full (1 GB), so new values aren't recorded: save it, then connect again to keep watching." : ""}
           </p>
-          <div className="st-lib-actions">
-            <button className="st-btn st-btn-sm" onClick={() => useStudio.getState().disconnectLive()}>
-              <Unplug size={13} /> Disconnect
-            </button>
+          <div className="st-lib-buttons">
             <button className="st-btn st-btn-sm" disabled={!log} onClick={save} title="Save everything recorded so far as a .wpilog file">
               <Download size={13} /> Save log
             </button>
+            <button className="st-btn st-btn-sm" onClick={() => useStudio.getState().disconnectLive()}>
+              <Unplug size={13} /> Disconnect
+            </button>
           </div>
         </>
-      ) : insecure ? (
+      ) : !expanded ? null : insecure ? (
         <p className="st-lib-note">Live data needs the Mayhem desktop app: browsers block robot connections from secure pages.</p>
       ) : (
         <form
@@ -282,59 +337,89 @@ function RobotSection({ defaultAddress, setRobot }: { defaultAddress?: string; s
             connect();
           }}
         >
-          <label className="st-search">
-            <input value={address} onChange={(e) => setAddress(e.target.value)} placeholder={defaultAddress ? defaultAddress : "Team number or address"} aria-label="Robot address" title="Enter a team number, an address, or sim for a local simulator" spellCheck={false} />
+          <label className="st-search st-lib-address">
+            <input value={address} onChange={(e) => setAddress(e.target.value)} placeholder={defaultAddress || "Team, address or sim"} aria-label="Robot address" title="Enter a team number, an address, or sim for a local simulator" spellCheck={false} />
           </label>
           <button type="submit" className="st-btn st-btn-sm st-btn-primary">
             <Radio size={13} /> Connect
           </button>
         </form>
       )}
-      {settingsOpen && (
-        <>
-          {!live && <p className="st-lib-note">Enter a team number, an address, or sim for a local simulator.</p>}
-          <LiveOptions />
-        </>
-      )}
+      {expanded &&
+        (settingsOpen ? (
+          <>
+            {!live && <p className="st-lib-note">Enter a team number, an address, or sim for a local simulator.</p>}
+            <LiveOptions />
+          </>
+        ) : (
+          changed.length > 0 && <p className="st-lib-note st-live-more-sum">Settings: {changed.join(" · ")}</p>
+        ))}
     </section>
   );
 }
 
-function LibraryPanel({ host, extra, openFilePicker }: { host: StudioHost; extra?: ReactNode; openFilePicker: () => void }) {
+/** The open log first: its name, size, and the ways to open, add or export a log. Hidden while live. */
+function CurrentLogSection({ openFilePicker }: { openFilePicker: () => void }) {
   const log = useStudio((s) => s.log);
   const status = useStudio((s) => s.status);
-  const loadMs = useStudio((s) => s.loadMs);
+  const live = useStudio((s) => s.live);
+  return (
+    <section className="st-lib-section" aria-label="Current log" hidden={!!live}>
+      <div className="st-lib-head">
+        <h2>Current log</h2>
+        {log && (
+          <button
+            className="st-icon-btn"
+            aria-label="Current log options"
+            title="Options"
+            aria-haspopup="menu"
+            onClick={(e) =>
+              openMenuAt(
+                e.currentTarget,
+                [
+                  { label: "Export log…", run: openExportDialog },
+                  { separator: true },
+                  { label: "Close log", run: () => useStudio.getState().closeLog() },
+                ],
+                "right",
+              )
+            }
+          >
+            <MoreHorizontal size={15} />
+          </button>
+        )}
+      </div>
+      {log ? (
+        <div className="st-lib-current">
+          <strong title={log.name}>
+            <FileText size={14} aria-hidden />
+            <span>{log.name}</span>
+          </strong>
+          <span>
+            {formatTime(log.duration, 1)} · {log.entries.length.toLocaleString()} signals · {(log.sizeBytes / 1e6).toFixed(1)} MB
+          </span>
+        </div>
+      ) : (
+        <p className="st-lib-note">{status === "loading" ? "Opening…" : "No log open."}</p>
+      )}
+      <OpenLogTools openFilePicker={openFilePicker} />
+    </section>
+  );
+}
+
+function LibraryPanel({ host, extra, openFilePicker, overlay, close }: { host: StudioHost; extra?: ReactNode; openFilePicker: () => void; overlay?: boolean; close?: () => void }) {
+  const log = useStudio((s) => s.log);
   const [filter, setFilter] = useState("");
   const [opening, setOpening] = useState<string | null>(null);
   const library = host.library?.() ?? null;
   const live = useStudio((s) => s.live);
   const shown = library?.filter((l) => l.name.toLowerCase().includes(filter.trim().toLowerCase()));
+  // The source in use first: a live connection while there is one, else the log being reviewed.
   return (
-    <aside className="st-library" aria-label="Library">
-      <RobotSection defaultAddress={host.robot} setRobot={host.setRobot} />
+    <aside className={`st-library ${overlay ? "is-overlay" : ""}`} aria-label="Library" onKeyDown={(e) => overlay && e.key === "Escape" && close?.()}>
+      {/* Keyed, so the Live robot section moves without losing its state (open after a disconnect). */}
+      {(live ? ["live", "log"] : ["log", "live"]).map((k) => (k === "live" ? <RobotSection key={k} defaultAddress={host.robot} setRobot={host.setRobot} /> : <CurrentLogSection key={k} openFilePicker={openFilePicker} />))}
       <LiveSessions />
-      <section className="st-lib-section" hidden={!!live}>
-        <div className="st-lib-head">
-          <h2>Open log</h2>
-          {log && (
-            <button className="st-icon-btn" aria-label="Close log" title="Close log" onClick={() => useStudio.getState().closeLog()}>
-              <X size={14} />
-            </button>
-          )}
-        </div>
-        {log ? (
-          <div className="st-lib-current">
-            <strong title={log.name}>{log.name}</strong>
-            <span>
-              {formatTime(log.duration, 0)} · {log.entries.length.toLocaleString()} signals · {(log.sizeBytes / 1e6).toFixed(1)} MB
-            </span>
-            {loadMs !== undefined && <span>Opened in {loadMs < 1000 ? `${Math.round(loadMs)} ms` : `${(loadMs / 1000).toFixed(2)} s`}</span>}
-          </div>
-        ) : (
-          <p className="st-lib-note">{status === "loading" ? "Opening…" : "No log open."}</p>
-        )}
-        <OpenLogTools openFilePicker={openFilePicker} />
-      </section>
       {library && (
         <section className="st-lib-section is-grow">
           <div className="st-lib-head">
@@ -348,7 +433,17 @@ function LibraryPanel({ host, extra, openFilePicker }: { host: StudioHost; extra
             </label>
           )}
           {library.length === 0 ? (
-            <p className="st-lib-note">Logs you import on the Logs page show up here.</p>
+            <p className="st-lib-note">
+              Import a log in{" "}
+              {host.openLogs ? (
+                <button type="button" className="st-link-btn st-inline-link" onClick={host.openLogs}>
+                  Logs
+                </button>
+              ) : (
+                "Logs"
+              )}{" "}
+              to keep it here.
+            </p>
           ) : (
             <ul className="st-lib-list">
               {shown!.map((l) => (
@@ -423,9 +518,21 @@ export function StudioApp({ host = {}, brand, libraryExtra }: { host?: StudioHos
   const live = useStudio((s) => s.live);
   const d = activeDashboard(workspace);
   const [palette, setPalette] = useState(false);
-  const [library, setLibraryOpen] = useState(() => remembered(LIBRARY_KEY, true));
-  const setLibrary = (open: boolean) => (setLibraryOpen(open), remember(LIBRARY_KEY, open));
+  // The library: as the person last left it; never chosen, open unless a laptop-sized window shows a replay side by side.
+  const narrow = useNarrow();
+  const [libraryChoice, setLibraryChoice] = useState(() => remembered(LIBRARY_KEY));
+  const autoClosed = narrow && !live && sideBySide(d);
+  const library = libraryChoice ?? !autoClosed;
+  // Opened on a laptop where it would squeeze the views, it lies over them and Escape or a click outside closes it.
+  const overlay = libraryChoice === true && autoClosed;
+  const setLibrary = (open: boolean) => (setLibraryChoice(open), remember(LIBRARY_KEY, open));
+  const libraryNow = useRef(library);
+  libraryNow.current = library;
   const [entries, setEntries] = useState(true);
+  const reveal = useSignalTree((t) => t.reveal);
+  useEffect(() => {
+    if (reveal) setEntries(true);
+  }, [reveal]);
   const [maximized, setMaximized] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -451,12 +558,17 @@ export function StudioApp({ host = {}, brand, libraryExtra }: { host?: StudioHos
   const shortcutHost = useMemo<ShortcutHost>(
     () => ({
       toggleSignals: () => setEntries((v) => !v),
-      toggleLibrary: () => setLibraryOpen((v) => (remember(LIBRARY_KEY, !v), !v)),
+      toggleLibrary: () => {
+        const open = !libraryNow.current;
+        setLibraryChoice(open);
+        remember(LIBRARY_KEY, open);
+      },
       toggleHelp: () => setHelp((v) => !v),
       openFile: () => fileInput.current?.click(),
       addViewMenu: () => {
-        const r = document.querySelector('[aria-label="More views"]')?.getBoundingClientRect();
-        openMenu(r ? r.left : 200, r ? r.bottom + 4 : 60, PANE_KINDS.map((k) => ({ label: PANE_LABEL[k], run: () => useStudio.getState().addPane(k) })));
+        const button = document.querySelector(".st-add-view");
+        if (button) openMenuAt(button, addViewItems(), "right");
+        else openMenu(200, 60, addViewItems());
       },
       popOut: popOutFocused,
     }),
@@ -529,16 +641,10 @@ export function StudioApp({ host = {}, brand, libraryExtra }: { host?: StudioHos
     }
   };
 
-  const addMenu = (e: React.MouseEvent) =>
-    openMenu(
-      e.clientX,
-      e.clientY,
-      PANE_KINDS.map((k) => ({ label: PANE_LABEL[k], run: () => useStudio.getState().addPane(k) })),
-    );
 
   return (
     <div
-      className={`st-app ${dragging ? "is-dropping" : ""}`}
+      className={`st-app ${dragging ? "is-dropping" : ""} ${narrow ? "is-laptop" : ""}`}
       onDragOver={(e) => {
         if (!e.dataTransfer.types.includes("Files")) return;
         e.preventDefault();
@@ -557,6 +663,8 @@ export function StudioApp({ host = {}, brand, libraryExtra }: { host?: StudioHos
       }}
     >
       <MenuHost />
+      <Notice />
+      <ComputedEditorHost />
       <CommandPalette open={palette} close={() => setPalette(false)} />
       {help && <ShortcutsHelp host={shortcutHost} close={() => setHelp(false)} />}
       <input ref={fileInput} type="file" accept={LOG_FILE_ACCEPT} multiple hidden aria-label="Open log file" onChange={(e) => (void open(e.target.files), (e.target.value = ""))} />
@@ -583,39 +691,31 @@ export function StudioApp({ host = {}, brand, libraryExtra }: { host?: StudioHos
       />
       <div className="st-toolbar">
         {brand}
-        <button className={`st-icon-btn ${library ? "is-on" : ""}`} aria-label={library ? "Hide library" : "Show library"} aria-pressed={library} title="Library" onClick={() => setLibrary(!library)}>
+        <button className={`st-icon-btn ${library ? "is-on" : ""}`} aria-label={library ? "Hide library" : "Show library"} aria-pressed={library} data-tip={`${library ? "Hide" : "Show"} library`} onClick={() => setLibrary(!library)}>
           <PanelLeft size={15} />
         </button>
         {host.dashboards && <CloudDashboards {...host.dashboards} />}
         <DashboardTabs editing={editing} setEditing={setEditing} importDashboards={() => importInput.current?.click()} />
-        <div className="st-toolbar-views" role="toolbar" aria-label="Add a view">
-          {(["graph", "field2d", "field3d", "table", "stats", "swerve", "console"] as const).map((k) => {
-            const Icon = PANE_ICON[k];
-            return (
-              <button key={k} className="st-icon-btn" aria-label={`Add ${PANE_LABEL[k].toLowerCase()}`} title={`Add ${PANE_LABEL[k].toLowerCase()}`} disabled={d.locked} onClick={() => useStudio.getState().addPane(k)}>
-                <Icon size={15} />
-              </button>
-            );
-          })}
-          <button className="st-icon-btn" aria-label="More views" title="More views" disabled={d.locked} onClick={addMenu}>
-            <LayoutGrid size={15} />
-          </button>
-        </div>
-        <button className="st-icon-btn" aria-label="Pop out into a window" title="Pop the focused pane (or this dashboard) out into its own window (Ctrl+Shift+T)" onClick={popOutFocused}>
+        <button className="st-add-view" aria-haspopup="menu" disabled={d.locked} title={d.locked ? "This dashboard is locked" : `Add a view (${MOD}+T)`} onClick={(e) => openMenuAt(e.currentTarget, addViewItems(), "right")}>
+          <Plus size={15} aria-hidden /> Add view <ChevronDown size={14} aria-hidden />
+        </button>
+        <span className="st-toolbar-sep" />
+        <button className="st-icon-btn" aria-label="Pop out into a window" data-tip={`Pop out (${MOD}+Shift+T)`} title="Pop the focused pane (or this dashboard) out into its own window" onClick={popOutFocused}>
           <PictureInPicture2 size={15} />
         </button>
-        <button className="st-icon-btn" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)" onClick={() => setHelp(true)}>
+        <button className="st-icon-btn" aria-label="Keyboard shortcuts" data-tip="Keyboard shortcuts (?)" onClick={() => setHelp(true)}>
           <Keyboard size={15} />
         </button>
-        <button className="st-palette-btn" onClick={() => setPalette(true)} aria-label="Open command palette">
-          <Search size={13} /> <span>Search</span> <kbd>⌘K</kbd>
+        <button className="st-palette-btn" onClick={() => setPalette(true)} aria-label="Commands" title={`Commands: views, signals, settings (${MOD}+K)`}>
+          <Search size={14} aria-hidden /> <span>Commands</span> <kbd aria-hidden>{MOD === "⌘" ? "⌘ K" : "Ctrl K"}</kbd>
         </button>
-        <button className={`st-icon-btn ${entries ? "is-on" : ""}`} aria-label={entries ? "Hide signals" : "Show signals"} aria-pressed={entries} title="Signals" onClick={() => setEntries((v) => !v)}>
+        <button className={`st-icon-btn ${entries ? "is-on" : ""}`} aria-label={entries ? "Hide signals" : "Show signals"} aria-pressed={entries} data-tip={`${entries ? "Hide" : "Show"} signals`} onClick={() => setEntries((v) => !v)}>
           <PanelRight size={15} />
         </button>
       </div>
       <div className="st-work">
-        {library && <LibraryPanel host={host} extra={libraryExtra} openFilePicker={() => fileInput.current?.click()} />}
+        {library && <LibraryPanel host={host} extra={libraryExtra} openFilePicker={() => fileInput.current?.click()} overlay={overlay} close={() => setLibrary(false)} />}
+        {library && overlay && <div className="st-library-scrim" aria-hidden onPointerDown={() => setLibrary(false)} />}
         <div className="st-main">
         {error && error !== dismissed && (
           <div className="st-banner" role="alert">

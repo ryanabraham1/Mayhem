@@ -1,4 +1,6 @@
 import { RotateCcw, RotateCw } from "lucide-react";
+import { AssignFooter, SWERVE_GROUPS } from "./AssignFooter";
+import { SetupPopover } from "./SetupPopover";
 import type { Pane, PaneSignal } from "../core/layout.ts";
 import { chassisSpeeds, moduleStates, poses2 } from "../core/geometry.ts";
 import { arrangeModules, describeArrangement, frameBox, normalizedSpeed, SWERVE_ARRANGEMENTS } from "../core/swerve.ts";
@@ -87,6 +89,18 @@ export function SwerveView({ pane }: { pane: Pane }) {
         for (const a of arrows) {
           const m = a.modules[i];
           if (!m) continue;
+          if (m.angleOnly) {
+            // A module position: the wheel's direction across its circle, no speed arrow.
+            const [ux, uy] = [-Math.sin(m.angle) * radius, -Math.cos(m.angle) * radius];
+            ctx.strokeStyle = a.color;
+            ctx.lineWidth = 3 * k;
+            ctx.lineCap = "round";
+            ctx.beginPath();
+            ctx.moveTo(mx - ux, my - uy);
+            ctx.lineTo(mx + ux, my + uy);
+            ctx.stroke();
+            continue;
+          }
           const len = Math.abs(normalizedSpeed(m.speed, maxSpeed)) * size * 0.4;
           const dir = m.angle + (m.speed < 0 ? Math.PI : 0);
           // Robot frame: +x forward (screen up), +y left (screen left).
@@ -146,49 +160,50 @@ export function SwerveView({ pane }: { pane: Pane }) {
         ]
       : [];
   const number = (key: string, value: number, label: string, unit: string, min: number, step: number) => (
-    <label title={label}>
-      <input
-        type="number"
-        min={min}
-        step={step}
-        defaultValue={value}
-        key={`${key}:${value}`}
-        aria-label={label}
-        onBlur={(e) => {
-          const v = Number(e.target.value);
-          set({ [key]: v > 0 ? v : min });
-        }}
-        onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
-      />
-      <span className="st-unit">{unit}</span>
+    <label className="st-setup-field">
+      <span>{label}</span>
+      <span className="st-setup-input">
+        <input
+          type="number"
+          min={min}
+          step={step}
+          defaultValue={value}
+          key={`${key}:${value}`}
+          aria-label={label}
+          onBlur={(e) => {
+            const v = Number(e.target.value);
+            set({ [key]: v > 0 ? v : min });
+          }}
+          onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+        />
+        <span className="st-unit">{unit}</span>
+      </span>
     </label>
   );
+  const front = Math.round(orientation / 90) % 4;
   return (
-    <div className="st-graph">
-      <div className="st-opts" role="group" aria-label="Swerve options">
-        <span className="st-opts-label">Max</span>
-        {number("maxSpeed", maxSpeed, "Max speed", "m/s", 0.1, 0.1)}
-        <span className="st-sep" />
-        <span className="st-opts-label">Frame</span>
-        {number("sizeX", sizeX, "Frame length (front to back)", "m", 0.1, 0.01)}
-        <span className="st-unit">×</span>
-        {number("sizeY", sizeY, "Frame width (side to side)", "m", 0.1, 0.01)}
-        <span className="st-sep" />
-        <button className="st-icon-btn" aria-label="Rotate view counterclockwise" title="Rotate 90° counterclockwise" onClick={() => set({ orientation: (orientation + 90) % 360 })}>
-          <RotateCcw size={13} />
+    <div className="st-graph st-swerve">
+      <div className="st-tools" role="group" aria-label="Swerve options">
+        <button className="st-icon-btn st-tool-secondary" aria-label="Rotate view counterclockwise" title="Rotate 90° counterclockwise" onClick={() => set({ orientation: (orientation + 90) % 360 })}>
+          <RotateCcw size={15} />
         </button>
-        <span className="st-unit" title="Where the robot's front points" aria-label={`Front points ${["right", "up", "left", "down"][Math.round(orientation / 90) % 4]}`}>
-          front {["→", "↑", "←", "↓"][Math.round(orientation / 90) % 4]}
+        <span className="st-tools-text" title="Where the robot's front points" aria-label={`Front points ${["right", "up", "left", "down"][front]}`}>
+          Front {["→", "↑", "←", "↓"][front]}
         </span>
-        <button className="st-icon-btn" aria-label="Rotate view clockwise" title="Rotate 90° clockwise" onClick={() => set({ orientation: (orientation + 270) % 360 })}>
-          <RotateCw size={13} />
+        <button className="st-icon-btn st-tool-secondary" aria-label="Rotate view clockwise" title="Rotate 90° clockwise" onClick={() => set({ orientation: (orientation + 270) % 360 })}>
+          <RotateCw size={15} />
         </button>
+        <SetupPopover summary={`${maxSpeed} m/s · ${sizeX} × ${sizeY} m`}>
+          {number("maxSpeed", maxSpeed, "Max speed", "m/s", 0.1, 0.1)}
+          {number("sizeX", sizeX, "Frame length (front to back)", "m", 0.1, 0.01)}
+          {number("sizeY", sizeY, "Frame width (side to side)", "m", 0.1, 0.01)}
+        </SetupPopover>
       </div>
       <SignalChips pane={pane} extraMenu={arrangementMenu} />
       <div className="st-graph-plot">
         <canvas ref={ref} className="st-canvas" aria-label="Swerve module states" />
-        {!pane.signals.length && <div className="st-empty-hint">Drag SwerveModuleState[] signals here, plus a rotation or ChassisSpeeds</div>}
       </div>
+      {!pane.signals.length && <AssignFooter text="Drop module states or choose signals" groups={SWERVE_GROUPS} pick={(id) => useStudio.getState().addSignal(pane.id, { id })} />}
     </div>
   );
 }

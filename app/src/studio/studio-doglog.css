@@ -1,0 +1,56 @@
+/* DogLog Studio parity: notices with an action, computed entries, values at the cursor, alert markers on the timeline. */
+
+.st-notice.has-action { pointer-events: auto; padding: 6px 6px 6px 14px; }
+.st-notice > span { flex: 1; min-width: 0; }
+
+/* Values at the cursor in the signal list. */
+.st-entry-value { margin-left: auto; flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mx-mono); font-size: 11px; color: var(--mx-muted); font-variant-numeric: tabular-nums; }
+.st-entry-value + .st-entry-type { margin-left: 6px; }
+.st-entry-value.is-true { color: var(--mx-good); }
+.st-entry-value.is-false { color: var(--mx-faint); }
+
+/* Computed entries. */
+.st-entry-computed { flex: none; color: var(--mx-accent); }
+.st-entry-problem { flex: none; color: var(--mx-bad); }
+.st-entry.has-problem .st-entry-name { color: var(--mx-muted); text-decoration: underline wavy var(--mx-bad); text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.st-entries-foot p { margin: 0 0 8px; }
+.st-entries-actions { display: flex; align-items: center; gap: 6px; }
+.st-entries-actions .st-lib-note { white-space: nowrap; }
+/* A value with its unit says what kind of signal it is, so the type makes room (a struct's fields don't say). */
+.st-entry:has(.st-entry-value:not(.is-struct)) .st-entry-type { display: none; }
+.st-entry:has(.st-entry-value) .st-entry-name { min-width: 30%; }
+.st-entry-value.is-struct { flex: 0 1 auto; min-width: 0; }
+/* The row's Add button takes the value's place while the row is focused. */
+.st-entry:has(.st-entry-add) .st-entry-value { display: none; }
+.st-tip-problem { color: var(--mx-bad); }
+.st-tip-formula { font-family: var(--mx-mono); font-size: 11px; white-space: pre-wrap; word-break: break-word; }
+
+.st-formula-backdrop { position: fixed; inset: 0; z-index: 70; display: grid; place-items: center; background: rgb(0 0 0 / 0.32); padding: 16px; }
+.st-formula { width: min(560px, 100%); max-height: calc(100vh - 32px); overflow: auto; display: flex; flex-direction: column; gap: 10px; padding: 16px; border-radius: 12px; border: 1px solid var(--mx-line-strong); background: var(--mx-surface); color: var(--mx-ink); box-shadow: var(--mx-shadow-float); }
+.st-formula h2 { margin: 0; font-size: 15px; }
+.st-formula label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--mx-muted); }
+.st-formula input, .st-formula textarea { font: inherit; font-size: 13px; color: var(--mx-ink); background: var(--mx-surface-2); border: 1px solid var(--mx-line-strong); border-radius: 8px; padding: 6px 8px; }
+.st-formula textarea { font-family: var(--mx-mono); min-height: 84px; resize: vertical; }
+.st-formula-row { display: grid; grid-template-columns: 1fr 120px; gap: 8px; }
+.st-formula-check { min-height: 20px; font-size: 12px; color: var(--mx-muted); }
+.st-formula-check.is-error { color: var(--mx-bad); }
+.st-formula-check.is-ok { color: var(--mx-good); }
+.st-formula-help { margin: 0; font-size: 12px; color: var(--mx-muted); }
+.st-formula-help code { font-family: var(--mx-mono); }
+.st-formula-actions { display: flex; justify-content: flex-end; gap: 8px; }
+@media (max-width: 480px) { .st-formula-row { grid-template-columns: 1fr; } }
+
+/* Alerts on the timeline: a mark where each becomes active, over the track. */
+.st-tl-alerts { position: absolute; inset: 0; pointer-events: none; }
+.st-tl-alert { position: absolute; top: 2px; width: 9px; height: 9px; margin-left: -4.5px; padding: 0; border-radius: 2px; border: 1px solid var(--mx-surface); transform: rotate(45deg); pointer-events: auto; cursor: pointer; }
+.st-tl-alert.is-error { background: var(--mx-bad); }
+.st-tl-alert.is-warning { background: var(--mx-warn); }
+.st-tl-alert.is-info { background: var(--mx-accent); }
+.st-tl-alert:hover, .st-tl-alert:focus-visible { transform: rotate(45deg) scale(1.35); z-index: 1; }
+.st-tl-alert-tip { position: fixed; z-index: 65; max-width: 320px; padding: 6px 9px; border-radius: 8px; border: 1px solid var(--mx-line-strong); background: var(--mx-surface); color: var(--mx-ink); box-shadow: var(--mx-shadow-float); font-size: 12px; pointer-events: none; transform: translate(-50%, calc(-100% - 8px)); }
+.st-tl-alert-tip strong { display: block; font-size: 11px; text-transform: capitalize; }
+.st-tl-alert-tip strong.is-error { color: var(--mx-bad); }
+.st-tl-alert-tip strong.is-warning { color: var(--mx-warn); }
+.st-tl-alert-tip strong.is-info { color: var(--mx-accent); }
+.st-tl-alert-tip span { display: block; }
+.st-tl-alert-tip em { display: block; font-style: normal; color: var(--mx-muted); font-family: var(--mx-mono); font-size: 11px; }

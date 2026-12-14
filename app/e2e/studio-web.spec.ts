@@ -222,11 +222,13 @@ test("cloud dashboards save privately, sync edits, share, and keep a conflict lo
   await page.getByRole("button", { name: "Share with team" }).click();
   await expect(page.getByText("Shared with team · v2")).toBeVisible();
   await page.getByRole("button", { name: "Close cloud dashboards" }).click();
-  await page.getByRole("button", { name: "Add table" }).click();
+  await page.getByRole("button", { name: "Add view" }).click();
+  await page.getByRole("menuitem", { name: "Table" }).click();
   await expect.poll(() => revision).toBe(3);
   expect(JSON.stringify(layout)).toContain('"kind":"table"');
   revision++;
-  await page.getByRole("button", { name: "Add console" }).click();
+  await page.getByRole("button", { name: "Add view" }).click();
+  await page.getByRole("menuitem", { name: "Console" }).click();
   await expect(cloud).toHaveAttribute("title", "The cloud copy changed.");
   await expect(page.getByRole("region", { name: "Console", exact: true })).toBeVisible();
   expect(JSON.stringify(layout)).not.toContain('"kind":"console"');

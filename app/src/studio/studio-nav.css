@@ -34,7 +34,7 @@
 .st-app.st-app.st-app .st-opts input[type="number"], .st-app.st-app.st-app .st-opts input[type="text"], .st-app.st-app.st-app .st-opts input[type="password"], .st-app.st-app.st-app .st-opts select { width: auto; box-shadow: none; height: 26px; min-width: 0; padding: 0 6px; border: 1px solid var(--mx-line-strong); border-radius: 6px; background: var(--mx-surface); color: var(--mx-ink); font-size: 12px; }
 .st-app.st-app.st-app .st-opts input[type="number"] { width: 54px; font-family: var(--mx-mono); }
 .st-opts input:focus, .st-opts select:focus { outline: none; border-color: var(--mx-accent); }
-.st-opts .st-unit { color: var(--mx-faint); font-family: var(--mx-mono); font-size: 11px; }
+.st-opts .st-unit { color: var(--mx-muted); font-family: var(--mx-mono); font-size: 11px; }
 .st-opts .st-sep { width: 1px; height: 18px; background: var(--mx-line); }
 .st-opts .st-opts-label { color: var(--mx-muted); font-weight: 500; }
 .st-video-name { color: var(--mx-ink); font-family: var(--mx-mono); font-size: 11.5px; max-width: 32ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

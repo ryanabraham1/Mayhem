@@ -249,8 +249,10 @@ function Shell({
   const [visited, setVisited] = useState(() => new Set<Page>([page]));
   if (!visited.has(page)) setVisited(new Set(visited).add(page));
   useEffect(() => {
-    preloadAllWhenIdle();
-  }, []);
+    // The other pages' code waits for the page the app opened on, so it never competes with it.
+    const first = chunks[page].preload();
+    void first.then(preloadAllWhenIdle, preloadAllWhenIdle);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const setPage = (p: Page) => {
     setPageState(p);
     if (p !== "autos") s.setPlaying(false);
@@ -262,6 +264,12 @@ function Shell({
   useEffect(() => {
     if (studioRequest) setPage("studio");
   }, [studioRequest]);
+  const logsRequest = useStudioLink((x) => x.logsRequested);
+  useEffect(() => {
+    if (logsRequest) setPage("logs");
+  }, [logsRequest]);
+  // Studio's open log, named beside the file status so it stays in view with Studio's library closed.
+  const studioLog = useStudioLink((x) => x.openLog);
   useAppControl({ page, setPage, theme, setTheme, accent, setAccent, s });
 
   return (
@@ -375,6 +383,12 @@ function Shell({
                 : s.reloadedAt
                   ? `Reloaded from disk · ${s.reloadedAt.toLocaleTimeString()}`
                   : "Watching file"}
+            {page === "studio" && studioLog && <span className="mx-disk-status-log" title={`Open in Studio: ${studioLog}`}> · {studioLog}</span>}
+          </span>
+        )}
+        {!s.projectPath && page === "studio" && studioLog && (
+          <span className="mx-disk-status" role="status" title={`Open in Studio: ${studioLog}`}>
+            {studioLog}
           </span>
         )}
         {visited.has("overview") && <KeptPage active={page === "overview"}><OverviewPage s={s} go={setPage} /></KeptPage>}

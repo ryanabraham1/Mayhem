@@ -6,6 +6,7 @@
 // same source list as the 2D field (fieldObjects.ts). World coordinates are WPILib's field
 // coordinates: metres, origin at the blue alliance's right corner, x down the field, z up.
 import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { Settings2 } from "lucide-react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
@@ -22,6 +23,8 @@ import { moduleStates, poses3, type Pose3 } from "../core/geometry.ts";
 import { useStudio } from "../store";
 import { readTheme, type Theme } from "./canvas";
 import { FieldSources, heatmapCanvas, inRange, seasonFor, timesBetween } from "./Field2D";
+import { AssignFooter, POSE_GROUPS } from "./AssignFooter";
+import { bestKind } from "../actions";
 import { RobotSetup } from "./RobotSetup";
 import { mechanismOf } from "./MechanismView";
 import { SWERVE_ORDERS, objectOptions, parents, rotationOf, type3d, type FieldType } from "./fieldObjects";
@@ -29,6 +32,7 @@ import type { Season } from "../../suite/core/seasons.ts";
 import { desktop } from "../../suite/native";
 import { useRobotRepo } from "../../suite/robotRepo";
 import { tagMesh } from "../../three/aprilTags.ts";
+import { robotSizeFor } from "./robotSize.ts";
 import {
   IN,
   assets,
@@ -126,7 +130,7 @@ function simpleField(season: Season, theme: Theme) {
 }
 
 /** A clean bumper box: alliance-coloured bumpers, a dark frame and a white arrow at the front. */
-function boxRobot(size: number) {
+function boxRobot([length, width]: [number, number]) {
   const g = new THREE.Group();
   const bumper = new THREE.MeshStandardMaterial({ color: "#2d56d6", roughness: 0.6 });
   const frame = new THREE.MeshStandardMaterial({ color: "#2b2e36", roughness: 0.55, metalness: 0.1 });
@@ -135,17 +139,17 @@ function boxRobot(size: number) {
     bt = 0.085,
     z0 = 0.02;
   for (const [x, y, lx, ly] of [
-    [0, size / 2 - bt / 2, size, bt],
-    [0, -size / 2 + bt / 2, size, bt],
-    [size / 2 - bt / 2, 0, bt, size - 2 * bt],
-    [-size / 2 + bt / 2, 0, bt, size - 2 * bt],
+    [0, width / 2 - bt / 2, length, bt],
+    [0, -width / 2 + bt / 2, length, bt],
+    [length / 2 - bt / 2, 0, bt, width - 2 * bt],
+    [-length / 2 + bt / 2, 0, bt, width - 2 * bt],
   ]) {
     const m = new THREE.Mesh(new THREE.BoxGeometry(lx, ly, bh), bumper);
     m.position.set(x, y, z0 + bh / 2);
     g.add(m);
   }
-  const inner = size - 2 * bt;
-  const body = new THREE.Mesh(new THREE.BoxGeometry(inner, inner, 0.16), frame);
+  const inner = Math.min(length, width) - 2 * bt;
+  const body = new THREE.Mesh(new THREE.BoxGeometry(length - 2 * bt, width - 2 * bt, 0.16), frame);
   body.position.z = z0 + 0.08 + 0.02;
   g.add(body);
   const arrow = new THREE.Shape();
@@ -388,6 +392,8 @@ export default function Field3D({ pane }: { pane: Pane }) {
   const log = useStudio((s) => s.log);
   const themeKey = useThemeKey();
   const [version, setVersion] = useState(0);
+  /** Kept across rebuilds of the view (a finished field download redraws it): pointer over it, its focus, keys held down. */
+  const flyKeys = useRef({ hovering: false, focused: false, held: new Set<string>() });
   const [info, setInfo] = useState<Info>({ loading: true, robots: [], cameras: [] });
   const [progress, setProgress] = useState<{ received?: number; total?: number; error?: string } | undefined>();
   const [setup, setSetup] = useState(false);
@@ -408,8 +414,10 @@ export default function Field3D({ pane }: { pane: Pane }) {
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
     renderer.toneMapping = THREE.NeutralToneMapping;
-    renderer.domElement.setAttribute("aria-label", "3D field view. Drag to turn, right-drag to move, scroll to zoom.");
+    renderer.domElement.setAttribute("aria-label", "3D field view. Drag to turn, right-drag to move, scroll to zoom, W A S D to fly, Q and E down and up, I J K L to look around, Shift to go faster.");
     renderer.domElement.setAttribute("role", "img");
+    // Focusable, so the keys fly the camera while the view has focus (a click gives it focus).
+    renderer.domElement.tabIndex = 0;
     el.prepend(renderer.domElement);
     const scene = new THREE.Scene();
     // CAD materials are physically based: without something to reflect they render black.
@@ -428,9 +436,10 @@ export default function Field3D({ pane }: { pane: Pane }) {
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.zoomToCursor = true;
-    controls.maxPolarAngle = Math.PI / 2 - 0.02;
-    controls.maxDistance = 60;
-    controls.minDistance = 0.3;
+    // Free to look from any angle and go anywhere: zooming in flies through the point instead of stopping at it.
+    controls.maxPolarAngle = Math.PI - 0.05;
+    controls.maxDistance = 200;
+    controls.minDistance = 0.2;
 
     let size = { length: season.field.length, width: season.field.width };
     // Until the person moves the camera, the field view keeps the whole field framed whatever the pane's shape.
@@ -508,6 +517,11 @@ export default function Field3D({ pane }: { pane: Pane }) {
       return at >= 0 ? at : 1;
     };
     const setCamera = (m: CameraMode, animate: boolean) => {
+      if (animate && paneRef.current.options?.view !== undefined)
+        useStudio.getState().updatePane(paneRef.current.id, (p) => {
+          const { view: _forget, ...options } = p.options ?? {};
+          return { ...p, options };
+        });
       following = undefined;
       moved = false;
       wantFollow = m === "follow";
@@ -527,6 +541,141 @@ export default function Field3D({ pane }: { pane: Pane }) {
       tween = undefined;
     });
     controls.addEventListener("change", schedule);
+
+    // Fly: W/S forward and back (level with the floor), A/D sideways, Q/E down and up, Shift faster.
+    // The camera and the point it turns around move together, so dragging still turns from where you are.
+    // Keys still held when the view is rebuilt keep flying the new one.
+    const held = flyKeys.current.held;
+    let shiftHeld = false;
+    // I/K look up and down, J/L turn left and right (AdvantageScope's keys).
+    const FLY_KEYS = new Set(["KeyW", "KeyA", "KeyS", "KeyD", "KeyQ", "KeyE", "KeyI", "KeyJ", "KeyK", "KeyL"]);
+    let flyLast = 0;
+    const flyStart = () => {
+      framed = false;
+      moved = true;
+      tween = undefined;
+      following = undefined;
+      flyLast = performance.now();
+      schedule();
+    };
+    // The keys fly this view while the pointer is over it or its pane has focus (clicking a pane focuses the pane),
+    // never while typing in one of its fields.
+    const ours = () => {
+      const active = document.activeElement as HTMLElement | null;
+      if (active?.closest("input, textarea, select, [contenteditable=true]")) return false;
+      return flyKeys.current.hovering || !!(active && active !== document.body && (el.closest('[role="region"]') ?? el).contains(active));
+    };
+    const keyDown = (e: KeyboardEvent) => {
+      shiftHeld = e.shiftKey;
+      if (e.ctrlKey || e.metaKey || e.altKey || !FLY_KEYS.has(e.code) || !ours()) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (!held.size) flyStart();
+      held.add(e.code);
+    };
+    const keyUp = (e: KeyboardEvent) => {
+      shiftHeld = e.shiftKey;
+      if (held.has(e.code)) {
+        // Move for the time since the last frame before letting go, or a short press on a slow machine is lost.
+        if (fly(shiftHeld)) schedule();
+        held.delete(e.code);
+        e.preventDefault();
+        if (!held.size) saveView();
+      }
+    };
+    const keyClear = () => held.clear();
+    const canvas = renderer.domElement;
+    // On the window, in the capture phase, so the view claims its keys before the app's shortcuts see them.
+    window.addEventListener("keydown", keyDown, true);
+    window.addEventListener("keyup", keyUp, true);
+    window.addEventListener("blur", keyClear);
+    // On the holder, which outlives the canvas when the view is rebuilt.
+    const enter = () => (flyKeys.current.hovering = true);
+    const leave = () => (flyKeys.current.hovering = false);
+    el.addEventListener("pointerenter", enter);
+    el.addEventListener("pointerleave", leave);
+    // The view had focus before it was rebuilt: keep flying it.
+    if (flyKeys.current.focused) {
+      flyKeys.current.focused = false;
+      canvas.focus({ preventScroll: true });
+    }
+    const flyStep = new THREE.Vector3();
+    const look = new THREE.Vector3();
+    const forward = new THREE.Vector3();
+    const side = new THREE.Vector3();
+    /** Moves the camera for the keys held since the last frame; true while any are held. */
+    const fly = (shift: boolean) => {
+      if (!held.size) return false;
+      const now = performance.now();
+      // Time held since the last step, so slow frames move as far as fast ones (capped, so a stall can't jump).
+      const dt = Math.min(0.5, (now - flyLast) / 1000);
+      flyLast = now;
+      const speed = (shift ? 9 : 3) * dt;
+      camera.getWorldDirection(forward);
+      forward.z = 0;
+      if (forward.lengthSq() < 1e-6) forward.set(0, 1, 0).applyQuaternion(camera.quaternion).setZ(0);
+      forward.normalize();
+      side.crossVectors(forward, camera.up).normalize();
+      flyStep.set(0, 0, 0);
+      if (held.has("KeyW")) flyStep.add(forward);
+      if (held.has("KeyS")) flyStep.sub(forward);
+      if (held.has("KeyD")) flyStep.add(side);
+      if (held.has("KeyA")) flyStep.sub(side);
+      if (held.has("KeyE")) flyStep.z += 1;
+      if (held.has("KeyQ")) flyStep.z -= 1;
+      if (flyStep.lengthSq()) {
+        flyStep.normalize().multiplyScalar(speed);
+        camera.position.add(flyStep);
+        controls.target.add(flyStep);
+      }
+      // Look around from where the camera is: the point it turns around moves, the camera stays.
+      const turn = 2.5 * dt;
+      const yaw = (held.has("KeyJ") ? turn : 0) - (held.has("KeyL") ? turn : 0);
+      const pitch = (held.has("KeyI") ? turn : 0) - (held.has("KeyK") ? turn : 0);
+      if (yaw || pitch) {
+        look.subVectors(controls.target, camera.position);
+        if (yaw) look.applyAxisAngle(camera.up, yaw);
+        if (pitch) {
+          const tilted = look.clone().applyAxisAngle(side.crossVectors(look, camera.up).normalize(), pitch);
+          // Not straight up or down, where turning has no meaning.
+          if (Math.abs(tilted.clone().normalize().z) < 0.97) look.copy(tilted);
+        }
+        controls.target.addVectors(camera.position, look);
+      }
+      return true;
+    };
+    // Where the person left the field camera is kept with the pane (AdvantageScope keeps it with the tab).
+    let saveTimer = 0;
+    const writeView = () => {
+      saveTimer = 0;
+      if (modeRef.current !== "orbit" || !moved) return;
+      const view = [...camera.position.toArray(), ...controls.target.toArray()].map((v) => Math.round(v * 1000) / 1000).join(",");
+      if (paneRef.current.options?.view === view) return;
+      useStudio.getState().updatePane(paneRef.current.id, (p) => ({ ...p, options: { ...p.options, view } }));
+      // A rebuild in this same commit reads it before the pane re-renders.
+      paneRef.current = { ...paneRef.current, options: { ...paneRef.current.options, view } };
+    };
+    const saveView = () => {
+      window.clearTimeout(saveTimer);
+      saveTimer = window.setTimeout(() => !disposed && writeView(), 400);
+    };
+    controls.addEventListener("end", saveView);
+    // Zooming in close to the point the camera turns around carries it forward, so scrolling keeps going.
+    canvas.addEventListener(
+      "wheel",
+      (e) => {
+        if (e.deltaY >= 0 || !controls.enabled) return;
+        const dist = camera.position.distanceTo(controls.target);
+        if (dist > 0.6) return;
+        camera.getWorldDirection(look);
+        controls.target.addScaledVector(look, 0.6 - dist + 0.25);
+        framed = false;
+        moved = true;
+        schedule();
+        saveView();
+      },
+      { passive: true },
+    );
 
     // The field: the real model once loaded, the simple one meanwhile and when there is none.
     const fieldHolder = new THREE.Group();
@@ -667,7 +816,7 @@ export default function Field3D({ pane }: { pane: Pane }) {
         // robotModel(): child 0 holds the base, the rest are the articulated components.
         return { obj, components: obj.children.slice(1) };
       }
-      const b = boxRobot(Number(paneRef.current.options?.robotSize ?? 0.9));
+      const b = boxRobot(robotSizeFor(paneRef.current.options).size);
       return { obj: b.obj, components: [], bumper: b.bumper };
     };
     const segmentsFor = (key: string, color: string, width: number) => {
@@ -692,11 +841,18 @@ export default function Field3D({ pane }: { pane: Pane }) {
     };
     const logIds = new WeakMap<LogData, number>();
     let nextLogId = 0;
+    // The box robots are rebuilt when the pane's robot size changes.
+    let boxSize = "";
 
     const render = () => {
       frame = 0;
       const s = useStudio.getState();
       const p = paneRef.current;
+      const robotBox = robotSizeFor(p.options).size.join("x");
+      if (robotBox !== boxSize) {
+        if (!template) clearRobots();
+        boxSize = robotBox;
+      }
       const log = s.log;
       const time = s.time;
       const seen = new Set<string>();
@@ -806,7 +962,7 @@ export default function Field3D({ pane }: { pane: Pane }) {
               seen.add(k);
               const states = moduleStates(log.valueAt(c.sig.id, time), c.sig.id);
               const order = (c.opts.order ?? SWERVE_ORDERS[0].id).split(",").map((x) => CORNERS[x.trim()] ?? [0, 0]);
-              const [hx, hy] = template?.modules ?? [Number(p.options?.robotSize ?? 0.9) / 2 - 0.15, Number(p.options?.robotSize ?? 0.9) / 2 - 0.15];
+              const [hx, hy] = template?.modules ?? robotSizeFor(p.options).size.map((m) => m / 2 - 0.15);
               const pts: number[] = [];
               const v = new THREE.Vector3();
               const push = (rm: THREE.Matrix4, x: number, y: number) => {
@@ -821,10 +977,16 @@ export default function Field3D({ pane }: { pane: Pane }) {
                     speed = -speed;
                     angle += Math.PI;
                   }
-                  if (speed < 0.05) return;
-                  const len = 36 * IN * speed;
                   const [cx, cy] = [order[i][0] * hx, order[i][1] * hy];
                   const [dx, dy] = [Math.cos(angle), Math.sin(angle)];
+                  if (st.angleOnly) {
+                    // A module position: the wheel's direction, no speed arrow.
+                    push(rm, cx - dx * 0.1, cy - dy * 0.1);
+                    push(rm, cx + dx * 0.1, cy + dy * 0.1);
+                    return;
+                  }
+                  if (speed < 0.05) return;
+                  const len = 36 * IN * speed;
                   const [fx, fy] = [cx + dx * len, cy + dy * len];
                   const back = (s: number) => [fx - dx * 0.1 - dy * 0.1 * s, fy - dy * 0.1 + dx * 0.1 * s] as const;
                   push(rm, cx, cy);
@@ -1057,7 +1219,17 @@ export default function Field3D({ pane }: { pane: Pane }) {
         if (k < 1) schedule();
         else tween = undefined;
       }
+      if (fly(shiftHeld)) schedule();
       if (controls.update()) schedule();
+      // Where the camera is and the point it looks at (field metres), for tests and agents reading the page.
+      renderer.domElement.dataset.camera = camera.position
+        .toArray()
+        .map((v) => v.toFixed(2))
+        .join(",");
+      renderer.domElement.dataset.target = controls.target
+        .toArray()
+        .map((v) => v.toFixed(2))
+        .join(",");
       renderer.render(scene, camera);
     };
 
@@ -1084,6 +1256,19 @@ export default function Field3D({ pane }: { pane: Pane }) {
     showSimple();
     resize();
     setCamera(modeRef.current, false);
+    // Back where the person left it, if they moved the field camera before.
+    const saved = String(paneRef.current.options?.view ?? "")
+      .split(",")
+      .map(Number);
+    if (modeRef.current === "orbit" && saved.length === 6 && saved.every(Number.isFinite)) {
+      camera.position.set(saved[0], saved[1], saved[2]);
+      controls.target.set(saved[3], saved[4], saved[5]);
+      framed = false;
+      moved = true;
+      controls.update();
+    }
+    // Keys still held from before a rebuild go on flying.
+    if (held.size) flyStart();
 
     (async () => {
       let list: Asset[] = [];
@@ -1183,6 +1368,17 @@ export default function Field3D({ pane }: { pane: Pane }) {
       handle.current = undefined;
       cancelAnimationFrame(frame);
       ro.disconnect();
+      // A rebuild (or closing) must not lose where the camera was just left, nor the view's focus.
+      if (saveTimer) {
+        window.clearTimeout(saveTimer);
+        writeView();
+      }
+      flyKeys.current.focused = document.activeElement === canvas;
+      el.removeEventListener("pointerenter", enter);
+      el.removeEventListener("pointerleave", leave);
+      window.removeEventListener("keydown", keyDown, true);
+      window.removeEventListener("keyup", keyUp, true);
+      window.removeEventListener("blur", keyClear);
       unsubscribe();
       controls.dispose();
       clearRobots();
@@ -1253,12 +1449,15 @@ export default function Field3D({ pane }: { pane: Pane }) {
   return (
     <div className="st-graph">
       <div className="st-field-bar">
-        {log && <button className="st-btn st-btn-sm" disabled={info.loading} onClick={() => setSetup(true)}>Set up robot</button>}
         <FieldSources pane={pane} dim="3d" />
+        {log && (
+          <button className="st-btn st-btn-sm st-field-setup" disabled={info.loading} title="Pick the robot's pose, model and mechanism signals" onClick={() => setSetup(true)}>
+            <Settings2 size={13} aria-hidden /> Set up robot
+          </button>
+        )}
         {setup && log && <RobotSetup pane={pane} log={log} robots={info.robots} close={() => setSetup(false)} />}
       </div>
       <div className="st-graph-plot st-three" ref={host}>
-        {!pane.signals.length && <div className="st-empty-hint">Choose Set up robot or drag a pose here</div>}
         <div className="st-three-bar">
           <div className="st-three-seg" role="group" aria-label="Camera">
             {cameraModes.map((c) => (
@@ -1309,6 +1508,9 @@ export default function Field3D({ pane }: { pane: Pane }) {
             </select>
           )}
         </div>
+      </div>
+      {/* Notes sit under the drawing, never over it; the drawing takes the room left. */}
+      <div className="st-three-notes">
         {info.loading && (
           <div className="st-three-note is-quiet" role="status" aria-label="3D field loading">
             {info.fetching ? `Loading the ${season.year} field… ${info.fetching.total ? `${Math.min(99, Math.round((info.fetching.received / info.fetching.total) * 100))}%` : MB(info.fetching.received)}` : "Loading the 3D field…"}
@@ -1381,6 +1583,7 @@ export default function Field3D({ pane }: { pane: Pane }) {
           </div>
         )}
       </div>
+      {!pane.signals.length && <AssignFooter text="Drop a pose here or choose a signal" groups={POSE_GROUPS} pick={(id) => useStudio.getState().addSignal(pane.id, { id, role: (log && bestKind(log, id).role) || "robot" })} />}
     </div>
   );
 }
