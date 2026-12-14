@@ -36,6 +36,7 @@ import {
   fieldModel,
   isDownloading,
   onDownload,
+  onModelLoad,
   paint,
   parseConfig,
   pieceModel,
@@ -272,6 +273,8 @@ interface Info {
   offer?: Downloadable;
   /** Why the download is not offered (offline, web build). */
   why?: string;
+  /** The app's own field model coming over the network (the web Studio): bytes so far and in all. */
+  fetching?: { received: number; total?: number };
   /** Robot models on this computer (team's first). */
   robots: Asset[];
   /** Robot drawn as CAD (its name), or the simple box. */
@@ -1098,7 +1101,7 @@ export default function Field3D({ pane }: { pane: Pane }) {
     (async () => {
       let list: Asset[] = [];
       try {
-        list = desktop ? await assets() : [];
+        list = await assets();
       } catch {
         list = [];
       }
@@ -1107,9 +1110,14 @@ export default function Field3D({ pane }: { pane: Pane }) {
       setInfo((i) => ({ ...i, robots: robotAssets }));
       loadRobot(robotRef.current);
       const field = seasonField(list, season);
+      let failed: string | undefined;
       if (field) {
+        // The app's own field comes over the network on the web: say how far along it is.
+        const stopFetching = onModelLoad((d) => {
+          if (!disposed && d.path.startsWith(`${field.dir}/model`)) setInfo((i) => ({ ...i, fetching: { received: d.received, total: d.total } }));
+        });
         try {
-          const real = await fieldModel(field, season);
+          const real = await fieldModel(field, season).finally(stopFetching);
           if (disposed) return;
           const holder = new THREE.Group();
           holder.position.set(real.offset.x, real.offset.y, 0);
@@ -1131,7 +1139,7 @@ export default function Field3D({ pane }: { pane: Pane }) {
           stations = (real.config.driverStations ?? []).map(([x, y]) => [real.offset.x - x, real.offset.y - y]);
           staged = stagedPieces(real.root, real.config);
           if (!moved) setCamera(modeRef.current, false);
-          setInfo((i) => ({ ...i, loading: false, field: real.config.name ?? field.name }));
+          setInfo((i) => ({ ...i, loading: false, fetching: undefined, field: real.config.name ?? field.name }));
           schedule();
           const fieldPiece = await pieceModel(field, season.gamePiece);
           if (disposed) return;
@@ -1144,14 +1152,17 @@ export default function Field3D({ pane }: { pane: Pane }) {
           freeBall();
           schedule();
           return;
-        } catch {
-          // The simple field stays.
+        } catch (e) {
+          // The simple field stays; the desktop app downloads its own copy below.
+          failed = String(e instanceof Error ? e.message : e);
         }
       }
+      if (disposed) return;
       if (!desktop) {
-        setInfo((i) => ({ ...i, loading: false, why: "web" }));
+        setInfo((i) => ({ ...i, loading: false, fetching: undefined, why: failed ? `could not be loaded: ${failed}` : "web" }));
         return;
       }
+      setInfo((i) => ({ ...i, fetching: undefined }));
       try {
         const offered = (await downloadables()).filter((d) => season.advantageScopeField.test(d.name));
         // 2025 had two field builds; the welded one is the common one.
@@ -1310,7 +1321,11 @@ export default function Field3D({ pane }: { pane: Pane }) {
             </select>
           )}
         </div>
-        {info.loading && <div className="st-three-note is-quiet">Loading the 3D field…</div>}
+        {info.loading && (
+          <div className="st-three-note is-quiet" role="status" aria-label="3D field loading">
+            {info.fetching ? `Loading the ${season.year} field… ${info.fetching.total ? `${Math.min(99, Math.round((info.fetching.received / info.fetching.total) * 100))}%` : MB(info.fetching.received)}` : "Loading the 3D field…"}
+          </div>
+        )}
         {fetching && (
           <div className="st-three-note is-quiet" role="status" aria-label="3D field download">
             {pct !== undefined ? `Downloading the ${season.year} field… ${pct}%` : `Downloading the ${season.year} field…`}
@@ -1336,7 +1351,9 @@ export default function Field3D({ pane }: { pane: Pane }) {
                     ? "The real field model downloads in the Mayhem desktop app."
                     : info.why === "none"
                       ? `AdvantageScope's asset library has no ${season.year} field model.`
-                      : `The real field model could not be listed: ${info.why}`}
+                      : info.why?.startsWith("could not be loaded")
+                        ? `The real field model ${info.why}`
+                        : `The real field model could not be listed: ${info.why}`}
               </p>
             )}
             {fieldNote && info.offer && (

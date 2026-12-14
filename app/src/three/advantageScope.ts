@@ -1,7 +1,8 @@
 // AdvantageScope's 3D assets (github.com/Mechanical-Advantage/AdvantageScopeAssets, BSD licence):
 // the season field (Field3d_*) and robot models (Robot_*: the team's CAD from AdvantageScope's
 // userAssets, or a stock one), as AdvantageScope itself lays them out. Shared by the Changes
-// page's 3D replay and Studio's 3D field. Every model file is fetched and parsed once per app run
+// page's 3D replay and Studio's 3D field. The seasons' fields ship with the app, desktop and web
+// (scripts/fetch-field-models.mjs → public/ascope), read only when a 3D view needs one. Every model file is fetched and parsed once per app run
 // and shared: callers clone it (geometry and materials stay shared, so callers must not dispose
 // them; see `ownedByCache`).
 import * as THREE from "three";
@@ -18,6 +19,8 @@ export interface Asset {
   user?: boolean;
   /** Committed in the robot repo (tools/sim/advantagescope). */
   team?: boolean;
+  /** Ships with the app (public/ascope). */
+  bundled?: boolean;
   config: string;
   models: string[];
 }
@@ -54,6 +57,77 @@ export const parseConfig = (asset: Asset | undefined): AssetConfig => {
   }
 };
 
+/** The field models that ship with the app: index.json and <name>/<model>.gz, next to the page. */
+const BUNDLED = `${import.meta.env.BASE_URL}ascope/`;
+/** Asset folders (URLs) of the bundled models, whose files are gzipped. */
+const bundledDirs = new Set<string>();
+let bundledList: Promise<Asset[]> | undefined;
+/**
+ * The field models built into the app, from its ascope/index.json: `{ assets: [{ kind, name, config,
+ * models, gzip }] }` (config: AdvantageScope's config.json). None when the build has none (404).
+ */
+export function bundledAssets() {
+  if (!bundledList) {
+    const loading = (async (): Promise<Asset[]> => {
+      const root = new URL(BUNDLED, document.baseURI);
+      const response = await fetch(new URL("index.json", root), { cache: "no-cache" });
+      if (response.status === 404) return [];
+      if (!response.ok) throw new Error(`The app's field models could not be listed (${response.status}).`);
+      const index = (await response.json()) as { assets?: { kind?: string; name?: string; config?: unknown; models?: string[]; gzip?: boolean }[] };
+      return (index.assets ?? []).flatMap((a) => {
+        if ((a.kind !== "field" && a.kind !== "robot") || !a.name || !Array.isArray(a.models)) return [];
+        const dir = new URL(encodeURIComponent(a.name), root).href;
+        if (a.gzip) bundledDirs.add(dir);
+        return [{ kind: a.kind, name: a.name, dir, config: typeof a.config === "string" ? a.config : JSON.stringify(a.config ?? {}), models: a.models, bundled: true }];
+      });
+    })();
+    loading.catch(() => bundledList === loading && (bundledList = undefined));
+    bundledList = loading;
+  }
+  return bundledList;
+}
+
+type LoadListener = (state: { path: string; received: number; total?: number }) => void;
+const loadListeners = new Set<LoadListener>();
+/** Hear a bundled model's download progress (on the web it comes over the network). */
+export function onModelLoad(listener: LoadListener) {
+  loadListeners.add(listener);
+  return () => void loadListeners.delete(listener);
+}
+
+/** A bundled model file's bytes (`<path>.gz`, inflated), reporting progress at most every 256 KB. */
+async function fetchBundled(path: string) {
+  const response = await fetch(`${path}.gz`);
+  if (!response.ok || !response.body) throw new Error(`Could not load the field model ${path.split("/").slice(-2).join("/")} (${response.status}).`);
+  const total = Number(response.headers.get("content-length")) || undefined;
+  let received = 0;
+  let told = -Infinity;
+  const counted = response.body.pipeThrough(
+    new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>({
+      transform(chunk, out) {
+        received += chunk.byteLength;
+        if (received - told >= 1 << 18) {
+          told = received;
+          loadListeners.forEach((l) => l({ path, received, total }));
+        }
+        out.enqueue(chunk);
+      },
+    }),
+  );
+  const bytes = await new Response(counted).arrayBuffer();
+  // Inflate only gzip data: a host that sends .gz with Content-Encoding: gzip has the browser inflate it already.
+  const head = new Uint8Array(bytes, 0, Math.min(2, bytes.byteLength));
+  if (head[0] !== 0x1f || head[1] !== 0x8b) return bytes;
+  return new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
+}
+
+/** A model file's bytes: the app's own (bundled) or, on the desktop, one on this computer. */
+export async function modelBytes(path: string): Promise<ArrayBuffer> {
+  if (bundledDirs.has(path.slice(0, path.lastIndexOf("/")))) return fetchBundled(path);
+  const raw = await invoke<ArrayBuffer | number[]>("ascope_model", { path });
+  return raw instanceof ArrayBuffer ? raw : Uint8Array.from(raw).buffer;
+}
+
 const loader = new GLTFLoader();
 const models = new Map<string, Promise<THREE.Group>>();
 /** Geometries and materials that belong to the model cache: a scene being torn down must leave them. */
@@ -62,8 +136,7 @@ export const ownedByCache = new WeakSet<object>();
 /** One GLB model, loaded once and shared. Clone it before adding it to a scene. */
 export function model(path: string) {
   if (!models.has(path)) {
-    const loading = invoke<ArrayBuffer | number[]>("ascope_model", { path })
-      .then((raw) => (raw instanceof ArrayBuffer ? raw : Uint8Array.from(raw).buffer))
+    const loading = modelBytes(path)
       .then((bytes) => new Promise<THREE.Group>((done, fail) => loader.parse(bytes, "", (g) => done(g.scene), fail)))
       .then((scene) => {
         scene.traverse((o) => {
@@ -92,13 +165,25 @@ const robotRepo = () => {
   }
 };
 let assetList: Promise<Asset[]> | undefined;
-/** Every field and robot asset on this computer: the robot repo's, AdvantageScope's folders and Mayhem's downloads. */
+/**
+ * Every field and robot asset: on the desktop, this computer's (the robot repo's, AdvantageScope's folders
+ * and Mayhem's downloads) first, then the app's own fields it has no copy of; on the web, the app's own.
+ */
 export const assets = () => {
   if (!assetList) {
-    const loading = invoke<Asset[]>("ascope_assets", { repo: robotRepo() }).then((list) =>
-      // Older desktop builds don't say which are the team's own: AdvantageScope keeps those in userAssets.
-      list.map((a) => ({ ...a, user: Boolean(a.team) || (a.user ?? /userAssets/.test(a.dir)) })),
-    );
+    const local = desktop
+      ? invoke<Asset[]>("ascope_assets", { repo: robotRepo() }).then((list) =>
+          // Older desktop builds don't say which are the team's own: AdvantageScope keeps those in userAssets.
+          list.map((a) => ({ ...a, user: Boolean(a.team) || (a.user ?? /userAssets/.test(a.dir)) })),
+        )
+      : Promise.resolve([]);
+    const loading: Promise<Asset[]> = Promise.allSettled([local, bundledAssets()]).then(([mine, ours]) => {
+      if (mine.status === "rejected" && ours.status === "rejected") throw mine.reason;
+      // A list missing a part is not kept: the next 3D view asks again.
+      if ((mine.status === "rejected" || ours.status === "rejected") && assetList === loading) assetList = undefined;
+      const have = mine.status === "fulfilled" ? mine.value : [];
+      return [...have, ...(ours.status === "fulfilled" ? ours.value.filter((b) => !have.some((a) => a.name === b.name)) : [])];
+    });
     loading.catch(() => assetList === loading && (assetList = undefined));
     assetList = loading;
   }
