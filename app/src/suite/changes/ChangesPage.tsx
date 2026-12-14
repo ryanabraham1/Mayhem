@@ -66,7 +66,23 @@ function Summary({ report, go }: { report: ReviewReport; go: (tab: Tab) => void 
   const tabFor = (area: Area): Tab => (area === "generated" ? "summary" : area === "code" ? "sim" : area);
   return (
     <div className="mx-review-summary">
+      {report.findings.length > 0 && (
+        <div>
+          <h2>Review findings</h2>
+          <ul className="mx-findings">
+            {report.findings.map((f, i) => (
+              <li key={i} className={`is-${f.level}`}>
+                <Badge tone={LEVEL_TONE[f.level]}>{f.level === "red" ? "safety" : f.level === "yellow" ? "review" : "ok"}</Badge>
+                <button type="button" className="mx-link" onClick={() => go(tabFor(f.area))}>
+                  {f.text}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <div className="mx-area-cards">
+        <h2>Review areas</h2>
         {areas.map(({ area, title, icon: Icon, empty }) => {
           const n = count(area);
           const level = report.findings.filter((f) => f.area === area).reduce<Level>((l, f) => (f.level === "red" || l === "red" ? "red" : f.level === "yellow" || l === "yellow" ? "yellow" : "green"), n ? "green" : "none");
@@ -79,18 +95,6 @@ function Summary({ report, go }: { report: ReviewReport; go: (tab: Tab) => void 
           );
         })}
       </div>
-      {report.findings.length > 0 && (
-        <ul className="mx-findings">
-          {report.findings.map((f, i) => (
-            <li key={i} className={`is-${f.level}`}>
-              <Badge tone={LEVEL_TONE[f.level]}>{f.level === "red" ? "safety" : f.level === "yellow" ? "review" : "ok"}</Badge>
-              <button type="button" className="mx-link" onClick={() => go(tabFor(f.area))}>
-                {f.text}
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
       {report.errors.map((e) => (
         <p key={e} className="mx-help is-bad">
           {e}
@@ -165,7 +169,6 @@ export function ChangesPage({ notify, go }: { notify: (message: string) => void;
     <div className="mx-page-scroll mx-changes">
       <PageHeader
         title="Changes"
-        subtitle="What a code change does to the robot: controls, state machines, values, hardware and autos, read straight from the code."
         actions={
           <>
             {desktop ? (
@@ -196,7 +199,7 @@ export function ChangesPage({ notify, go }: { notify: (message: string) => void;
                 <BranchRow key={b.name} branch={b} main={mainName} selected={branch?.name === b.name} open={() => show(b)} setAside={(aside) => reviews.setAside(b, aside)} />
               ))}
               {!reviews.toReview.length && (
-                <p className="mx-help">{reviews.main ? `Nothing is waiting. A branch shows up here when it has commits ${mainName} doesn't.` : "This folder has no main branch to review against."}</p>
+                <p className="mx-help">{reviews.main ? `No branches ahead of ${mainName}.` : "This folder has no main branch to review against."}</p>
               )}
               {reviews.error && <p className="mx-help is-bad">{reviews.error}</p>}
             </section>
@@ -248,7 +251,7 @@ export function ChangesPage({ notify, go }: { notify: (message: string) => void;
           )}
           {review.imported && (
             <p className="mx-help">
-              Showing a saved review: {review.imported.before.label} → {review.imported.after.label}.{" "}
+              Saved review · {review.imported.before.label} → {review.imported.after.label}.{" "}
               {desktop && review.repo && (
                 <button type="button" className="mx-link" onClick={() => review.setImported(undefined)}>
                   Back to the live repo
@@ -265,8 +268,8 @@ export function ChangesPage({ notify, go }: { notify: (message: string) => void;
             <EmptyState icon={GitCompare} title={desktop ? "Choose the robot code folder" : "Open a review file"}
               action={desktop ? <Button variant="primary" icon={FolderGit2} onClick={() => void chooseRepo()}>Choose robot code folder</Button> : undefined}>
               {desktop
-                ? "Pick the robot repository (for example FRC_Offseason_2026). Mayhem compares two versions of it and shows what changes on the robot."
-                : "In the browser, open a review made with: node scripts/mayhem.mjs review <robot repo> [before] [after] --json > review.json"}
+                ? "Compare two versions of the robot code."
+                : "Select a review.json file exported by Mayhem."}
             </EmptyState>
           ) : (
             <>

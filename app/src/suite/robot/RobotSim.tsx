@@ -12,10 +12,7 @@ import "../changes/changes.css";
 export function SimulationPage() {
   return (
     <div className="mx-page-scroll">
-      <PageHeader
-        title="Simulation"
-        subtitle="The robot code on this computer, run in its own simulation: every auto, every button and the team's scenarios."
-      />
+      <PageHeader title="Simulation" />
       <RobotSim />
     </div>
   );
@@ -65,7 +62,7 @@ export function RobotSim() {
   if (!desktop)
     return (
       <EmptyState icon={FlaskConical} title="Simulation needs the desktop app">
-        The desktop app builds the robot code and runs it in its own simulation (or use <code>mayhem.mjs sim</code>).
+        You can also run <code>mayhem.mjs sim</code> from the command line.
       </EmptyState>
     );
   if (!repo)

@@ -156,7 +156,6 @@ export function RoutineRail({
 
       <div className="mx-rail-head is-steps">
         <h2>Steps</h2>
-        <span className="mx-rail-sub">{routine.name}</span>
       </div>
       <ol className="mx-steps">
         <li>

@@ -290,7 +290,6 @@ export function PathConstraints({
         </div>
         <IconButton label="Close constraints" icon={X} onClick={close} />
       </div>
-      <p className="mx-help">Set how fast this path moves and turns.</p>
       <Segmented
         label="Constraint scope"
         value={scope}

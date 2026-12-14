@@ -240,7 +240,7 @@ export function TeamCloud({
         />
       </div>
       {!desktop ? (
-        <p className="mx-rail-note">Open the Mayhem desktop app to browse and download team recordings.</p>
+        <p className="mx-rail-note">Team recordings are available in the desktop app.</p>
       ) : !token.trim() ? (
         <p className="mx-rail-note">
           Add a device token from the team site&apos;s Connect Mayhem to see shared recordings.{" "}
@@ -268,6 +268,7 @@ export function TeamCloud({
 
 export function LogsPage({ notify, openRobot, season }: { notify: (m: string) => void; openRobot: () => void; season?: Season }) {
   const lib = useLogLibrary();
+  const [libraryOpen, setLibraryOpen] = useState(true);
   const [query, setQuery] = useState("");
   const [showArchived, setShowArchived] = useState(false);
   const [tab, setTab] = useState<Tab>("health");
@@ -362,9 +363,11 @@ export function LogsPage({ notify, openRobot, season }: { notify: (m: string) =>
     <div className="mx-logs">
       <PageHeader
         title="Logs"
-        subtitle="Every recording is checked for red flags and power problems as soon as it arrives."
         actions={
           <>
+            <Button aria-expanded={libraryOpen} aria-controls="log-library" onClick={() => setLibraryOpen(!libraryOpen)}>
+              {libraryOpen ? "Hide library" : "Show library"}
+            </Button>
             <button className="mx-sync-pill" onClick={openRobot}>
               <i className={`mx-dot is-${sync.config.autoPull ? (sync.reach === "reachable" ? "good" : "warn") : "neutral"}`} />
               {sync.config.autoPull
@@ -378,7 +381,7 @@ export function LogsPage({ notify, openRobot, season }: { notify: (m: string) =>
         }
       />
       <div className="mx-logs-grid">
-        <aside className="mx-rail" aria-label="Recordings">
+        <aside id="log-library" hidden={!libraryOpen} className="mx-rail" aria-label="Recordings">
           <div className="mx-rail-head">
             <h2>Library</h2>
             <span className="mx-rail-sub">{lib.logs.filter((l) => !l.archived).length}</span>
@@ -485,8 +488,7 @@ export function LogsPage({ notify, openRobot, season }: { notify: (m: string) =>
                 </div>
               }
             >
-              Plug into the robot over Ethernet and Mayhem pulls new WPILOG files automatically, checks them
-              for brownouts, faults, disconnects and loop overruns, and can upload them to team storage.
+              Import a WPILOG file or collect recordings over Ethernet.
             </EmptyState>
           ) : (
             <>
@@ -692,12 +694,11 @@ export function LogsPage({ notify, openRobot, season }: { notify: (m: string) =>
                     </div>
                   ) : (
                     <p className="mx-help">
-                      No per-device current signals found. Log supply current for each motor controller (or the PDH
-                      channels) to see which mechanisms drain the battery.
+                      Log motor controller or PDH channel currents to compare devices.
                     </p>
                   )}
                   <h3 className="mx-subhead">Signal mapping</h3>
-                  <p className="mx-help">Automatic detection uses signal names. Define an explicit mapping to override it; numbers alone do not identify electrical current.</p>
+                  <p className="mx-help">Override automatic signal matching below.</p>
                   <details>
                     <summary>Agent / custom signal mapping</summary>
                     <p className="mx-help">Download the signal catalog for an agent, then paste its mapping object here. Use volts for voltage and amperes for currents. deviceCurrents lists exactly which supply-current signals appear above; an empty list disables the ranking. Changes are saved for this log on this computer.</p>

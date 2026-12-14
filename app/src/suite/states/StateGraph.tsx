@@ -108,8 +108,10 @@ export function layoutGraph(
  * A single chain of steps laid out to fill the view: rows of cards that snake left to right,
  * then right to left, choosing the row length that shows the whole chain largest.
  */
-export function layoutChain(order: string[], wires: Wire[], view: Box, { w: W, h: H }: Box = NODE) {
-  const GX = 56, GY = 52;
+export function layoutChain(order: string[], wires: Wire[], view: Box, { w: W, h: H }: Box = NODE, labels = new Map<string, Box>()) {
+  // Leave room for the transition label and both ends of the arrow.
+  const GX = Math.max(96, ...Array.from(labels.values(), (box) => box.w + 50));
+  const GY = Math.max(76, ...Array.from(labels.values(), (box) => box.h + 38));
   const fitScale = (perRow: number) => {
     const rows = Math.ceil(order.length / perRow);
     const width = PAD * 2 + perRow * (W + GX) - GX, height = PAD * 2 + rows * (H + GY) - GY;
@@ -358,7 +360,7 @@ export function StateGraph({
   const { positions, geometry, width, height } = useMemo(
     () =>
       chain
-        ? layoutChain(chain, wires.map((w) => ({ key: w.key, from: w.from, to: w.t.to })), view!, nodeSize)
+        ? layoutChain(chain, wires.map((w) => ({ key: w.key, from: w.from, to: w.t.to })), view!, nodeSize, labelBoxes)
         : layoutGraph(
             wired.nodes.map((n) => n.id),
             graph.initial,
@@ -488,6 +490,7 @@ export function StateGraph({
         style={{
           width: width * scale,
           height: height * scale,
+          marginTop: zoom === "fit" && chain ? Math.max(8, (box.h - height * scale) / 2) : undefined,
           // Zoomed in or out by hand: room around the graph, so zooming can keep the point under
           // the cursor still and the graph can be panned past its edges.
           ...(zoom === "fit" ? {} : { padding: `${Math.round(box.h / 2)}px ${Math.round(box.w / 2)}px`, margin: 0, boxSizing: "content-box" as const }),

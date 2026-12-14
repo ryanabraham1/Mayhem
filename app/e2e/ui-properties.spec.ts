@@ -53,7 +53,10 @@ for (const seed of SEEDS)
     const random = rng(seed);
     const steps: string[] = [];
     for (let i = 0; i < STEPS; i++) {
-      const targets = await page.locator("button:visible:enabled, [role=tab]:visible, input[type=checkbox]:visible:enabled, select:visible:enabled, input[type=text]:visible:enabled, input[type=number]:visible:enabled").all();
+      // Controls behind a modal remain visible but are inert until it closes.
+      const modal = page.locator("dialog:modal").last();
+      const surface = await modal.count() ? modal : page;
+      const targets = await surface.locator("button:visible:enabled, [role=tab]:visible, input[type=checkbox]:visible:enabled, select:visible:enabled, input[type=text]:visible:enabled, input[type=number]:visible:enabled").all();
       const roll = random();
       if (roll < 0.08) {
         const key = ["Escape", "Tab", "Enter", "ArrowDown", "ArrowRight"][Math.floor(random() * 5)];

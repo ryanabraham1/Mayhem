@@ -121,7 +121,6 @@ export function RobotNow({ openChanges }: { openChanges: () => void }) {
         )
       }
     >
-      {!desktop && <p className="mx-help">Reading the robot needs the desktop app.</p>}
       {stamp ? (
         <div className="mx-now-grid">
           <div className="mx-now-version">
@@ -149,7 +148,7 @@ export function RobotNow({ openChanges }: { openChanges: () => void }) {
             </div>
           )}
           {!repo ? (
-            <p className="mx-help">Choose the robot code folder (Changes or Tasks) to compare it with main.</p>
+            <p className="mx-help">Choose a repository in Changes to compare with main.</p>
           ) : !main ? (
             <p className="mx-help">The robot repo has no main branch to compare with.</p>
           ) : main.sha !== stamp.sha ? (
@@ -188,7 +187,7 @@ export function RobotNow({ openChanges }: { openChanges: () => void }) {
           {deployLog && <pre className="mx-deploy-log">{deployLog}</pre>}
         </div>
       ) : (
-        <p className={`mx-help ${problem ? "is-bad" : ""}`}>{problem ?? "Connect to the robot and click Check robot."}</p>
+        <p className={`mx-help ${problem ? "is-bad" : ""}`}>{problem ?? (desktop ? "Connect and select Check robot." : "Open the desktop app to check the robot.")}</p>
       )}
       <div className="mx-health">
         <h3>

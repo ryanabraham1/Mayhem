@@ -67,7 +67,7 @@ const toolHints: Record<EditorTool, string> = {
   pose: "Click the field to place a pose · Esc when done",
   translation: "Click to place a goal with any heading · Esc when done",
   handoff: "Click to place a pass-through point · Esc when done",
-  draw: "Drag along the route to add it after the selected step · hold Shift on release to keep the heading",
+  draw: "Drag along the route. Release with Shift to keep heading.",
 };
 
 export function AutosPage({ s }: { s: SuiteState }) {
@@ -251,7 +251,7 @@ export function AutosPage({ s }: { s: SuiteState }) {
               options={[...tools]}
               onChange={setTool}
             />
-            <span className="mx-stage-hint">{toolHints[tool]}</span>
+            {tool !== "select" && <span className="mx-stage-hint">{toolHints[tool]}</span>}
             <span className="mx-stage-spacer" />
             {errors > 0 ? (
               <Badge tone="bad">
