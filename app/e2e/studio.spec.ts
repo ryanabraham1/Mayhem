@@ -44,6 +44,19 @@ test("opens a log, builds a dashboard from it, and is driven by mouse and keyboa
   await expect(pane(page, "Line graph")).toContainText("DS:enabled");
   await expect(pane(page, "Console")).toContainText("Warning: brownout risk");
 
+  // A fixed section of the field must stay pixel-identical as the robot moves.
+  const field = pane(page, "2D field").getByLabel("2D field view");
+  const background = () => field.evaluate((c: HTMLCanvasElement) => {
+    const ctx = c.getContext("2d")!;
+    return Array.from(ctx.getImageData(Math.floor(c.width / 2) - 8, Math.floor(c.height / 2) - 8, 16, 16).data);
+  });
+  await expect.poll(async () => (await background()).some((x) => x !== 0)).toBe(true);
+  const before = await background();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
+  await expect.poll(() => pane(page, "Line graph").getByRole("button", { name: "Hide SystemStats/BatteryVoltage" }).textContent()).not.toContain("12.5");
+  await page.getByRole("button", { name: "Pause", exact: true }).click();
+  expect(await background()).toEqual(before);
+
   // Seeking moves every view's values: the chip shows the value at the cursor.
   const chip = pane(page, "Line graph").getByRole("button", { name: "Hide SystemStats/BatteryVoltage" });
   await page.keyboard.press("End");

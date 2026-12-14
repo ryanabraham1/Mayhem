@@ -606,6 +606,26 @@ export function createBridge(state) {
       state.teamAccount = null;
       return null;
     }
+    if (cmd === "team_dashboards") {
+      signedIn(args.site);
+      const rows = state.dashboards ??= [];
+      const b = args.body;
+      if (!b) return { dashboards: rows.map(({ layout, ...row }) => row) };
+      if (b.action === "create") {
+        const row = { id: String(rows.length + 1), revision: 1, layout: b.layout, name: b.layout.name, mine: true, shared: false };
+        rows.push(row);
+        return row;
+      }
+      const row = rows.find((r) => r.id === b.id);
+      if (!row) return { error: "Missing dashboard" };
+      if (b.action === "open") return row;
+      if (b.revision !== row.revision) return { error: "The cloud copy changed." };
+      if (b.action === "delete") rows.splice(rows.indexOf(row), 1);
+      if (b.action === "share") row.shared = b.shared;
+      if (b.action === "save") Object.assign(row, { layout: b.layout, name: b.layout.name });
+      row.revision++;
+      return row;
+    }
     if (cmd === "list_team_logs") {
       signedIn(args.site);
       return { logs: state.team.map(({ path, ...log }) => log), next: null };

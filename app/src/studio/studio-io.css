@@ -95,3 +95,12 @@
 .st-time.is-toggle:hover { background: var(--mx-surface-2); }
 .st-time.is-toggle:focus-visible { outline: 2px solid var(--mx-accent); outline-offset: 0; }
 .st-time-mode { font-style: normal; font-family: var(--mx-font); font-size: 9.5px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--mx-accent); }
+dialog.st-modal { margin: auto; padding: 0; color: var(--mx-ink); width: min(460px, calc(100vw - 32px)); }
+dialog.st-modal::backdrop { background: rgb(10 8 20 / 32%); }
+.st-robot-setup label { display: grid; gap: 5px; font-weight: 500; font-size: 12px; }
+.st-app.st-app.st-app .st-robot-setup select { width: 100%; min-width: 0; }
+.st-robot-setup .st-modal-foot { justify-content: flex-end; }
+.st-cloud .st-modal-body { font-size: 13px; gap: 10px; }
+.st-cloud-row { display: grid; gap: 6px; padding-top: 12px; border-top: 1px solid var(--mx-line); overflow-wrap: anywhere; }
+.st-cloud-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.st-cloud [role="alert"] { color: var(--mx-bad); }

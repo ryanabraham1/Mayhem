@@ -70,6 +70,7 @@ function objectsLog() {
 
 async function openLog(page: Page) {
   await page.goto("/");
+  await page.getByRole("button", { name: "Toggle navigation" }).click();
   await page.getByRole("button", { name: "Studio", exact: true }).click();
   await page.getByLabel("Open log file").setInputFiles({ name: "objects.wpilog", mimeType: "application/octet-stream", buffer: objectsLog() });
   await page.getByRole("button", { name: "Build from this log" }).click();

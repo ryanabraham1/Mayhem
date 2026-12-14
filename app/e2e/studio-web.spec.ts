@@ -196,3 +196,38 @@ test("the web Studio ships the season fields, and downloads one only when a 3D v
   await page.screenshot({ path: test.info().outputPath("site-field.png") });
   expect(errors).toEqual([]);
 });
+
+test("cloud dashboards save privately, sync edits, share, and keep a conflict local", async ({ page, context }) => {
+  await context.addCookies([{ name: "team", value: "1", url: origin }]);
+  let revision = 0;
+  let shared = false;
+  let layout: Record<string, unknown> = {};
+  await page.route("**/api/robot-logs/dashboards", async (route) => {
+    const body = route.request().postDataJSON();
+    const row = () => ({ id: "stored", name: "Main", revision, shared, mine: true });
+    if (!body) return route.fulfill({ json: { dashboards: revision ? [row()] : [] } });
+    if (body.action === "open") return route.fulfill({ json: { ...row(), layout } });
+    if (body.action !== "create" && body.revision !== revision) return route.fulfill({ status: 409, json: { error: "The cloud copy changed." } });
+    if (body.action === "share") shared = body.shared;
+    else layout = body.layout;
+    revision++;
+    return route.fulfill({ json: row() });
+  });
+  await page.goto(`${origin}/studio/index.html?log=${SHA}`);
+  await page.getByRole("button", { name: "Build from this log" }).click();
+  const cloud = page.getByRole("button", { name: "Cloud dashboards", exact: true });
+  await cloud.click();
+  await page.getByRole("button", { name: "Sync this dashboard" }).click();
+  await expect(page.getByText("Private · v1")).toBeVisible();
+  await page.getByRole("button", { name: "Share with team" }).click();
+  await expect(page.getByText("Shared with team · v2")).toBeVisible();
+  await page.getByRole("button", { name: "Close cloud dashboards" }).click();
+  await page.getByRole("button", { name: "Add table" }).click();
+  await expect.poll(() => revision).toBe(3);
+  expect(JSON.stringify(layout)).toContain('"kind":"table"');
+  revision++;
+  await page.getByRole("button", { name: "Add console" }).click();
+  await expect(cloud).toHaveAttribute("title", "The cloud copy changed.");
+  await expect(page.getByRole("region", { name: "Console", exact: true })).toBeVisible();
+  expect(JSON.stringify(layout)).not.toContain('"kind":"console"');
+});

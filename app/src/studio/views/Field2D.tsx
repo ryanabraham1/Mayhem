@@ -235,6 +235,8 @@ export function Field2D({ pane }: { pane: Pane }) {
   const drag = useRef<{ x: number; y: number; at: [number, number]; view: View; moved: boolean } | null>(null);
   const hover = useRef<[number, number] | null>(null);
   const followed = useRef(false);
+  // Keep the field raster fixed during playback. Only the overlay changes between samples.
+  const background = useRef<{ key: string; bitmap: HTMLCanvasElement } | null>(null);
   const [zoomed, setZoomed] = useState(false);
   const field = fieldImageFor(pane.options);
   const image = useImage(field.image);
@@ -351,7 +353,23 @@ export function Field2D({ pane }: { pane: Pane }) {
       const { m, s: ppm, px, inv } = transform(w, h);
       ctx.lineCap = "round";
       ctx.lineJoin = "round";
-      drawFieldImage(ctx, field, image, m, theme, px, length, width);
+      if (image && !follow) {
+        const { width: bw, height: bh } = ctx.canvas;
+        const key = [field.id, bw, bh, m.a, m.b, m.c, m.d, m.e, m.f].join("|");
+        if (background.current?.key !== key) {
+          const bitmap = background.current?.bitmap ?? document.createElement("canvas");
+          bitmap.width = bw;
+          bitmap.height = bh;
+          const layer = bitmap.getContext("2d")!;
+          layer.setTransform(ctx.getTransform());
+          drawFieldImage(layer, field, image, m, theme, px, length, width);
+          background.current = { key, bitmap };
+        }
+        ctx.save();
+        ctx.resetTransform();
+        ctx.drawImage(background.current.bitmap, 0, 0);
+        ctx.restore();
+      } else drawFieldImage(ctx, field, image, m, theme, px, length, width);
       for (const { sig } of typed) {
         const heat = heatmaps.get(sig);
         if (!heat) continue;

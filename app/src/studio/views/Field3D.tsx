@@ -22,6 +22,7 @@ import { moduleStates, poses3, type Pose3 } from "../core/geometry.ts";
 import { useStudio } from "../store";
 import { readTheme, type Theme } from "./canvas";
 import { FieldSources, heatmapCanvas, inRange, seasonFor, timesBetween } from "./Field2D";
+import { RobotSetup } from "./RobotSetup";
 import { mechanismOf } from "./MechanismView";
 import { APRILTAG_VARIANTS, SWERVE_ORDERS, objectOptions, parents, rotationOf, type3d, type FieldType } from "./fieldObjects";
 import type { Season } from "../../suite/core/seasons.ts";
@@ -387,6 +388,7 @@ export default function Field3D({ pane }: { pane: Pane }) {
   const [version, setVersion] = useState(0);
   const [info, setInfo] = useState<Info>({ loading: true, robots: [], cameras: [] });
   const [progress, setProgress] = useState<{ received?: number; total?: number; error?: string } | undefined>();
+  const [setup, setSetup] = useState(false);
   const [hideNote, setHideNote] = useState(false);
   const handle = useRef<Handle>(undefined);
   const modeRef = useRef(mode);
@@ -1059,7 +1061,11 @@ export default function Field3D({ pane }: { pane: Pane }) {
           const spin = yaw - following.yaw;
           camera.position.sub(following.at).applyAxisAngle(Z, spin).add(at);
           controls.target.sub(following.at).applyAxisAngle(Z, spin).add(at);
-        } else tween.t1.copy(at);
+        } else {
+          // Seek or playback during the transition must move the camera and its target together.
+          tween.p1.sub(following.at).applyAxisAngle(Z, yaw - following.yaw).add(at);
+          tween.t1.copy(at);
+        }
         following = { at, yaw };
       }
       if (tween) {
@@ -1267,10 +1273,12 @@ export default function Field3D({ pane }: { pane: Pane }) {
   return (
     <div className="st-graph">
       <div className="st-field-bar">
+        {log && <button className="st-btn st-btn-sm" disabled={info.loading} onClick={() => setSetup(true)}>Set up robot</button>}
         <FieldSources pane={pane} dim="3d" />
+        {setup && log && <RobotSetup pane={pane} log={log} robots={info.robots} close={() => setSetup(false)} />}
       </div>
       <div className="st-graph-plot st-three" ref={host}>
-        {!pane.signals.length && <div className="st-empty-hint">Drag Pose2d or Pose3d signals here</div>}
+        {!pane.signals.length && <div className="st-empty-hint">Choose Set up robot or drag a pose here</div>}
         <div className="st-three-bar">
           <div className="st-three-seg" role="group" aria-label="Camera">
             {cameraModes.map((c) => (

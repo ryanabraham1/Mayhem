@@ -79,6 +79,7 @@ async function colours(page: Page, canvas: Locator) {
 
 async function openLog(page: Page) {
   await page.goto("/");
+  await page.getByRole("button", { name: "Toggle navigation" }).click();
   await page.getByRole("button", { name: "Studio", exact: true }).click();
   await page.getByLabel("Open log file").setInputFiles({ name: "drive.wpilog", mimeType: "application/octet-stream", buffer: robotLog() });
   await page.getByRole("button", { name: "Build from this log" }).click();
@@ -134,12 +135,18 @@ test("downloads the season's real field, draws the team's robot CAD with its mov
   expect(field.blue.x).toBeLessThan(0.4);
   await page.screenshot({ path: test.info().outputPath("real-field.png") });
 
-  // The robot's arm (orange) is a component: dropping the component poses on the pane swings it up.
+  // Setup picks the matching position and component array without dragging.
+  await pane.getByRole("button", { name: "Set up robot" }).click();
+  const setup = page.getByRole("dialog", { name: "Set up 3D robot" });
+  await expect(setup.getByLabel("Moving parts")).toHaveValue("/RealOutputs/Robot/Components");
+  await expect(setup.getByRole("status")).toContainText("Matched 1 component pose");
+  await setup.getByRole("button", { name: "Apply setup" }).click();
   await pane.getByRole("button", { name: "Robot", exact: true }).click();
   await expect(pane.getByRole("button", { name: "Robot", exact: true })).toHaveAttribute("aria-pressed", "true");
-  await dropOn(page, "/RealOutputs/Robot/Components", pane);
   await expect(pane.getByRole("listitem").filter({ hasText: "Components" })).toBeVisible();
   // At the start it points straight ahead, end-on to this camera; five seconds later it stands up.
+  // Wait for the 420 ms camera move before comparing the arm at two times.
+  await page.waitForTimeout(500);
   const endOn = (await colours(page, view)).orange.n;
   await page.getByRole("button", { name: "Forward 5 seconds" }).click();
   await expect.poll(async () => (await colours(page, view)).orange.n).toBeGreaterThan(Math.max(60, endOn * 3));

@@ -11,6 +11,7 @@ import { MenuHost, openMenu, type MenuItem } from "./Menu";
 import { useStudioCommands, type StudioHost } from "./commands";
 import { addFiles, openFiles } from "./actions";
 import { addLibraryLog, OpenLogTools } from "./LogTools";
+import { CloudDashboards } from "./CloudDashboards";
 import { LiveOptions } from "./LiveOptions";
 import { usePrefs } from "./prefs";
 import { ExportDialog } from "./ExportDialog";
@@ -585,6 +586,7 @@ export function StudioApp({ host = {}, brand, libraryExtra }: { host?: StudioHos
         <button className={`st-icon-btn ${library ? "is-on" : ""}`} aria-label={library ? "Hide library" : "Show library"} aria-pressed={library} title="Library" onClick={() => setLibrary(!library)}>
           <PanelLeft size={15} />
         </button>
+        {host.dashboards && <CloudDashboards {...host.dashboards} />}
         <DashboardTabs editing={editing} setEditing={setEditing} importDashboards={() => importInput.current?.click()} />
         <div className="st-toolbar-views" role="toolbar" aria-label="Add a view">
           {(["graph", "field2d", "field3d", "table", "stats", "swerve", "console"] as const).map((k) => {
