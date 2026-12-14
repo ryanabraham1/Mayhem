@@ -11,7 +11,7 @@ import { describeMatch, getMatchInfo, MatchType, tbaMatchKey, tbaMatchVideos } f
 import { autoSync } from "../video/autoSync";
 import { videoControllers, type VideoController } from "../video/controllers";
 import "../studio-nav.css";
-import { viewTime } from "../timeSelection";
+import { followLog, type Outside } from "../video/follow";
 
 const NEEDS_DESKTOP = "Downloading YouTube and The Blue Alliance videos needs the Mayhem desktop app (it runs yt-dlp). In the browser, download the video yourself and open the file.";
 
@@ -41,7 +41,7 @@ export function VideoView({ pane }: { pane: Pane }) {
   const [duration, setDuration] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [fps, setFps] = useState(30);
-  const [outside, setOutside] = useState<"before" | "after" | null>(null);
+  const [outside, setOutside] = useState<Outside>(null);
   const tbaChoices = useRef<{ id: string; title: string }[]>([]);
   const cancelSync = useRef<{ cancelled: boolean } | null>(null);
   const userLocked = useRef(false);
@@ -197,28 +197,7 @@ export function VideoView({ pane }: { pane: Pane }) {
   useEffect(() => {
     const v = video.current;
     if (!locked || !v) return;
-    let wasPlaying: boolean | null = null;
-    const apply = (s: ReturnType<typeof useStudio.getState>) => {
-      if (!s.log) return;
-      const target = viewTime(s) - s.log.start + offset;
-      const out = target < 0 ? "before" : v.duration && target > v.duration ? "after" : null;
-      setOutside(out);
-      const rate = Math.min(16, Math.max(0.0625, s.speed));
-      if (v.playbackRate !== rate) v.playbackRate = rate;
-      if (s.playing !== wasPlaying || out) {
-        wasPlaying = s.playing;
-        if (s.playing && !out) void v.play().catch(() => undefined);
-        else v.pause();
-      }
-      // While playing, the video runs on its own clock; correct only real drift.
-      if (!out && Math.abs(v.currentTime - target) > (s.playing ? 0.25 : 0.5 / fps)) v.currentTime = target;
-    };
-    apply(useStudio.getState());
-    const unsubscribe = useStudio.subscribe(apply);
-    return () => {
-      unsubscribe();
-      setOutside(null);
-    };
+    return followLog(v, offset, fps, setOutside);
   }, [locked, offset, fps, src]);
 
   // The video's own position and frame rate (measured from the frames it shows).

@@ -2,7 +2,7 @@
  * agents. Every change is a pure function from one workspace to the next. */
 import type { ComputedDef } from "./computed.ts";
 
-export const PANE_KINDS = ["graph", "field2d", "field3d", "table", "console", "stats", "swerve", "mechanism", "joysticks", "metadata", "video", "points"] as const;
+export const PANE_KINDS = ["graph", "field2d", "field3d", "table", "console", "stats", "swerve", "mechanism", "joysticks", "metadata", "video", "cameras", "points"] as const;
 export type PaneKind = (typeof PANE_KINDS)[number];
 
 export const PANE_LABEL: Record<PaneKind, string> = {
@@ -17,6 +17,7 @@ export const PANE_LABEL: Record<PaneKind, string> = {
   joysticks: "Joysticks",
   metadata: "Metadata",
   video: "Video",
+  cameras: "Cameras",
   points: "Points",
 };
 
@@ -109,7 +110,7 @@ function mapDashboard(w: Workspace, id: string, f: (d: Dashboard) => Dashboard):
  * Pane options that change how a pane is looked at, not what the dashboard holds, so a locked dashboard still
  * takes them: a graph's y zoom, a video's file and sync, a field's camera.
  */
-export const VIEW_OPTIONS: ReadonlySet<string> = new Set(["leftMin", "leftMax", "rightMin", "rightMax", "video", "youtube", "offset", "locked", "camera", "station", "fixedCamera", "fov", "follow"]);
+export const VIEW_OPTIONS: ReadonlySet<string> = new Set(["leftMin", "leftMax", "rightMin", "rightMax", "video", "youtube", "offset", "locked", "cameras", "camera", "station", "fixedCamera", "fov", "follow"]);
 
 /** Key order and absent-vs-undefined do not count as changes. */
 function canonical(value: unknown): unknown {
