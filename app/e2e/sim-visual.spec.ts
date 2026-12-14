@@ -13,6 +13,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tagCells } from "../src/three/aprilTags.ts";
 import type { SceneReport } from "../src/three/inspect.ts";
+import { writeFakeAscopeAsset } from "../../scripts/desktop-bridge.mjs";
 import { desktop, dialogPicks } from "./reviewBridge";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -120,10 +121,20 @@ async function recordedRobot(page: Page, frames: Frame[]) {
   );
 }
 
-async function openLive(page: Page, repo: string, frames: Frame[], name: string) {
+/**
+ * Opens the live sim. `decoy`: another version of the season's field installed on this computer (a
+ * small generated model in an AdvantageScope-like folder); the view must still draw the field the
+ * season names (WPILib's layout), which ships with the app.
+ */
+async function openLive(page: Page, repo: string, frames: Frame[], name: string, decoy?: string) {
   const bundledRequests: string[] = [];
   // Its own app data: another test's download of a fake field model must not stand in for the shipped one.
-  await desktop(page, repo, { bundled: FIELDS, bundledRequests, dataDir: mkdtempSync(join(tmpdir(), "mayhem-visual-")) });
+  const state = await desktop(page, repo, { bundled: FIELDS, bundledRequests, dataDir: mkdtempSync(join(tmpdir(), "mayhem-visual-")) });
+  if (decoy) {
+    const root = join(mkdtempSync(join(tmpdir(), "mayhem-visual-")), "autoAssets");
+    writeFakeAscopeAsset(root, decoy);
+    state.ascope.roots.push(root);
+  }
   await recordedRobot(page, frames);
   await page.setViewportSize({ width: 1500, height: 950 });
   await page.goto("/");
@@ -346,7 +357,8 @@ test("2025 REEFSCAPE: Pivotvator's live sim draws every coral and algae where it
   const frames = fixture("pivotvator-abba.json");
   const field = { length: 17.548, width: 8.052 };
   const repo = projectRepo({ name: "2025 REEFSCAPE", width: field.length, height: field.width }, { x: frames[0].RobotPose[0], y: frames[0].RobotPose[1] }, ROBOT);
-  await openLive(page, repo, frames, "Competition");
+  // AdvantageScope keeps 2025's AndyMark field too, listed before the welded one: the view must still draw WPILib's welded field.
+  await openLive(page, repo, frames, "Competition", "Field3d_2025FRCFieldAndyMarkV3");
 
   // Every frame of the run: pieces, robot parts, nothing off the field (and the view keeps up).
   for (let i = 0; i < frames.length; i += 8) checkFrame(await showFrame(page, frames, i), frames[i], field, { coral: true, algae: true });

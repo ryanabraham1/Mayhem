@@ -70,6 +70,8 @@ export const dialogPicks: string[] = [];
 export async function desktop(page: Page, repo: string, bundled?: { bundled: string; bundledRequests: string[]; dataDir?: string }) {
   // dataDir: the app's own files (its 3D model downloads among them); by default shared by this worker's tests.
   const state = bridgeState(repo, bundled?.dataDir);
+  // Only the models a test gives it: never the AdvantageScope assets installed on this computer.
+  state.ascope.home = false;
   state.robot = fakeRobot;
   state.picks = dialogPicks;
   await installBridge(page, createBridge(state), bundled);

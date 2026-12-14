@@ -278,11 +278,15 @@ export function matte(root: THREE.Object3D, field: boolean, hide?: RegExp) {
   });
 }
 
-/** The season's field asset: its own (by name), else any FRC field. */
-export const fieldFor = (list: Asset[], season: Season) =>
-  list.find((a) => a.kind === "field" && season.advantageScopeField.test(a.name)) ?? list.find((a) => a.kind === "field" && !/FTC/.test(a.name));
-/** Only the season's own field. */
-export const seasonField = (list: Asset[], season: Season) => list.find((a) => a.kind === "field" && season.advantageScopeField.test(a.name));
+/** The season's field asset: its own (seasonField), else any FRC field. */
+export const fieldFor = (list: Asset[], season: Season) => seasonField(list, season) ?? list.find((a) => a.kind === "field" && !/FTC/.test(a.name));
+/**
+ * Only the season's own field: the asset the season names (WPILib's layout, which the robot code's
+ * sim uses), else another version of that season's field. Never just the first match: AdvantageScope
+ * keeps 2025's AndyMark field (tags up to 7 cm off WPILib's welded layout) before its welded one.
+ */
+export const seasonField = (list: Asset[], season: Season) =>
+  list.find((a) => a.kind === "field" && a.name === season.advantageScopeAsset) ?? list.find((a) => a.kind === "field" && season.advantageScopeField.test(a.name));
 /**
  * The open project's robot model: the one its robot code (`repo`) commits. Only with no robot code
  * does one in AdvantageScope's userAssets stand in: that is whichever robot someone put there.

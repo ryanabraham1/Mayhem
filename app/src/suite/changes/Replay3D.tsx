@@ -7,7 +7,7 @@ import { invoke, nativeRead } from "../native";
 import { DEFAULT_SEASON, type Season } from "../core/seasons.ts";
 import { useRobotRepo } from "../robotRepo";
 import type { Shaded, WeldPart } from "../core/weld.ts";
-import { bundledAssets, forget, matte, model, type AssetConfig, type PieceShape } from "../../three/advantageScope.ts";
+import { bundledAssets, forget, matte, model, seasonField as pickSeasonField, type AssetConfig, type PieceShape } from "../../three/advantageScope.ts";
 import { tagMesh, tagPrint } from "../../three/aprilTags.ts";
 import { aim, exposeScene, sceneReport } from "../../three/inspect.ts";
 
@@ -297,11 +297,12 @@ const fetching = new Map<string, Promise<unknown>>();
  * keeps it). `onFetch` hears when it has to download.
  */
 export async function seasonField(season: Season, onFetch?: () => void, repo = ""): Promise<{ field: Asset; list: Asset[] }> {
-  const find = (list: Asset[]) => list.find((a) => a.kind === "field" && season.advantageScopeField.test(a.name));
+  const find = (list: Asset[]) => pickSeasonField(list, season);
   let list = await assets(repo);
   let field = find(list);
-  const ours = field ? undefined : find(await bundledAssets().catch(() => []));
-  if (ours) return { field: ours, list: [...list, ours] };
+  // The season's named field (WPILib's layout) that ships with the app beats another version of it on this computer.
+  const ours = field?.name === season.advantageScopeAsset ? undefined : find(await bundledAssets().catch(() => []));
+  if (ours && (!field || ours.name === season.advantageScopeAsset)) return { field: ours, list: [...list, ours] };
   if (!field) {
     onFetch?.();
     const name = season.advantageScopeAsset;
