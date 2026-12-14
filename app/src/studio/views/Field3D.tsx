@@ -724,6 +724,7 @@ export default function Field3D({ pane }: { pane: Pane }) {
       return ball;
     };
     const showSimple = () => {
+      renderer.domElement.dataset.field = "simple";
       if (simple) {
         fieldHolder.remove(simple);
         disposeOwned(simple);
@@ -1386,6 +1387,8 @@ export default function Field3D({ pane }: { pane: Pane }) {
           if (!moved) setCamera(modeRef.current, false);
           pieceField = field;
           setInfo((i) => ({ ...i, loading: false, fetching: undefined, field: real.config.name ?? field.name, pieces: gamePieceNames(real.config) }));
+          // Which field is drawn, for agents and tests: the asset name, or "simple".
+          renderer.domElement.dataset.field = field.name;
           schedule();
           return;
         } catch (e) {
