@@ -18,6 +18,7 @@ import {
   emptyDashboard,
   emptyWorkspace,
   fitWorkspace,
+  migrateStarter,
   movePane,
   parseWorkspace,
   removePane,
@@ -40,8 +41,9 @@ export const MAX_STUDIO_BYTES = 1024 * 1024 * 1024;
 function loadWorkspace(): Workspace {
   try {
     const raw = localStorage.getItem(WORKSPACE_KEY);
-    const parsed = raw ? parseWorkspace(JSON.parse(raw)) : null;
-    if (parsed) return parsed;
+    const saved = raw ? JSON.parse(raw) : null;
+    const parsed = parseWorkspace(saved);
+    if (parsed) return saved.blankStart ? parsed : migrateStarter(parsed);
   } catch {
     /* storage blocked or corrupt: start fresh */
   }
@@ -53,7 +55,7 @@ function saveWorkspace(w: Workspace) {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     try {
-      localStorage.setItem(WORKSPACE_KEY, JSON.stringify(w));
+      localStorage.setItem(WORKSPACE_KEY, JSON.stringify({ ...w, blankStart: true }));
     } catch {
       /* storage full or blocked: the workspace stays in memory */
     }
@@ -232,9 +234,9 @@ export const useStudio = create<StudioState>((set, get) => {
     saveWorkspace(w);
     set({ workspace: w });
   };
-  const fitToLog = (log: LogData, name: string) => {
+  const fitToLog = (log: LogData) => {
     const w = get().workspace;
-    const next = fitWorkspace(w, log.entries.map((e) => ({ id: e.key, name: e.name, type: e.type })), (id) => !!log.signal(id), name);
+    const next = fitWorkspace(w, (id) => !!log.signal(id));
     if (next !== w) commitWorkspace(next);
   };
   const tick = (now: number) => {
@@ -291,7 +293,7 @@ export const useStudio = create<StudioState>((set, get) => {
         const log = new LogData(name, result.buffer, result.index);
         logIndexes.set(log, result.index);
         const ms = performance.now() - started;
-        fitToLog(log, "Overview");
+        fitToLog(log);
         set({ log, status: "ready", loadMs: ms, time: log.start, range: [log.start, log.end || log.start + 1], selection: null, bookmarks: [] });
         return log;
       } catch (e) {
@@ -336,7 +338,7 @@ export const useStudio = create<StudioState>((set, get) => {
         const next = log.snapshot(end, { keepEmpty: prefs.liveMode === "lowBandwidth" });
         if (s.log && sameLiveEpoch(s.log, next)) next.adoptCaches(s.log);
         const first = !s.log;
-        if (first) fitToLog(next, "Live");
+        if (first) fitToLog(next);
         if (log.full && !s.live.full) set({ live: { ...s.live, full: true } });
         if (s.live.following) {
           const width = first ? LIVE_WINDOW : Math.max(1, Math.min(s.range[1] - s.range[0], 600));
@@ -382,7 +384,7 @@ export const useStudio = create<StudioState>((set, get) => {
         const log = new LogData(name, result.buffer, result.index);
         logIndexes.set(log, result.index);
         log.merge = { sources: result.sources, shift: result.shift };
-        fitToLog(log, "Overview");
+        fitToLog(log);
         // Keep the cursor and view on the same moment when the open log moved later to fit the new one.
         const moved = result.shift - (base?.merge?.shift ?? 0);
         const t = base ? s.time + moved : log.start;

@@ -36,8 +36,9 @@ test("opens a log, builds a dashboard from it, and is driven by mouse and keyboa
   await openStudio(page);
   await page.getByLabel("Open log file").setInputFiles({ name: "match.wpilog", mimeType: "application/octet-stream", buffer: matchLog() });
 
-  // The first log fills the empty dashboard: the pose on a field, voltage with enabled on a graph, the console.
+  // Explicitly build the dashboard: the pose on a field, voltage with enabled on a graph, the console.
   await expect(page.getByLabel("Library").getByText("match.wpilog")).toBeVisible();
+  await page.getByRole("button", { name: "Build from this log" }).click();
   await expect(pane(page, "2D field")).toBeVisible();
   await expect(pane(page, "Line graph")).toContainText("SystemStats/BatteryVoltage");
   await expect(pane(page, "Line graph")).toContainText("DS:enabled");
@@ -91,7 +92,8 @@ test("streams a robot's NetworkTables live, follows it, looks back, and saves th
     await page.getByLabel("Live robot").getByRole("button", { name: "Connect" }).click();
     await expect(page.getByLabel("Live robot")).toContainText("Streaming from 127.0.0.1");
 
-    // The empty dashboard fills from what the robot publishes, and values keep changing.
+    // Build a dashboard from what the robot publishes, and values keep changing.
+    await page.getByRole("button", { name: "Build from this log" }).click();
     await expect(pane(page, "2D field")).toBeVisible();
     const clock = page.getByLabel("Timeline", { exact: true }).locator(".st-time strong");
     const first = await clock.textContent();
@@ -128,6 +130,7 @@ test("connects the Robot page to a simulator on this computer, and Studio watche
     // A dashboard built for a log from another robot comes first.
     await openStudio(page);
     await page.getByLabel("Open log file").setInputFiles({ name: "match.wpilog", mimeType: "application/octet-stream", buffer: matchLog() });
+    await page.getByRole("button", { name: "Build from this log" }).click();
     await expect(pane(page, "2D field").getByRole("listitem")).toContainText("Odometry/Robot");
 
     // Robot → Connection: the simulator's address (it isn't on NetworkTables' usual port).
@@ -179,6 +182,7 @@ test("keeps a live session when the app closes, to open, save or delete later", 
     await expect(recent.getByRole("listitem")).toHaveCount(1);
     await recent.getByRole("button", { name: /^Open live session/ }).click();
     await expect(page.getByRole("tree", { name: "Signal list" })).toContainText("AdvantageKit");
+    await page.getByRole("button", { name: "Build from this log" }).click();
     await expect(pane(page, "2D field")).toBeVisible();
 
     const download = page.waitForEvent("download");

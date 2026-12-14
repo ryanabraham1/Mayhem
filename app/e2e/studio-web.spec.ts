@@ -95,7 +95,7 @@ test("web Studio opens logs by URL and from the team site's library, without the
   // Plain build: a log by URL, downloaded and opened; no team library.
   await page.goto(`${origin}/plain/index.html?url=${encodeURIComponent("/files/match.wpilog")}`);
   await expect(page.getByLabel("Library").getByText("match.wpilog")).toBeVisible();
-  await expect(page.getByRole("region", { name: "Line graph", exact: true })).toContainText("SystemStats/BatteryVoltage");
+  await expect(page.getByText("This dashboard is empty")).toBeVisible();
   await expect(page.getByRole("region", { name: "Team logs" })).toHaveCount(0);
 
   // Light/dark toggle, remembered for the next visit.
@@ -119,12 +119,13 @@ test("web Studio opens logs by URL and from the team site's library, without the
   await team.getByRole("button", { name: "Refresh team logs" }).click();
   await team.getByRole("button", { name: /qual-12\.wpilog/ }).click();
   await expect(page.getByLabel("Library").getByText("qual-12.wpilog").first()).toBeVisible();
-  await expect(page.getByRole("region", { name: "2D field", exact: true })).toBeVisible();
+  await expect(page.getByText("This dashboard is empty")).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`\\?log=${SHA}$`));
   await expect(team.getByRole("button", { name: /qual-12\.wpilog/ })).toHaveAttribute("aria-current", "true");
 
   // The site's "Open in Studio" link: ?log=<sha256> opens that log straight away.
   await page.goto(`${origin}/studio/index.html?log=${SHA}`);
+  await page.getByRole("button", { name: "Build from this log" }).click();
   await expect(page.getByRole("region", { name: "Line graph", exact: true })).toContainText("SystemStats/BatteryVoltage");
 
   expect(sockets.filter((u) => u.includes(":47820"))).toEqual([]);
@@ -171,6 +172,7 @@ test("the web Studio ships the season fields, and downloads one only when a 3D v
 
   // On the site: opening a log (graphs, 2D field) downloads no model.
   await page.goto(`${origin}/studio/index.html?url=${encodeURIComponent("/files/match.wpilog")}`);
+  await page.getByRole("button", { name: "Build from this log" }).click();
   await expect(page.getByRole("region", { name: "Line graph", exact: true })).toContainText("SystemStats/BatteryVoltage");
   await expect(page.getByRole("region", { name: "2D field", exact: true })).toBeVisible();
   expect(fieldRequests).toEqual([]);

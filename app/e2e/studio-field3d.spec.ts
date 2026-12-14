@@ -81,6 +81,7 @@ async function openLog(page: Page) {
   await page.goto("/");
   await page.getByRole("button", { name: "Studio", exact: true }).click();
   await page.getByLabel("Open log file").setInputFiles({ name: "drive.wpilog", mimeType: "application/octet-stream", buffer: robotLog() });
+  await page.getByRole("button", { name: "Build from this log" }).click();
   await expect(page.getByRole("region", { name: "2D field", exact: true })).toBeVisible();
 }
 

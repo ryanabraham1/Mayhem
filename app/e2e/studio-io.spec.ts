@@ -146,6 +146,7 @@ test("live: low bandwidth receives only fields in use, and tuning sends values t
 
     // The dashboard's graph shows battery voltage: that is received. The shot counter is in no view: it isn't,
     // though it is listed.
+    await page.getByRole("button", { name: "Build from this log" }).click();
     await expect(pane(page, "Line graph")).toContainText("BatteryVoltage");
     await expect.poll(() => robot.receivers("/AdvantageKit/SystemStats/BatteryVoltage")).toBe(1);
     expect(robot.receivers("/AdvantageKit/Shooter/ShotCount")).toBe(0);
