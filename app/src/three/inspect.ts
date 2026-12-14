@@ -108,6 +108,35 @@ export interface Inspectable {
   report: () => SceneReport;
   /** Puts the camera at `eye` looking at `target` (WPILib field metres) and redraws. */
   look: (eye: V3, target: V3) => void;
+  /** Everything along the line of sight through a pixel of the canvas (CSS pixels from its top left), nearest first. */
+  pick?: (x: number, y: number) => Picked[];
+  /** The scene itself, for a check to look into (hide a part and see what changes). */
+  scene?: THREE.Scene;
+}
+
+/** One surface a pixel's line of sight goes through: the mesh (and the named parts it is in), how far, and where (field metres). */
+export interface Picked {
+  path: string;
+  distance: number;
+  point: V3;
+}
+
+/** The surfaces seen through pixel (x, y) of `canvas`, nearest first: what draws a pixel. */
+export function pickAt(scene: THREE.Scene, camera: THREE.Camera, canvas: HTMLCanvasElement, offset: THREE.Vector2, x: number, y: number): Picked[] {
+  const rect = canvas.getBoundingClientRect();
+  const ray = new THREE.Raycaster();
+  ray.setFromCamera(new THREE.Vector2((x / rect.width) * 2 - 1, 1 - (y / rect.height) * 2), camera);
+  // A line is seen through a pixel when it passes within about half a pixel of the line of sight.
+  ray.params.Line.threshold = (camera instanceof THREE.PerspectiveCamera ? Math.tan((camera.fov * Math.PI) / 360) * 2 : 1) / rect.height;
+  return ray
+    .intersectObject(scene, true)
+    .filter((h) => visible(h.object))
+    .map((h) => {
+      const names: string[] = [];
+      for (let o: THREE.Object3D | null = h.object; o; o = o.parent) if (o.name) names.unshift(o.name);
+      const material = (h.object as THREE.Mesh).material as THREE.Material | undefined;
+      return { path: `${h.object.type}: ${names.join(" / ")}${material && !Array.isArray(material) ? ` [${material.name || material.type}${material.transparent ? ", see-through" : ""}]` : ""}`, distance: h.distance, point: v(h.point, offset) };
+    });
 }
 
 /** Hangs the view's report (and a camera to aim) on its canvas: `canvas.mayhem3d`, for the visual check. */

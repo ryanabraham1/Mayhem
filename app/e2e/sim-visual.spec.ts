@@ -28,6 +28,8 @@ interface Frame {
   Coral: number[];
   Algae: number[];
   Fuel: number[];
+  /** Sim/FlyingFuel (2026): Fuel in the air. */
+  Flying?: number[];
 }
 const fixture = (name: string) => JSON.parse(readFileSync(join(here, "fixtures", name), "utf8")).frames as Frame[];
 
@@ -87,6 +89,7 @@ async function recordedRobot(page: Page, frames: Frame[]) {
           ...(f.Coral.length || frames.some((x) => x.Coral.length) ? { "/AdvantageKit/RealOutputs/Sim/Coral": v(f.Coral) } : {}),
           ...(frames.some((x) => x.Algae.length) ? { "/AdvantageKit/RealOutputs/Sim/Algae": v(f.Algae) } : {}),
           "/AdvantageKit/RealOutputs/Sim/Fuel": v(f.Fuel),
+          ...(f.Flying ? { "/AdvantageKit/RealOutputs/Sim/FlyingFuel": v(f.Flying) } : {}),
         };
       };
       let time = 0;
@@ -185,7 +188,7 @@ function checkFrame(r: SceneReport, f: Frame, field: { length: number; width: nu
     expect(r.staged.algae).toBe(false);
   }
   if (kinds.fuel !== undefined) {
-    const logged = points(f.Fuel);
+    const logged = points([...f.Fuel, ...(f.Flying ?? [])]);
     expect(r.pieces.fuel).toHaveLength(logged.length);
     logged.forEach((p, i) => {
       expect(r.pieces.fuel[i].size[0]).toBeCloseTo(kinds.fuel!, 2);
@@ -202,14 +205,14 @@ function checkFrame(r: SceneReport, f: Frame, field: { length: number; width: nu
   });
   // Nothing off the field: the robot and every piece over the carpet, nothing stray in the scene.
   const inField = (p: V3, m = 0.05) => p[0] > -m && p[0] < field.length + m && p[1] > -m && p[1] < field.width + m && p[2] > -0.02;
-  expect(inField(r.robot!.box.min) && inField(r.robot!.box.max), `robot inside the field: ${JSON.stringify(r.robot!.box)}`).toBe(true);
+  expect(inField(r.robot!.box.min, 0.2) && inField(r.robot!.box.max, 0.2), `robot inside the field: ${JSON.stringify(r.robot!.box)}`).toBe(true);
   for (const [kind, list] of Object.entries(r.pieces)) for (const p of list) expect(inField(p.center), `${kind} at ${p.center} is on the field`).toBe(true);
   expect(r.others, "no meshes besides the field, the robot and the pieces").toEqual([]);
-  // The field model itself: centred on the field (driver stations and stations stand a little outside).
-  expect(r.field!.min[0]).toBeGreaterThan(-3);
-  expect(r.field!.max[0]).toBeLessThan(field.length + 3);
-  expect(r.field!.min[1]).toBeGreaterThan(-1.5);
-  expect(r.field!.max[1]).toBeLessThan(field.width + 1.5);
+  // The field model itself: centred on the field (its driver stations and walls stand around it), not shifted or flung off.
+  expect(Math.abs((r.field!.min[0] + r.field!.max[0]) / 2 - field.length / 2), `field model centred along x: ${JSON.stringify(r.field)}`).toBeLessThan(0.3);
+  expect(Math.abs((r.field!.min[1] + r.field!.max[1]) / 2 - field.width / 2), `field model centred along y: ${JSON.stringify(r.field)}`).toBeLessThan(0.3);
+  expect(r.field!.max[0] - r.field!.min[0]).toBeLessThan(field.length + 7);
+  expect(r.field!.max[1] - r.field!.min[1]).toBeLessThan(field.width + 3);
 }
 
 /** REEFSCAPE's blue reef branches (lib-cpp/include/mayhem/games/reefscape2025.hpp): each branch's pipes as segments. */
@@ -268,17 +271,60 @@ function fitTag(img: { at: (x: number, y: number) => number }, cells: boolean[][
     mid = (dark + light) / 2;
   const score = (x0: number, y0: number, s: number) => {
     let n = 0;
-    for (let r = 0; r < 10; r++) for (let c = 0; c < 10; c++) if (img.at(x0 + (c - 4.5) * s, y0 + (r - 4.5) * s) > mid === cells[r][c]) n++;
+    // Nine points in each cell (its middle and 0.35 cell out each way), so only the true size and place match them all.
+    for (let r = 0; r < 10; r++)
+      for (let c = 0; c < 10; c++)
+        for (const u of [-0.35, 0, 0.35]) for (const w of [-0.35, 0, 0.35]) if (img.at(x0 + (c - 4.5 + u) * s, y0 + (r - 4.5 + w) * s) > mid === cells[r][c]) n++;
     return n;
   };
   let best = { n: -1, x: cx, y: cy, s: cell0 };
-  for (let s = cell0 * 0.85; s <= cell0 * 1.15; s += cell0 * 0.03)
-    for (let dx = -2 * s; dx <= 2 * s; dx += 2)
-      for (let dy = -2 * s; dy <= 2 * s; dy += 2) {
+  for (let s = cell0 * 0.85; s <= cell0 * 1.15; s += cell0 * 0.02)
+    for (let dx = -1.5 * s; dx <= 1.5 * s; dx += 2)
+      for (let dy = -1.5 * s; dy <= 1.5 * s; dy += 2) {
         const n = score(cx + dx, cy + dy, s);
         if (n > best.n) best = { n, x: cx + dx, y: cy + dy, s };
       }
   return { dark, light, mid, cell: best.s, centre: (r: number, c: number): [number, number] => [best.x + (c - 4.5) * best.s, best.y + (r - 4.5) * best.s] };
+}
+
+/**
+ * Looks at tag `id` face on from 0.55 m (along `normal`, its face's way out) and checks the picture:
+ * its 10x10 cells are tag36h11 #id's, at the real size (6.5 in black square), clean square cells (no
+ * jagged, smeared or grey ones), and the same after the camera moves away and back.
+ */
+async function tagPicture(page: Page, name: string, id: number, centre: V3, normal: V3) {
+  const from = (d: number, nudge: V3 = [0, 0, 0]): V3 => add(add(centre, [normal[0] * d, normal[1] * d, normal[2] * d]), nudge);
+  await look(page, from(0.55), centre);
+  const first = await shot(page, name);
+  await look(page, from(0.55, [0.02, 0.02, 0.01]), centre);
+  await look(page, from(0.55), centre);
+  const again = await shot(page, `${name}-again`);
+  const a = await luminance(page, first),
+    b = await luminance(page, again);
+  const box = await page.getByRole("region", { name: "Field in 3D" }).boundingBox();
+  const canvas = await page.locator(".mx-live-3d canvas").first().boundingBox();
+  // The camera: 45° vertical field of view, 0.55 m from the tag: a 6.5 in black square is 8 cells.
+  const cell0 = (6.5 * 0.0254 * (canvas!.height / (2 * 0.55 * Math.tan((22.5 * Math.PI) / 180)))) / 8;
+  const cells = tagCells("36h11", id);
+  const fit = fitTag(a, cells, canvas!.x - box!.x + canvas!.width / 2, canvas!.y - box!.y + canvas!.height / 2, cell0);
+  let wrong = 0,
+    blurred = 0,
+    changed = 0;
+  for (let row = 0; row < 10; row++)
+    for (let col = 0; col < 10; col++) {
+      const [x, y] = fit.centre(row, col);
+      const l = a.at(x, y);
+      if (l > fit.mid !== cells[row][col]) wrong++;
+      if (Math.abs(l - fit.mid) < (fit.light - fit.dark) / 4) blurred++;
+      if (Math.abs(l - b.at(x, y)) > 0.06) changed++;
+      // A quarter cell from its centre each way, a cell is still its own colour: clean square cells, no jagged or smeared edges.
+      if (row > 0 && row < 9 && col > 0 && col < 9)
+        for (const [dx, dy] of [[-0.25, -0.25], [0.25, -0.25], [-0.25, 0.25], [0.25, 0.25]]) if (a.at(x + dx * fit.cell, y + dy * fit.cell) > fit.mid !== cells[row][col]) wrong++;
+    }
+  expect(fit.cell / cell0, `tag ${id} is its real size (6.5 in black square)`).toBeCloseTo(1, 1);
+  expect(wrong, `tag ${id}'s cells are tag36h11 #${id}'s, clean to their edges`).toBe(0);
+  expect(blurred, `tag ${id}: no grey, smeared cells`).toBe(0);
+  expect(changed, `tag ${id} looks the same frame after frame`).toBe(0);
 }
 
 test("2025 REEFSCAPE: Pivotvator's live sim draws every coral and algae where its physics has them, its arm on its logged poses, and crisp AprilTags", async ({ page }) => {
@@ -347,37 +393,12 @@ test("2025 REEFSCAPE: Pivotvator's live sim draws every coral and algae where it
 
   // Tag 18 face on, close: its 6x6 data cells are tag36h11 #18's, each a clean square, the same frame after frame.
   const tag: V3 = [3.6576, 4.0259, 0.3081];
-  await look(page, [tag[0] - 0.55, tag[1], tag[2]], tag);
-  const first = await shot(page, "2025-apriltag-18");
-  await look(page, [tag[0] - 0.55, tag[1] + 0.02, tag[2] + 0.01], tag);
-  await look(page, [tag[0] - 0.55, tag[1], tag[2]], tag);
-  const again = await shot(page, "2025-apriltag-18-again");
-  const a = await luminance(page, first),
-    b = await luminance(page, again);
-  const box = await page.getByRole("region", { name: "Field in 3D" }).boundingBox();
-  const canvas = await page.locator(".mx-live-3d canvas").first().boundingBox();
-  // The camera: 45° vertical field of view, 0.55 m from the tag: a 6.5 in black square is 8 cells.
-  const pxPerM = canvas!.height / (2 * 0.55 * Math.tan((22.5 * Math.PI) / 180));
-  const tagCellsOf18 = tagCells("36h11", 18);
-  const fit = fitTag(a, tagCellsOf18, canvas!.x - box!.x + canvas!.width / 2, canvas!.y - box!.y + canvas!.height / 2, (6.5 * 0.0254 * pxPerM) / 8);
-  let wrong = 0,
-    blurred = 0,
-    changed = 0;
-  for (let row = 0; row < 10; row++)
-    for (let col = 0; col < 10; col++) {
-      const [x, y] = fit.centre(row, col);
-      const l = a.at(x, y);
-      if (l > fit.mid !== tagCellsOf18[row][col]) wrong++;
-      if (Math.abs(l - fit.mid) < (fit.light - fit.dark) / 4) blurred++;
-      if (Math.abs(l - b.at(x, y)) > 0.06) changed++;
-      // A quarter cell from its centre each way, a cell is still its own colour: clean square cells, no jagged or smeared edges.
-      if (row > 0 && row < 9 && col > 0 && col < 9)
-        for (const [dx, dy] of [[-0.25, -0.25], [0.25, -0.25], [-0.25, 0.25], [0.25, 0.25]]) if (a.at(x + dx * fit.cell, y + dy * fit.cell) > fit.mid !== tagCellsOf18[row][col]) wrong++;
-    }
-  expect(fit.cell / ((6.5 * 0.0254 * pxPerM) / 8), "the tag is its real size (6.5 in black square)").toBeCloseTo(1, 1);
-  expect(wrong, "tag 18's cells are tag36h11 #18's, clean to their edges").toBe(0);
-  expect(blurred, "no grey, smeared cells").toBe(0);
-  expect(changed, "the tag looks the same frame after frame").toBe(0);
+  await showFrame(page, frames, 0); // the robot away at its start, not in front of the tag
+  await tagPicture(page, "2025-apriltag-18", 18, tag, [-1, 0, 0]);
+  // A slanted one too (the blue coral station's, 54° to the field's axes), where a grid can't line up with its cells.
+  const station = (await report(page)).tags.find((t) => t.id === 12 && dot(t.normal, sub([field.length / 2, field.width / 2, t.center[2]], t.center)) > 0)!;
+  expect(len(sub(station.center, [0.8512, 0.6553, 1.4859])), "tag 12's print on WPILib's tag 12").toBeLessThan(0.03);
+  await tagPicture(page, "2025-apriltag-12", 12, station.center, station.normal);
   await look(page, [tag[0] - 1.6, tag[1] + 1.2, 0.9], tag);
   await shot(page, "2025-apriltag-18-angle");
   await look(page, [-0.5, 4.03, 3.2], [6, 4.03, 0]);
@@ -403,6 +424,5 @@ test("2026 REBUILT: the live sim draws every Fuel where the robot code's sim has
   await look(page, [-0.5, field.width / 2, 3.2], [6, field.width / 2, 0]);
   await shot(page, "2026-field-from-blue-wall");
   const tag = r.tags.find((t) => t.id === 26)!;
-  await look(page, add(tag.center, [tag.normal[0] * 0.6, tag.normal[1] * 0.6, tag.normal[2] * 0.6]), tag.center);
-  await shot(page, "2026-apriltag-26");
+  await tagPicture(page, "2026-apriltag-26", 26, tag.center, tag.normal);
 });

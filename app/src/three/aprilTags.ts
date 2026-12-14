@@ -139,14 +139,44 @@ export function tagMesh(variant: string | undefined, id: number | undefined): TH
     tagGeometries.set(key, (g = new THREE.BoxGeometry(0.004, side, side).translate(-0.002 + TAG_STANDOFF, 0, 0).rotateX(Math.PI / 2)));
   }
   const tagId = id === undefined ? undefined : Math.max(0, Math.min(tagCount(family) - 1, Math.floor(id)));
-  const faceKey = `${family}|${tagId ?? ""}`;
-  let face = tagFaces.get(faceKey);
-  if (!face) tagFaces.set(faceKey, (face = new THREE.MeshStandardMaterial({ map: tagTexture(family, tagId), roughness: 0.8 })));
+  const face = tagFace(family, tagId);
   tagWhite ??= new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8 });
   const mesh = new THREE.Mesh(g, [face, tagWhite, tagWhite, tagWhite, tagWhite, tagWhite]);
   mesh.name = `AprilTag ${tagId ?? ""}`.trim();
   mesh.userData.tagId = tagId;
   return mesh;
 }
-/** True for geometry and materials tagMesh shares between tags (a scene being torn down leaves them). */
-export const sharedByTags = (o: object) => [...tagGeometries.values()].includes(o as THREE.BoxGeometry) || [...tagFaces.values()].includes(o as THREE.MeshStandardMaterial) || o === tagWhite;
+const tagFace = (family: TagFamily, tagId: number | undefined) => {
+  const faceKey = `${family}|${tagId ?? ""}`;
+  let face = tagFaces.get(faceKey);
+  if (!face) tagFaces.set(faceKey, (face = new THREE.MeshStandardMaterial({ map: tagTexture(family, tagId), roughness: 0.8 })));
+  return face;
+};
+const printGeometries = new Map<string, THREE.PlaneGeometry>();
+/**
+ * Only a tag's printed square (its black border and data, no white margin), as one flat quad facing
+ * +x with the tag's top at +z: laid just over a tag modelled in a field, whose own pattern is
+ * hundreds of CAD triangles with hairline cracks between them (the sheet behind shows through as
+ * lines). Shared like tagMesh's; `userData.tagId` says which tag it shows.
+ */
+export function tagPrint(variant: string | undefined, id: number | undefined): THREE.Mesh {
+  const { family, inches } = tagVariant(variant);
+  const key = `${family}-${inches}`;
+  let g = printGeometries.get(key);
+  if (!g) {
+    // A plane faces +z with its texture's top at +y: turned to face +x, top up (+z), read left to right as seen from the front.
+    g = new THREE.PlaneGeometry(inches * IN, inches * IN).rotateY(Math.PI / 2).rotateX(Math.PI / 2);
+    const n = family === "36h11" ? 10 : 8;
+    const uv = g.getAttribute("uv");
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, (1 + uv.getX(i) * (n - 2)) / n, (1 + uv.getY(i) * (n - 2)) / n);
+    printGeometries.set(key, g);
+  }
+  const tagId = id === undefined ? undefined : Math.max(0, Math.min(tagCount(family) - 1, Math.floor(id)));
+  const mesh = new THREE.Mesh(g, tagFace(family, tagId));
+  mesh.name = `AprilTag ${tagId ?? ""}`.trim();
+  mesh.userData.tagId = tagId;
+  return mesh;
+}
+/** True for geometry and materials tagMesh and tagPrint share between tags (a scene being torn down leaves them). */
+export const sharedByTags = (o: object) =>
+  [...tagGeometries.values()].includes(o as THREE.BoxGeometry) || [...printGeometries.values()].includes(o as THREE.PlaneGeometry) || [...tagFaces.values()].includes(o as THREE.MeshStandardMaterial) || o === tagWhite;

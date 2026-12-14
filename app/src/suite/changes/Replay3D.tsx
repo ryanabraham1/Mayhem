@@ -9,7 +9,7 @@ import { DEFAULT_SEASON, type Season } from "../core/seasons.ts";
 import { useRobotRepo } from "../robotRepo";
 import type { Shaded, WeldPart } from "../core/weld.ts";
 import { bundledAssets, modelBytes, type AssetConfig } from "../../three/advantageScope.ts";
-import { tagMesh } from "../../three/aprilTags.ts";
+import { tagMesh, tagPrint } from "../../three/aprilTags.ts";
 import { aim, exposeScene, sceneReport } from "../../three/inspect.ts";
 
 /** Robot and field models: the robot repo's own (tools/sim/advantagescope) and AdvantageScope's asset folders. */
@@ -93,6 +93,34 @@ function bake(parts: Map<THREE.Material, { mesh: THREE.Mesh; place: THREE.Matrix
   return group;
 }
 
+/**
+ * Where a modelled AprilTag's printed sheet (an FE-00083 mesh at `place`) faces: its outward normal
+ * (away from the middle of its tag) and the centre of its outer face, in the model's frame.
+ */
+function sheetFace(mesh: THREE.Mesh, place: THREE.Matrix4) {
+  let tag: THREE.Object3D = mesh;
+  while (tag.parent && !/APRILTAG/i.test(tag.name)) tag = tag.parent;
+  const g = mesh.geometry as THREE.BufferGeometry;
+  const pos = g.getAttribute("position");
+  const at = (i: number) => new THREE.Vector3().fromBufferAttribute(pos, g.index ? g.index.getX(i) : i).applyMatrix4(place);
+  const normal = new THREE.Vector3();
+  const triangles = (g.index?.count ?? pos.count) / 3;
+  for (let t = 0; t < triangles && normal.lengthSq() < 1e-12; t++) {
+    const [a, b, c] = [at(3 * t), at(3 * t + 1), at(3 * t + 2)];
+    normal.subVectors(b, a).cross(new THREE.Vector3().subVectors(c, a));
+  }
+  if (normal.lengthSq() < 1e-12) return undefined;
+  normal.normalize();
+  const box = new THREE.Box3();
+  for (let i = 0; i < pos.count; i++) box.expandByPoint(new THREE.Vector3().fromBufferAttribute(pos, i).applyMatrix4(place));
+  const centre = box.getCenter(new THREE.Vector3());
+  if (centre.clone().sub(new THREE.Box3().setFromObject(tag).getCenter(new THREE.Vector3())).dot(normal) < 0) normal.negate();
+  // The outer face: the sheet's farthest point along its normal (a slanted sheet's box is no measure of its thickness).
+  let face = -Infinity;
+  for (let i = 0; i < pos.count; i++) face = Math.max(face, new THREE.Vector3().fromBufferAttribute(pos, i).applyMatrix4(place).dot(normal));
+  return { normal, centre: centre.addScaledVector(normal, face - centre.dot(normal)) };
+}
+
 const light = new Map<string, Promise<THREE.Group>>();
 /**
  * A season field model, light enough to draw at sim rate on any computer: welded on a 5 mm grid
@@ -121,14 +149,18 @@ export function fieldModel(path: string, hide?: RegExp, staged: Record<string, s
           if (!pieces.has(kind)) pieces.set(kind, new Map());
           keep = pieces.get(kind);
         } else if (!keep && EXACT_PARTS.test(o.name)) keep = exact;
-        // Where each modelled AprilTag is (its pattern sheet, FE-00083_ID<n>), so a view can say which tag is where.
+        // Where each modelled AprilTag is: the face of its white sheet (FE-00083_ID<n>; the black pattern is the other mesh), centred on the tag.
         const tag = /FE-00083_ID(\d+)/.exec(o.name);
-        if (tag && o instanceof THREE.Mesh) {
-          (o.geometry as THREE.BufferGeometry).computeBoundingBox();
-          const spot = new THREE.Object3D();
-          spot.name = `tagspot:${tag[1]}`;
-          (o.geometry as THREE.BufferGeometry).boundingBox!.getCenter(spot.position).applyMatrix4(o.matrixWorld);
-          spots.push(spot);
+        const material = o instanceof THREE.Mesh ? (o.material as THREE.MeshStandardMaterial) : undefined;
+        if (tag && material?.color && material.color.getHSL({ h: 0, s: 0, l: 0 }).l > 0.5) {
+          const face = sheetFace(o as THREE.Mesh, o.matrixWorld);
+          if (face) {
+            const spot = new THREE.Object3D();
+            spot.name = `tagspot:${tag[1]}`;
+            spot.position.copy(face.centre);
+            spot.userData.normal = face.normal.toArray();
+            spots.push(spot);
+          }
         }
         if (o instanceof THREE.Mesh && !Array.isArray(o.material)) {
           // An instanced part (EXT_mesh_gpu_instancing) is placed once per copy.
@@ -194,6 +226,9 @@ export function fieldModel(path: string, hide?: RegExp, staged: Record<string, s
   return light.get(key)!;
 }
 
+/** How far a print (tagPrint) stands in front of a modelled tag's sheet: a millimetre, never coplanar with it. */
+const TAG_PRINT_LIFT = 0.001;
+
 /** A field in a 3D view: WPILib's axes, centred on the field centre (draw a WPILib pose at p - offset). */
 export interface FieldScene {
   root: THREE.Group;
@@ -220,6 +255,20 @@ export async function fieldScene(field: Asset, season: Season): Promise<FieldSce
   root.name = "field";
   root.rotation.z = Math.PI;
   root.add(model);
+  // The field's own modelled tags (2025) get a crack-free print laid just over each one's pattern.
+  const up = new THREE.Vector3(0, 0, 1).applyQuaternion(model.quaternion.clone().invert());
+  const prints: THREE.Object3D[] = [];
+  model.traverse((spot) => {
+    const id = /^tagspot:(\d+)$/.exec(spot.name);
+    if (!id || !Array.isArray(spot.userData.normal)) return;
+    const x = new THREE.Vector3(...(spot.userData.normal as [number, number, number]));
+    const z = up.clone().addScaledVector(x, -up.dot(x)).normalize();
+    const print = tagPrint(undefined, Number(id[1]));
+    print.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, new THREE.Vector3().crossVectors(z, x), z));
+    print.position.copy(spot.position).addScaledVector(x, TAG_PRINT_LIFT);
+    prints.push(print);
+  });
+  model.add(...prints);
   for (const t of config.aprilTags ?? []) {
     const mesh = tagMesh(t.variant, t.id);
     mesh.position.set(...(t.position ?? [0, 0, 0]));

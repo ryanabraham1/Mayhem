@@ -7,7 +7,7 @@ import { useRobotRepo } from "../robotRepo";
 import type { LiveScene } from "../core/review/livesim.ts";
 import type { Season } from "../core/seasons.ts";
 import { Button, Segmented } from "../ui";
-import { aim, exposeScene, sceneReport } from "../../three/inspect.ts";
+import { aim, exposeScene, pickAt, sceneReport } from "../../three/inspect.ts";
 
 export type InsetView = "quarter" | "side" | "top";
 const BLUE = 0x2f6fde;
@@ -112,6 +112,10 @@ export function Live3D({
       look: (eye, at) => {
         aim(camera, controls.target, offset, eye, at);
         dirty = true;
+      },
+      pick: (x, y) => pickAt(world, camera, renderer.domElement, offset, x, y),
+      get scene() {
+        return world;
       },
     });
     const world = new THREE.Scene();

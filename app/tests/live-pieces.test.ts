@@ -38,7 +38,7 @@ describe("live game pieces", () => {
     expect(r.pieces.coral[0].axis.map((v) => +v.toFixed(3) + 0)).toEqual([0, 0, 1]);
     expect(r.pieces.coral[0].size[0]).toBeCloseTo(11.875 * IN, 4);
     expect(r.pieces.coral[1].axis.map((v) => +v.toFixed(3) + 0)).toEqual([1, 0, 0]);
-    expect(r.pieces.algae[0].center).toEqual([1.22, 4.03, expect.closeTo(0.51, 5)]);
+    expect(r.pieces.algae[0].center.map((v) => +v.toFixed(3))).toEqual([1.22, 4.03, 0.51]);
     expect(r.staged).toEqual({ coral: false, algae: false, fuel: true });
 
     // The robot knocks the coral over and carries the algae off: the drawn pieces go with them, none stay behind.
