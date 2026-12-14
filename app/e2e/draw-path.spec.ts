@@ -6,6 +6,7 @@ test("draws a route freehand and turns it into pass-throughs and a pose", async 
   await page.goto("/");
   await page.getByRole("button", { name: "Autonomous", exact: true }).click();
   const field = page.getByLabel("Autonomous field editor");
+  await expect(field).toBeVisible();
   const goals = field.locator(".mx-goal");
   const before = await goals.count();
 

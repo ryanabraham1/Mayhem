@@ -1,0 +1,194 @@
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import { tmpdir } from "node:os";
+import { extname, join, normalize } from "node:path";
+import { LiveLog, encodeValue } from "../src/studio/core/live.ts";
+import { writeBundledFields } from "../../scripts/desktop-bridge.mjs";
+
+/** A 10 s log: a robot pose, battery voltage and enabled. */
+function matchLog() {
+  const log = new LiveLog("match.wpilog");
+  const pose = log.entry("/RealOutputs/Odometry/Robot", "struct:Pose2d");
+  const voltage = log.entry("/SystemStats/BatteryVoltage", "double");
+  const enabled = log.entry("DS:enabled", "boolean");
+  for (let i = 0; i <= 500; i++) {
+    const t = i * 20_000;
+    const s = t / 1e6;
+    log.append(pose, t, encodeValue("double[]", [2 + s * 0.5, 4, 0])!);
+    log.append(voltage, t, encodeValue("double", 12.5 - s * 0.05)!);
+    if (i % 50 === 0) log.append(enabled, t, encodeValue("boolean", s >= 1 && s < 9)!);
+  }
+  return Buffer.from(log.bytes());
+}
+
+const LOG = matchLog();
+const SHA = createHash("sha256").update(LOG).digest("hex");
+const TYPES: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".webp": "image/webp", ".woff2": "font/woff2" };
+/** What the team site's vendor script writes into the web Studio's index.html. */
+const SITE_META = '<meta name="mayhem-studio:cloud" content="/api/robot-logs"><meta name="mayhem-studio:back" content="/logs|Robot logs"><meta name="mayhem-studio:login" content="/login">';
+
+let dist = "";
+let fields = "";
+let server: Server;
+let origin = "";
+/** Every request for the field models that ship with Studio (ascope/…). */
+const fieldRequests: string[] = [];
+
+/** The built web Studio, served twice: plain at /plain/, and as the team site serves it at /studio/ with a fake
+ * robot-log API (signed in when the `team` cookie is set). */
+test.beforeAll(async () => {
+  test.setTimeout(120_000);
+  dist = mkdtempSync(join(tmpdir(), "studio-web-"));
+  // The build ships the real season fields; the test serves a small fake in their place.
+  fields = writeBundledFields(mkdtempSync(join(tmpdir(), "studio-web-fields-")));
+  execFileSync("npx", ["vite", "build", "--config", "vite.studio.config.ts", "--outDir", dist, "--logLevel", "error"], { stdio: "inherit" });
+  server = createServer((req, res) => {
+    const url = new URL(req.url ?? "/", "http://x");
+    const signedIn = /(?:^|;\s*)team=1/.test(req.headers.cookie ?? "");
+    const json = (status: number, body: unknown) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
+    if (url.pathname === "/api/robot-logs") {
+      if (!signedIn) return json(401, { error: "Team sign-in or a device token is required" });
+      return json(200, { logs: [{ sha256: SHA, name: "qual-12.wpilog", size: LOG.length, created_at: "2026-03-14T18:00:00Z", device: { name: "Robot" } }], next: null });
+    }
+    if (url.pathname === `/api/robot-logs/${SHA}/file`) return signedIn ? json(200, { url: `/blob/${SHA}`, name: "qual-12.wpilog" }) : json(401, { error: "Sign in" });
+    if (url.pathname === `/blob/${SHA}` || url.pathname === "/files/match.wpilog") return res.writeHead(200, { "content-type": "application/octet-stream", "content-length": LOG.length }).end(LOG);
+    const shipped = url.pathname.match(/^\/(?:studio|plain)\/ascope\/(.+)$/);
+    if (shipped) {
+      fieldRequests.push(url.pathname);
+      const file = normalize(decodeURIComponent(shipped[1]));
+      if (file.startsWith("..") || !existsSync(join(fields, file))) return res.writeHead(404).end();
+      const body = readFileSync(join(fields, file));
+      return res.writeHead(200, { "content-type": file.endsWith(".json") ? "application/json" : "application/gzip", "content-length": body.length }).end(body);
+    }
+    const site = url.pathname.startsWith("/studio/");
+    if (!site && !url.pathname.startsWith("/plain/")) return res.writeHead(404).end();
+    const file = normalize(url.pathname.replace(/^\/(studio|plain)\//, "") || "index.html");
+    if (file.startsWith("..")) return res.writeHead(400).end();
+    try {
+      let body: Buffer | string = readFileSync(join(dist, file));
+      if (file === "index.html" && site) body = body.toString().replace("<!-- mayhem-studio:host -->", SITE_META);
+      res.writeHead(200, { "content-type": TYPES[extname(file)] ?? "application/octet-stream" }).end(body);
+    } catch {
+      res.writeHead(404).end();
+    }
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  origin = `http://127.0.0.1:${typeof address === "object" && address ? address.port : 0}`;
+});
+
+test.afterAll(() => {
+  server?.close();
+  if (dist) rmSync(dist, { recursive: true, force: true });
+  if (fields) rmSync(fields, { recursive: true, force: true });
+});
+
+test("web Studio opens logs by URL and from the team site's library, without the agent bridge", async ({ page, context }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  const sockets: string[] = [];
+  page.on("websocket", (ws) => sockets.push(ws.url()));
+
+  // Plain build: a log by URL, downloaded and opened; no team library.
+  await page.goto(`${origin}/plain/index.html?url=${encodeURIComponent("/files/match.wpilog")}`);
+  await expect(page.getByLabel("Library").getByText("match.wpilog")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Line graph", exact: true })).toContainText("SystemStats/BatteryVoltage");
+  await expect(page.getByRole("region", { name: "Team logs" })).toHaveCount(0);
+
+  // Light/dark toggle, remembered for the next visit.
+  const theme = () => page.evaluate(() => document.documentElement.dataset.theme);
+  await page.getByRole("button", { name: "Switch to dark mode" }).click();
+  expect(await theme()).toBe("dark");
+  await page.reload();
+  expect(await theme()).toBe("dark");
+  await page.getByRole("button", { name: "Switch to light mode" }).click();
+  expect(await theme()).toBe("light");
+
+  // On the team site, signed out: the library asks to sign in, coming back to this page.
+  await page.goto(`${origin}/studio/index.html`);
+  const team = page.getByRole("region", { name: "Team logs" });
+  await expect(team).toContainText("Team sign-in or a device token is required");
+  await expect(team.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/login?next=%2Fstudio%2Findex.html");
+  await expect(page.getByRole("link", { name: "Robot logs" })).toHaveAttribute("href", "/logs");
+
+  // Signed in: the team's logs list, and one opens with its id in the address bar.
+  await context.addCookies([{ name: "team", value: "1", url: origin }]);
+  await team.getByRole("button", { name: "Refresh team logs" }).click();
+  await team.getByRole("button", { name: /qual-12\.wpilog/ }).click();
+  await expect(page.getByLabel("Library").getByText("qual-12.wpilog").first()).toBeVisible();
+  await expect(page.getByRole("region", { name: "2D field", exact: true })).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`\\?log=${SHA}$`));
+  await expect(team.getByRole("button", { name: /qual-12\.wpilog/ })).toHaveAttribute("aria-current", "true");
+
+  // The site's "Open in Studio" link: ?log=<sha256> opens that log straight away.
+  await page.goto(`${origin}/studio/index.html?log=${SHA}`);
+  await expect(page.getByRole("region", { name: "Line graph", exact: true })).toContainText("SystemStats/BatteryVoltage");
+
+  expect(sockets.filter((u) => u.includes(":47820"))).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+/** Strongly blue and red pixels in a picture of `canvas`: how many, and their mean x (0-1). */
+async function fieldColours(page: Page, canvas: Locator) {
+  const png = (await canvas.screenshot()).toString("base64");
+  return page.evaluate(async (png) => {
+    const img = new Image();
+    img.src = `data:image/png;base64,${png}`;
+    await img.decode();
+    const c = document.createElement("canvas");
+    [c.width, c.height] = [img.width, img.height];
+    const ctx = c.getContext("2d")!;
+    ctx.drawImage(img, 0, 0);
+    const d = ctx.getImageData(0, 0, c.width, c.height).data;
+    const out = { blue: { n: 0, x: 0 }, red: { n: 0, x: 0 } };
+    for (let i = 0; i < d.length; i += 4) {
+      const [r, g, b] = [d[i], d[i + 1], d[i + 2]];
+      const hit = b > r + 70 && b > g + 40 ? out.blue : r > g + 80 && r > b + 80 && g < 110 ? out.red : undefined;
+      if (hit) {
+        hit.n++;
+        hit.x += ((i / 4) % c.width) / c.width;
+      }
+    }
+    for (const v of Object.values(out)) v.x = v.n ? v.x / v.n : 0;
+    return out;
+  }, png);
+}
+
+test("the web Studio ships the season fields, and downloads one only when a 3D view is added", async ({ page }) => {
+  test.setTimeout(60_000);
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  fieldRequests.length = 0;
+
+  // The build carries the season fields (scripts/fetch-field-models.mjs) and AdvantageScope's licence for them.
+  const index = JSON.parse(readFileSync(join(dist, "ascope/index.json"), "utf8")) as { assets: { name: string; models: string[] }[] };
+  expect(index.assets.map((a) => a.name)).toContain("Field3d_2026FRCFieldV2");
+  for (const a of index.assets) for (const m of a.models) expect(existsSync(join(dist, "ascope", a.name, `${m}.gz`))).toBe(true);
+  expect(readFileSync(join(dist, "ascope/LICENSE.txt"), "utf8")).toContain("Littleton Robotics");
+
+  // On the site: opening a log (graphs, 2D field) downloads no model.
+  await page.goto(`${origin}/studio/index.html?url=${encodeURIComponent("/files/match.wpilog")}`);
+  await expect(page.getByRole("region", { name: "Line graph", exact: true })).toContainText("SystemStats/BatteryVoltage");
+  await expect(page.getByRole("region", { name: "2D field", exact: true })).toBeVisible();
+  expect(fieldRequests).toEqual([]);
+
+  // Adding a 3D view fetches the list and the season's field (gzipped), and shows it with no note.
+  await page.getByLabel("Search signals").fill("Odometry/Robot");
+  await page.getByRole("treeitem", { name: /Robot/ }).first().click({ button: "right" });
+  await page.getByRole("menuitem", { name: "New 3d field" }).click();
+  await page.getByLabel("Search signals").fill("");
+  const pane = page.getByRole("region", { name: "3D field", exact: true });
+  const view = pane.getByLabel(/^3D field view/);
+  await expect(view).toBeVisible();
+  await expect.poll(async () => (await fieldColours(page, view)).red.n).toBeGreaterThan(300);
+  const field = await fieldColours(page, view);
+  expect(field.red.x).toBeGreaterThan(0.6);
+  expect(field.blue.x).toBeLessThan(0.4);
+  await expect(pane.getByText("Simple field.")).toHaveCount(0);
+  expect([...new Set(fieldRequests)].sort()).toEqual(["/studio/ascope/Field3d_2026FRCFieldV2/model.glb.gz", "/studio/ascope/Field3d_2026FRCFieldV2/model_0.glb.gz", "/studio/ascope/index.json"]);
+  await page.screenshot({ path: test.info().outputPath("site-field.png") });
+  expect(errors).toEqual([]);
+});

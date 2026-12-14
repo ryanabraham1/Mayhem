@@ -5,10 +5,13 @@ vi.mock("../src/suite/native", () => ({
   invoke: vi.fn(),
   nativeRead: vi.fn(async () => new Uint8Array([1]).buffer),
 }));
+const openInBrowser = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock("@tauri-apps/plugin-shell", () => ({ open: openInBrowser }));
 import { invoke } from "../src/suite/native";
 import { useLogSync, POLL_MS, SYNC_KEY, forgetSources, loadSyncConfig, teamSite, cloudLink } from "../src/suite/logSync";
 import { LogActions, TeamCloud } from "../src/suite/logs/LogsPage";
 import type { StoredLog } from "../src/suite/storage";
+import { useStudioLink } from "../src/suite/studio/studioLink";
 
 const files = [
   { name: "a.wpilog", path: "/home/lvuser/logs/a.wpilog", size: 10 },
@@ -32,6 +35,15 @@ beforeEach(() => {
   vi.mocked(invoke).mockReset();
 });
 afterEach(() => vi.useRealTimers());
+const account = { device: "Mayhem on Pit laptop", name: "Sam", email: "sam@example.com", team: "3256", method: "sign-in" };
+/** This computer is signed in to the team site (team_auth.rs); other native calls go to `impl`. */
+function signedIn(impl: (name: string, args: Record<string, unknown>) => unknown = () => undefined) {
+  vi.mocked(invoke).mockImplementation(async (name, args) =>
+    (name === "team_account" ? { ...account, site: (args as { site: string }).site } : await impl(name, args as Record<string, unknown>)) as any,
+  );
+}
+/** Let the account check finish. */
+const settle = () => act(async () => {});
 
 it("moves a team website saved under the old address to the new domain", () => {
   localStorage.setItem(SYNC_KEY, JSON.stringify({ site: "https://3256tools.vercel.app/" }));
@@ -52,12 +64,10 @@ it("accepts bare team domains and whitespace without changing explicit protocols
 });
 
 it("normalizes a typed bare domain before requesting the team library", async () => {
-  vi.mocked(invoke).mockResolvedValue({ logs: [], next: null });
+  signedIn(() => ({ logs: [], next: null }));
   const { view } = setup();
-  act(() => {
-    view.result.current.update({ site: "warriorb.org" });
-    view.result.current.setToken("test-device-token");
-  });
+  act(() => view.result.current.update({ site: "warriorb.org" }));
+  await settle();
   await act(() => view.result.current.refreshCloud());
   expect(invoke).toHaveBeenCalledWith("list_team_logs", expect.objectContaining({
     site: "https://www.warriorb.org",
@@ -108,8 +118,9 @@ it("accepts a custom season log folder and clears selection and polling when it 
   expect(invoke).toHaveBeenCalledWith("list_robot_logs", expect.objectContaining({ directory: "/U/wpilogs" }));
 });
 
-it("opens the selected recording in desktop AdvantageScope without duplicate web viewer links", async () => {
+it("opens the selected recording in Studio, with no outside viewer and no duplicate web viewer links", async () => {
   vi.mocked(invoke).mockResolvedValue(undefined);
+  useStudioLink.setState({ pending: null });
   render(
     <LogActions
       log={{ id: "hash", name: "match.wpilog", bytes: 1, added: 1, nativePath: "/saved/match.wpilog", cloudUrl: "https://team.example/logs?log=hash" }}
@@ -117,8 +128,10 @@ it("opens the selected recording in desktop AdvantageScope without duplicate web
       notify={vi.fn()}
     />,
   );
-  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Open match.wpilog in AdvantageScope" })));
-  expect(invoke).toHaveBeenCalledWith("open_log_viewer", { path: "/saved/match.wpilog", viewer: null });
+  expect(screen.queryByRole("button", { name: /AdvantageScope/ })).toBeNull();
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Open match.wpilog in Studio" })));
+  expect(useStudioLink.getState().pending).toBe("hash");
+  expect(invoke).not.toHaveBeenCalled();
   expect(screen.queryAllByRole("link")).toHaveLength(0);
 });
 
@@ -174,51 +187,60 @@ it("collects from a local folder (simulation or USB) without SFTP, keeping the o
 });
 
 
-it("remembers a token by default across restarts without resetting collection preferences", () => {
-  localStorage.setItem(SYNC_KEY, JSON.stringify({ site: "https://team.example", autoPull: true }));
-  const first = setup();
-  expect(first.view.result.current.config.rememberToken).toBe(true);
-  act(() => first.view.result.current.setToken("test-device-token"));
-  first.view.unmount();
-  const second = setup();
-  expect(second.view.result.current.token).toBe("test-device-token");
-  expect(second.view.result.current.config.site).toBe("https://team.example");
-  expect(second.view.result.current.config.autoPull).toBe(true);
-});
-
-it("preserves an explicit session-only choice and removes the previously remembered token", () => {
-  const first = setup();
-  act(() => first.view.result.current.setToken("test-device-token"));
-  act(() => first.view.result.current.setRemember(false));
-  expect(first.view.result.current.token).toBe("test-device-token");
-  first.view.unmount();
-  const second = setup();
-  expect(second.view.result.current.config.rememberToken).toBe(false);
-  expect(second.view.result.current.token).toBe("");
-});
-
-it("saves an existing session token when remembering is enabled", () => {
-  localStorage.setItem(SYNC_KEY, JSON.stringify({ rememberToken: false }));
-  const first = setup();
-  act(() => first.view.result.current.setToken("test-device-token"));
-  act(() => first.view.result.current.setRemember(true));
-  first.view.unmount();
-  const second = setup();
-  expect(second.view.result.current.token).toBe("test-device-token");
-});
-
-it("reports token save failures instead of silently losing the token", () => {
-  const { view, notify } = setup();
-  const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
-    throw new Error("Storage unavailable");
+it("signs in through the team website in the browser, then signs out", async () => {
+  let saved: unknown = null;
+  vi.mocked(invoke).mockImplementation(async (name, args) => {
+    if (name === "team_account") return saved as any;
+    if (name === "team_sign_in_start") return { url: `${(args as { site: string }).site}/connect/mayhem?state=s` } as any;
+    if (name === "team_sign_in_finish") return (saved = { ...account, site: "https://www.warriorb.org" }) as any;
+    if (name === "team_sign_out") return (saved = null) as any;
+    throw new Error(name);
   });
-  try {
-    act(() => view.result.current.setToken("test-device-token"));
-    expect(view.result.current.token).toBe("test-device-token");
-    expect(notify).toHaveBeenCalledWith(expect.stringContaining("Could not save the upload token"));
-  } finally {
-    write.mockRestore();
-  }
+  const { view, notify } = setup();
+  await settle();
+  expect(view.result.current.signedIn).toBe(false);
+  expect(view.result.current.accountChecked).toBe(true);
+  await act(() => view.result.current.signIn());
+  expect(openInBrowser).toHaveBeenCalledWith("https://www.warriorb.org/connect/mayhem?state=s");
+  expect(view.result.current.account).toMatchObject({ name: "Sam", team: "3256" });
+  expect(notify).toHaveBeenCalledWith("Signed in to team 3256 as Sam.");
+  await act(() => view.result.current.signOut());
+  expect(view.result.current.signedIn).toBe(false);
+  expect(invoke).toHaveBeenCalledWith("team_sign_out", {});
+});
+
+it("stays quiet when the sign-in is cancelled, and reports other failures", async () => {
+  vi.mocked(invoke).mockImplementation(async (name) => {
+    if (name === "team_account") return null as any;
+    if (name === "team_sign_in_start") return { url: "https://www.warriorb.org/connect/mayhem" } as any;
+    throw new Error("Sign-in cancelled.");
+  });
+  const { view, notify } = setup();
+  await settle();
+  await act(() => view.result.current.signIn());
+  expect(notify).not.toHaveBeenCalled();
+  expect(view.result.current.signingIn).toBe(false);
+});
+
+it("moves a token pasted in an older Mayhem out of web storage into the private account file", async () => {
+  localStorage.setItem("mayhem.upload-token.v1", "mhm_old_token");
+  vi.mocked(invoke).mockImplementation(async (name, args) => {
+    if (name === "team_account") return null as any;
+    if (name === "team_use_token") return { ...account, method: "token", site: (args as { site: string }).site } as any;
+    throw new Error(name);
+  });
+  const { view } = setup();
+  await settle();
+  expect(invoke).toHaveBeenCalledWith("team_use_token", { site: "https://www.warriorb.org", token: "mhm_old_token" });
+  expect(view.result.current.account?.method).toBe("token");
+  expect(localStorage.getItem("mayhem.upload-token.v1")).toBeNull();
+});
+
+it("keeps upload detail and size limit with the other collection preferences", () => {
+  localStorage.setItem(SYNC_KEY, JSON.stringify({ site: "https://team.example", autoPull: true, uploadDetail: "nonsense", maxUploadMB: -4 }));
+  expect(loadSyncConfig()).toMatchObject({ site: "https://team.example", autoPull: true, uploadDetail: "standard", maxUploadMB: 50 });
+  localStorage.setItem(SYNC_KEY, JSON.stringify({ uploadDetail: "light", maxUploadMB: 20 }));
+  expect(loadSyncConfig()).toMatchObject({ uploadDetail: "light", maxUploadMB: 20 });
 });
 
 const teamLog = (n: string, extra = {}) => ({
@@ -230,17 +252,18 @@ const teamLog = (n: string, extra = {}) => ({
   ...extra,
 });
 
-it("lists the team cloud with the device token and pages without duplicates", async () => {
-  localStorage.setItem("mayhem.upload-token.v1", "mhm_token");
-  vi.mocked(invoke).mockImplementation(async (name, args) => {
+it("lists the team cloud for the signed-in computer and pages without duplicates", async () => {
+  signedIn((name, args) => {
     if (name !== "list_team_logs") throw new Error(name);
-    return (args.before
+    return args.before
       ? { logs: [teamLog("b"), teamLog("c")], next: null }
-      : { logs: [teamLog("a"), teamLog("b")], next: "2026-11-10T00:00:00Z" }) as any;
+      : { logs: [teamLog("a"), teamLog("b")], next: "2026-11-10T00:00:00Z" };
   });
   const { view } = setup();
+  await settle();
   await act(() => view.result.current.refreshCloud());
-  expect(invoke).toHaveBeenCalledWith("list_team_logs", expect.objectContaining({ token: "mhm_token", before: null }));
+  // The token stays in the desktop side; the web view never sends one.
+  expect(invoke).toHaveBeenCalledWith("list_team_logs", { site: "https://www.warriorb.org", before: null });
   await act(() => view.result.current.refreshCloud(true));
   expect(invoke).toHaveBeenLastCalledWith("list_team_logs", expect.objectContaining({ before: "2026-11-10T00:00:00Z" }));
   expect(view.result.current.cloud.logs.map((l) => l.name)).toEqual(["a.wpilog", "b.wpilog", "c.wpilog"]);
@@ -248,9 +271,9 @@ it("lists the team cloud with the device token and pages without duplicates", as
 });
 
 it("saves a downloaded team recording into the library, already marked as uploaded", async () => {
-  localStorage.setItem("mayhem.upload-token.v1", "mhm_token");
-  vi.mocked(invoke).mockResolvedValue("/data/logs/1-a.wpilog" as any);
+  signedIn(() => "/data/logs/1-a.wpilog");
   const { view, received, updateLog, notify } = setup();
+  await settle();
   await act(() => view.result.current.saveFromCloud(teamLog("a")));
   expect(invoke).toHaveBeenCalledWith("download_team_log", expect.objectContaining({ sha256: "a".repeat(64), name: "a.wpilog" }));
   expect(received).toHaveBeenCalledWith(expect.any(ArrayBuffer), "a.wpilog", "/data/logs/1-a.wpilog", {
@@ -266,9 +289,11 @@ it("saves a downloaded team recording into the library, already marked as upload
 });
 
 it("shows team cloud errors without touching the library", async () => {
-  localStorage.setItem("mayhem.upload-token.v1", "mhm_token");
-  vi.mocked(invoke).mockRejectedValue("The team website refused this device token.");
+  signedIn(() => {
+    throw "The team website refused this computer's sign-in.";
+  });
   const { view, received } = setup();
+  await settle();
   await act(() => view.result.current.refreshCloud());
   expect(view.result.current.cloud.error).toContain("refused");
   await act(() => view.result.current.saveFromCloud(teamLog("a")));
@@ -277,17 +302,41 @@ it("shows team cloud errors without touching the library", async () => {
 
 it("offers download for new team recordings and open for ones already in the library", async () => {
   vi.useRealTimers();
-  localStorage.setItem("mayhem.upload-token.v1", "mhm_token");
-  vi.mocked(invoke).mockResolvedValue({ logs: [teamLog("a"), teamLog("b")], next: null } as any);
+  // "c" is a compacted copy of a recording this computer has in full.
+  signedIn(() => ({ logs: [teamLog("a"), teamLog("b"), teamLog("c", { source: "f".repeat(64) })], next: null }));
   const { view } = setup();
+  await settle();
   const open = vi.fn();
   const saved: StoredLog = { id: "b".repeat(64), name: "b.wpilog", bytes: 2048, added: 1 };
-  const { rerender } = render(<TeamCloud sync={view.result.current} logs={[saved]} query="" open={open} openRobot={() => {}} />);
+  const full: StoredLog = { id: "f".repeat(64), name: "c.wpilog", bytes: 9000, added: 1 };
+  const { rerender } = render(<TeamCloud sync={view.result.current} logs={[saved, full]} query="" open={open} openRobot={() => {}} />);
   await act(async () => {});
-  rerender(<TeamCloud sync={view.result.current} logs={[saved]} query="" open={open} openRobot={() => {}} />);
+  rerender(<TeamCloud sync={view.result.current} logs={[saved, full]} query="" open={open} openRobot={() => {}} />);
   expect(screen.getByRole("button", { name: "Download a.wpilog to the library" })).toBeTruthy();
+  expect(screen.getByText(/Team 3256 · Sam/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Open b.wpilog from the library" }));
   expect(open).toHaveBeenCalledWith(saved);
+  fireEvent.click(screen.getByRole("button", { name: "Open c.wpilog from the library" }));
+  expect(open).toHaveBeenCalledWith(full);
+});
+
+it("offers Sign in with 3256 Tools in the team cloud when this computer is not signed in", async () => {
+  vi.useRealTimers();
+  vi.mocked(invoke).mockImplementation(async (name) => {
+    if (name === "team_account") return null as any;
+    if (name === "team_sign_in_start") return { url: "https://www.warriorb.org/connect/mayhem" } as any;
+    return new Promise(() => {}) as any; // still waiting for the browser
+  });
+  const { view } = setup();
+  await settle();
+  const ui = () => <TeamCloud sync={view.result.current} logs={[]} query="" open={vi.fn()} openRobot={() => {}} />;
+  const { rerender } = render(ui());
+  expect(screen.queryByText(/device token/)).toBeNull();
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Sign in with 3256 Tools" })));
+  rerender(ui());
+  expect(screen.getByRole("status").textContent).toContain("Finish signing in in your browser");
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(invoke).toHaveBeenCalledWith("team_sign_in_cancel", {});
 });
 
 it("shows a saved recording's file in the system file manager", async () => {

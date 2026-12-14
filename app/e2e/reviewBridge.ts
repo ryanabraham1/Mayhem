@@ -67,11 +67,11 @@ export const fakeRobot = { stamp: "" as string, deploys: [] as { rev: string; te
 export const dialogPicks: string[] = [];
 
 /** The desktop app's native commands on this page: scripts/desktop-bridge.mjs (real files and git, fake robot and website). */
-export async function desktop(page: Page, repo: string) {
+export async function desktop(page: Page, repo: string, bundled?: { bundled: string; bundledRequests: string[] }) {
   const state = bridgeState(repo);
   state.robot = fakeRobot;
   state.picks = dialogPicks;
-  await installBridge(page, createBridge(state));
+  await installBridge(page, createBridge(state), bundled);
   return state;
 }
 

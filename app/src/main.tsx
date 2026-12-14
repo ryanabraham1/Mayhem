@@ -1,13 +1,24 @@
-import { StrictMode } from "react";
+import { lazy, StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./suite/SuiteApp";
 import { SuiteErrorBoundary } from "./suite/SuiteErrorBoundary";
+import { popoutTarget } from "./studio/popout";
 import "./styles.css";
+
+// A Studio pane popped out into its own window (studio/popout.ts) shows only that pane.
+const popout = popoutTarget();
+const StudioPopout = lazy(() => import("./suite/studio/StudioPopout"));
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <SuiteErrorBoundary>
-      <App />
+      {popout ? (
+        <Suspense fallback={null}>
+          <StudioPopout target={popout} />
+        </Suspense>
+      ) : (
+        <App />
+      )}
     </SuiteErrorBoundary>
   </StrictMode>,
 );

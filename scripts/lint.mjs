@@ -73,6 +73,14 @@ export const RULES = [
     check: (path) =>
       /^(docs|site)\//.test(path) || ["README.md", "CLAUDE.md", "THIRD_PARTY_NOTICES.md"].includes(path) || /(^|\/)README\.md$/.test(path) ? [] : [{ text: "Markdown file outside docs/ and site/" }],
   },
+  {
+    id: "effect-returns-nothing",
+    from: "useEffect(scrollToCursor, …) crashed Studio with \"destroy_ is not a function\": an effect's return value is its cleanup",
+    files: (p) => p.startsWith("app/src/") && /\.tsx?$/.test(p),
+    message: "An effect may only return a cleanup function. Give it a block body (useEffect(() => { doIt(); }, deps)); don't pass a function by name or an arrow with an expression body, which hands React whatever the call returns.",
+    // A state setter (setX(…)) returns undefined, so an arrow that only calls one is fine.
+    check: (_path, text) => lines(text, /\buse(?:Layout)?Effect\(\s*(?:[A-Za-z_$][\w$.]*\s*,|\(\)\s*=>\s*(?![{(\s]|\(\)\s*=>|set[A-Z]\w*\(|$))/),
+  },
 ];
 
 function lines(text, pattern) {

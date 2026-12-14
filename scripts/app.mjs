@@ -11,7 +11,7 @@
 //   node scripts/app.mjs see ["<text>"]                what's on screen (accessibility tree)
 //   node scripts/app.mjs screenshot [file.png]         a picture of the window (read the PNG)
 //   node scripts/app.mjs wait "<text>" [--gone]        until a text appears (or goes away)
-//   node scripts/app.mjs pick <path>                   the file the next open/save dialog returns
+//   node scripts/app.mjs pick <path>                   the file the next open/save dialog (or web file picker) returns
 //   node scripts/app.mjs answer "<button>"             the button the next confirm dialog clicks
 //   node scripts/app.mjs robot stamp|logs <value>      fake robot: build stamp JSON, or a folder of .wpilog files
 //   node scripts/app.mjs calls                         what the app asked the computer to do (deploys, opens, merges…)
@@ -37,7 +37,7 @@ const APP = join(ROOT, "app");
 // One driver per folder: agents working side by side each set their own (and a --port).
 const HOME = process.env.MAYHEM_APP_DRIVER ? resolve(process.env.MAYHEM_APP_DRIVER) : join(homedir(), ".mayhem", "app-driver");
 const STATE = join(HOME, "state.json");
-const PAGES = ["Overview", "Changes", "Autonomous", "State machines", "Simulation", "Logs", "Robot", "Settings"];
+const PAGES = ["Overview", "Changes", "Autonomous", "State machines", "Simulation", "Logs", "Studio", "Robot", "Settings"];
 
 const readState = () => {
   try {
@@ -93,7 +93,12 @@ async function daemon(options) {
   page.on("pageerror", (e) => errors.push(`page error: ${e.message}`));
   page.on("console", (m) => m.type() === "error" && !/favicon|Failed to load resource|\[vite\]/.test(m.text()) && errors.push(`console error: ${m.text()}`));
   page.on("dialog", (d) => d.accept());
-  await installBridge(page, createBridge(state));
+  // A web file picker (Studio's Open file…) takes the next `pick` too; with none queued it's left closed.
+  page.on("filechooser", (chooser) => {
+    const path = state.picks.shift();
+    if (path) chooser.setFiles(path).catch((e) => errors.push(`file picker: ${e.message}`));
+  });
+  await installBridge(page, createBridge(state), { agents: true, bundled: true });
   await page.goto(url);
   // Open the project the way a person does: Settings → Open project file.
   const project = options.project ? resolve(options.project) : join(repo, "robot.mayhem.json");

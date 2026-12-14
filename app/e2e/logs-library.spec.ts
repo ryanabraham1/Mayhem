@@ -33,20 +33,22 @@ test("pulls a log off the robot into the library, finds its problems, shares it 
   await expect(library.getByText("match_q12")).toBeVisible();
   await expect(page.getByText("Robot reported a brownout")).toBeVisible();
 
-  // Share with the team: needs a device token, then it shows in the team cloud.
-  await page.getByRole("button", { name: "Add token" }).click();
-  await page.getByLabel("Device upload token").fill("mhm_test");
-  await page.getByRole("button", { name: "Logs", exact: true }).click();
+  // Share with the team: sign in with the team website (faked), then it shows in the team cloud.
+  const cloud = page.getByRole("region", { name: "Team cloud" });
+  await cloud.getByRole("button", { name: "Sign in with 3256 Tools" }).click();
+  await expect(cloud.getByText("Team 3256 · Sam Builder")).toBeVisible();
   await page.getByRole("button", { name: "Upload match_q12.wpilog to team cloud" }).click();
   await expect.poll(() => bridge.team.map((l: { name: string }) => l.name)).toEqual(["match_q12.wpilog"]);
+  await expect(page.getByText(/Shared match_q12\.wpilog with the team: .* → .* uploaded\./)).toBeVisible();
   await page.getByRole("button", { name: "Refresh team cloud" }).click();
-  await expect(page.getByRole("region", { name: "Team cloud" }).getByText("this computer")).toBeVisible();
+  await expect(cloud.getByText("Mayhem on this computer")).toBeVisible();
 
   await expect(page.getByRole("button", { name: "Upload match_q12.wpilog to team cloud" })).toBeDisabled();
 
-  // Show in Finder and AdvantageScope open the library copy (recorded, not opened).
+  // Show in Finder reveals the library copy (recorded, not opened); there is no outside viewer to launch.
   await page.getByRole("button", { name: /^Show in (Finder|Explorer|folder) \(match_q12\.wpilog\)$/ }).click();
-  await page.getByRole("button", { name: "Open match_q12.wpilog in AdvantageScope" }).click();
-  await expect.poll(() => bridge.opened.map((o: { kind: string }) => o.kind)).toEqual(["reveal", "viewer"]);
+  // The sign-in opened the team website in the browser (recorded first), then the reveal.
+  await expect.poll(() => bridge.opened.map((o: { kind: string }) => o.kind)).toEqual(["url", "reveal"]);
+  await expect(page.getByRole("button", { name: /AdvantageScope/ })).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("library.png") });
 });

@@ -1,0 +1,303 @@
+import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
+import { CAMERAS, cameraOf } from "./views/cameraModes.ts";
+import { Activity, Box, Gamepad2, Info, Map as MapIcon, Maximize2, Minimize2, MoreHorizontal, ScatterChart, Sigma, Table2, Terminal, Video, Wrench, X, Move3d, Navigation2 } from "lucide-react";
+import { PANE_KINDS, PANE_LABEL, type Dashboard, type Pane, type PaneKind, type Side, type Tile } from "./core/layout.ts";
+import { useStudio } from "./store";
+import { SIGNAL_MIME } from "./EntryBrowser";
+import { droppedSignals } from "./EntryExtras";
+import { addSignalSmart, bestKind } from "./actions";
+import { openMenu, type MenuItem } from "./Menu";
+import { popOut } from "./popout";
+import { MOD } from "./shortcuts";
+import { LineGraph } from "./views/LineGraph";
+import { Field2D, addFieldSource, field2dMenu } from "./views/Field2D";
+import { TableView } from "./views/TableView";
+import { ConsoleView } from "./views/ConsoleView";
+import { StatsView } from "./views/StatsView";
+import { SwerveView } from "./views/SwerveView";
+import { MechanismView } from "./views/MechanismView";
+import { JoystickView } from "./views/JoystickView";
+import { MetadataView } from "./views/MetadataView";
+import { PointsView } from "./views/PointsView";
+import { SEASONS } from "../suite/core/seasons.ts";
+
+// The 3D field and video load only when a dashboard shows them, so the first paint (and the web build) stays small.
+const Field3D = lazy(() => import("./views/Field3D"));
+const VideoView = lazy(() => import("./views/VideoView").then((m) => ({ default: m.VideoView })));
+
+export const PANE_ICON: Record<PaneKind, typeof Activity> = {
+  graph: Activity,
+  field2d: MapIcon,
+  field3d: Move3d,
+  table: Table2,
+  console: Terminal,
+  stats: Sigma,
+  swerve: Navigation2,
+  mechanism: Wrench,
+  joysticks: Gamepad2,
+  metadata: Info,
+  video: Video,
+  points: ScatterChart,
+};
+
+function PaneBody({ pane }: { pane: Pane }) {
+  switch (pane.kind) {
+    case "graph":
+      return <LineGraph pane={pane} />;
+    case "field2d":
+      return <Field2D pane={pane} />;
+    case "field3d":
+      return (
+        <Suspense fallback={<div className="st-empty-hint">Loading 3D…</div>}>
+          <Field3D pane={pane} />
+        </Suspense>
+      );
+    case "table":
+      return <TableView pane={pane} />;
+    case "console":
+      return <ConsoleView pane={pane} />;
+    case "stats":
+      return <StatsView pane={pane} />;
+    case "swerve":
+      return <SwerveView pane={pane} />;
+    case "mechanism":
+      return <MechanismView pane={pane} />;
+    case "joysticks":
+      return <JoystickView pane={pane} />;
+    case "metadata":
+      return <MetadataView />;
+    case "video":
+      return (
+        <Suspense fallback={<div className="st-empty-hint">Loading video…</div>}>
+          <VideoView pane={pane} />
+        </Suspense>
+      );
+    case "points":
+      return <PointsView pane={pane} />;
+  }
+}
+
+const PANE_MIME = "application/x-mayhem-pane";
+
+function sideOf(e: React.DragEvent, el: HTMLElement): Side | "center" {
+  const r = el.getBoundingClientRect();
+  const x = (e.clientX - r.left) / r.width,
+    y = (e.clientY - r.top) / r.height;
+  const edges: [Side, number][] = [
+    ["left", x],
+    ["right", 1 - x],
+    ["top", y],
+    ["bottom", 1 - y],
+  ];
+  const [side, d] = edges.sort((a, b) => a[1] - b[1])[0];
+  return d < 0.22 ? side : "center";
+}
+
+function paneMenu(pane: Pane, maximize: () => void, maximized: boolean, rename: () => void, at: [number, number]): MenuItem[] {
+  const s = useStudio.getState();
+  const items: MenuItem[] = [
+    { label: maximized ? "Restore" : "Maximize", run: maximize, hint: "F" },
+    { label: "Rename", run: rename },
+    {
+      label: "Pop out into a window",
+      hint: `${MOD}+Shift+T`,
+      run: () => {
+        const dash = s.workspace.dashboards.find((d) => d.panes[pane.id]);
+        if (dash) popOut(dash.id, pane.id, pane.title ?? PANE_LABEL[pane.kind]).catch((e) => useStudio.setState({ error: e instanceof Error ? e.message : String(e) }));
+      },
+    },
+  ];
+  if (pane.kind === "field2d" || pane.kind === "field3d") {
+    items.push({ separator: true });
+    if (pane.kind === "field2d") items.push(...field2dMenu(pane, at));
+    else for (const season of SEASONS) items.push({ label: `${season.year} field`, checked: String(pane.options?.season ?? SEASONS[0].year) === String(season.year), run: () => s.updatePane(pane.id, (p) => ({ ...p, options: { ...p.options, season: season.year } })) });
+    if (pane.kind === "field3d") {
+      items.push({ separator: true });
+      for (const c of CAMERAS) items.push({ label: `Camera: ${c.label.toLowerCase()}`, checked: cameraOf(pane) === c.id, run: () => s.updatePane(pane.id, (p) => ({ ...p, options: { ...p.options, camera: c.id } })) });
+    }
+  }
+  items.push({ separator: true });
+  items.push(...PANE_KINDS.filter((k) => k !== pane.kind && k !== "metadata").map((k) => ({ label: `Show as ${PANE_LABEL[k].toLowerCase()}`, run: () => s.updatePane(pane.id, (p) => ({ ...p, kind: k })) })));
+  items.push({ separator: true }, { label: "Close pane", danger: true, run: () => s.removePane(pane.id) });
+  return items;
+}
+
+function PaneFrame({ pane, maximized, setMaximized, locked }: { pane: Pane; maximized: boolean; setMaximized: (id: string | null) => void; locked: boolean }) {
+  const focused = useStudio((s) => s.focused === pane.id);
+  const [drop, setDrop] = useState<Side | "center" | null>(null);
+  const [renaming, setRenaming] = useState(false);
+  const frame = useRef<HTMLElement>(null);
+  const Icon = PANE_ICON[pane.kind];
+  const toggleMax = () => setMaximized(maximized ? null : pane.id);
+  return (
+    <section
+      ref={frame}
+      className={`st-pane ${focused ? "is-focused" : ""}`}
+      aria-label={pane.title ?? PANE_LABEL[pane.kind]}
+      data-pane={pane.id}
+      onPointerDownCapture={() => useStudio.getState().focus(pane.id)}
+      onDragOver={(e) => {
+        const types = e.dataTransfer.types;
+        if (locked || (!types.includes(SIGNAL_MIME) && !types.includes(PANE_MIME))) return;
+        e.preventDefault();
+        setDrop(types.includes(PANE_MIME) ? sideOf(e, frame.current!) : "center");
+      }}
+      onDragLeave={(e) => {
+        if (!frame.current?.contains(e.relatedTarget as Node)) setDrop(null);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        const side = drop;
+        setDrop(null);
+        // One signal, or several picked together in the sidebar.
+        const signals = droppedSignals(e.dataTransfer, SIGNAL_MIME);
+        const moving = e.dataTransfer.getData(PANE_MIME);
+        const s = useStudio.getState();
+        if (signals.length && s.log) {
+          for (const signal of signals) {
+            const best = bestKind(s.log, signal);
+            if (pane.kind === "graph") s.addSignal(pane.id, { id: signal, ...(best.axis ? { axis: best.axis } : {}) });
+            else if (pane.kind === "field2d") addFieldSource(pane.id, signal);
+            else if (pane.kind === "field3d") s.addSignal(pane.id, { id: signal, role: best.role ?? "robot" });
+            else s.addSignal(pane.id, { id: signal });
+          }
+        } else if (moving && side && side !== "center") s.movePane(moving, pane.id, side);
+      }}
+    >
+      <header
+        className="st-pane-head"
+        draggable={!locked}
+        onDragStart={(e) => {
+          e.dataTransfer.setData(PANE_MIME, pane.id);
+          e.dataTransfer.effectAllowed = "move";
+        }}
+        onDoubleClick={toggleMax}
+      >
+        <Icon size={14} />
+        {renaming ? (
+          <input
+            className="st-pane-rename"
+            autoFocus
+            defaultValue={pane.title ?? PANE_LABEL[pane.kind]}
+            aria-label="Pane name"
+            onFocus={(e) => e.target.select()}
+            onBlur={(e) => {
+              const title = e.target.value.trim();
+              useStudio.getState().updatePane(pane.id, (p) => ({ ...p, title: title && title !== PANE_LABEL[p.kind] ? title : undefined }));
+              setRenaming(false);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+              if (e.key === "Escape") setRenaming(false);
+            }}
+          />
+        ) : (
+          <h3>{pane.title ?? PANE_LABEL[pane.kind]}</h3>
+        )}
+        <span className="st-pane-actions">
+          <button className="st-icon-btn" aria-label={maximized ? "Restore pane" : "Maximize pane"} title={maximized ? "Restore" : "Maximize"} onClick={toggleMax}>
+            {maximized ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+          </button>
+          <button className="st-icon-btn" aria-label={`${pane.title ?? PANE_LABEL[pane.kind]} options`} onClick={(e) => openMenu(e.clientX, e.clientY, paneMenu(pane, toggleMax, maximized, () => setRenaming(true), [e.clientX, e.clientY]))}>
+            <MoreHorizontal size={14} />
+          </button>
+          {!locked && (
+            <button className="st-icon-btn" aria-label={`Close ${pane.title ?? PANE_LABEL[pane.kind]}`} title="Close" onClick={() => useStudio.getState().removePane(pane.id)}>
+              <X size={13} />
+            </button>
+          )}
+        </span>
+      </header>
+      <div className="st-pane-body">
+        <PaneBody pane={pane} />
+      </div>
+      {drop && <div className={`st-drop is-${drop}`} />}
+    </section>
+  );
+}
+
+function Split({ tile, path, d, render }: { tile: Tile; path: number[]; d: Dashboard; render: (pane: Pane) => ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  if (tile.type === "pane") {
+    const pane = d.panes[tile.pane];
+    return pane ? <>{render(pane)}</> : null;
+  }
+  const startResize = (i: number, e: React.PointerEvent) => {
+    e.preventDefault();
+    const el = ref.current!;
+    const rect = el.getBoundingClientRect();
+    const total = tile.dir === "row" ? rect.width : rect.height;
+    const start = tile.dir === "row" ? e.clientX : e.clientY;
+    const sizes = [...tile.sizes];
+    const move = (ev: PointerEvent) => {
+      const delta = ((tile.dir === "row" ? ev.clientX : ev.clientY) - start) / total;
+      const a = Math.max(0.06, Math.min(sizes[i] + sizes[i + 1] - 0.06, sizes[i] + delta));
+      const next = [...sizes];
+      next[i + 1] = sizes[i] + sizes[i + 1] - a;
+      next[i] = a;
+      useStudio.getState().resize(path, next);
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+  return (
+    <div ref={ref} className={`st-split is-${tile.dir}`}>
+      {tile.children.map((child, i) => (
+        <div key={child.type === "pane" ? child.pane : `split-${i}`} className="st-split-cell" style={{ flexGrow: tile.sizes[i], flexBasis: 0 }}>
+          <Split tile={child} path={[...path, i]} d={d} render={render} />
+          {i < tile.children.length - 1 && (
+            <div
+              className="st-resizer"
+              role="separator"
+              aria-orientation={tile.dir === "row" ? "vertical" : "horizontal"}
+              aria-label="Resize panes"
+              onPointerDown={(e) => startResize(i, e)}
+              onDoubleClick={() => useStudio.getState().resize(path, tile.sizes.map(() => 1 / tile.sizes.length))}
+            />
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function DashboardView({ d, maximized, setMaximized }: { d: Dashboard; maximized: string | null; setMaximized: (id: string | null) => void }) {
+  const log = useStudio((s) => s.log);
+  const render = (pane: Pane) => <PaneFrame key={pane.id} pane={pane} maximized={maximized === pane.id} setMaximized={setMaximized} locked={!!d.locked} />;
+  if (maximized && d.panes[maximized]) return <div className="st-tiles">{render(d.panes[maximized])}</div>;
+  if (!d.root)
+    return (
+      <div
+        className="st-tiles is-empty"
+        onDragOver={(e) => e.dataTransfer.types.includes(SIGNAL_MIME) && e.preventDefault()}
+        onDrop={(e) => {
+          if (log) for (const id of droppedSignals(e.dataTransfer, SIGNAL_MIME)) addSignalSmart(id);
+        }}
+      >
+        <div className="st-empty">
+          <Box size={22} />
+          <strong>This dashboard is empty</strong>
+          <span>Add a view, or drag a signal here.</span>
+          <div className="st-empty-actions">
+            {(["graph", "field2d", "field3d", "table", "swerve", "console"] as PaneKind[]).map((k) => {
+              const Icon = PANE_ICON[k];
+              return (
+                <button key={k} className="st-btn" onClick={() => useStudio.getState().addPane(k)}>
+                  <Icon size={14} /> {PANE_LABEL[k]}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    );
+  return (
+    <div className="st-tiles">
+      <Split tile={d.root} path={[]} d={d} render={render} />
+    </div>
+  );
+}

@@ -12,9 +12,11 @@ use tauri::Manager;
 
 /// Largest log read from disk or downloaded from the robot.
 const MAX_LOG: u64 = 512 * 1024 * 1024;
-/// Largest file the team website stores (its bucket limit, `MAX_STORED_BYTES` in 3256-Tools). Uploads are
-/// gzipped (WPILOGs shrink about 3x), so logs up to `MAX_LOG` fit once compressed.
+/// Largest file the team website stores (its bucket limit, `MAX_LOG_BYTES` in 3256-Tools). Uploads are
+/// compacted and gzipped (log_compact.rs), so logs up to `MAX_LOG` fit once packed.
 const MAX_CLOUD_LOG: u64 = 250 * 1024 * 1024;
+/// Upload limit when the UI doesn't give one (Robot › Team upload › Largest upload).
+const DEFAULT_UPLOAD_LIMIT: u64 = 50 * 1024 * 1024;
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteLog {
@@ -187,6 +189,23 @@ fn log_file(path: &str) -> Result<PathBuf, String> {
     }
     Ok(path)
 }
+/// A log Studio can open: WPILOG (optionally gzipped), Driver Station, CSV, RLOG, REVLOG, Hoot, or a recording JSON.
+fn readable_log_file(path: &str) -> Result<PathBuf, String> {
+    let path = fs::canonicalize(path).map_err(|e| e.to_string())?;
+    let extension = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
+    if !path.is_file()
+        || !matches!(
+            extension.as_deref(),
+            Some("wpilog" | "json" | "gz" | "dslog" | "dsevents" | "csv" | "rlog" | "revlog" | "hoot")
+        )
+    {
+        return Err("Select a robot log: WPILOG, Driver Station (.dslog, .dsevents), CSV, RLOG, REVLOG or Hoot.".into());
+    }
+    if fs::metadata(&path).map_err(|e| e.to_string())?.len() > MAX_LOG {
+        return Err("Log exceeds the current 512 MB limit.".into());
+    }
+    Ok(path)
+}
 fn archive_file(source: &Path, directory: &Path, expected_hash: &str) -> Result<PathBuf, String> {
     use sha2::{Digest, Sha256};
     if expected_hash.len() != 64
@@ -298,7 +317,7 @@ pub async fn delete_library_file(app: tauri::AppHandle, path: String) -> Result<
 #[tauri::command]
 pub async fn read_log_file(path: String) -> Result<tauri::ipc::Response, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let path = log_file(&path)?;
+        let path = readable_log_file(&path)?;
         fs::read(path)
             .map(tauri::ipc::Response::new)
             .map_err(|e| e.to_string())
@@ -366,82 +385,7 @@ pub async fn reveal_log_file(path: String) -> Result<(), String> {
     .await
     .map_err(|e| e.to_string())?
 }
-#[tauri::command]
-pub async fn open_log_viewer(path: String, viewer: Option<String>) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let path = log_file(&path)?;
-        let custom = viewer.filter(|v| !v.trim().is_empty());
-        let mut command;
-        if let Some(viewer) = custom {
-            let executable =
-                fs::canonicalize(&viewer).map_err(|e| format!("Log viewer not found: {e}"))?;
-            #[cfg(target_os = "macos")]
-            if executable.extension().and_then(|e| e.to_str()) == Some("app") {
-                command = Command::new("open");
-                command.arg("-a").arg(executable).arg(&path);
-            } else {
-                command = Command::new(executable);
-                command.arg(&path);
-            }
-            #[cfg(not(target_os = "macos"))]
-            {
-                command = Command::new(executable);
-                command.arg(&path);
-            }
-        } else {
-            #[cfg(target_os = "macos")]
-            {
-                let home = PathBuf::from(std::env::var_os("HOME").ok_or("Home folder unavailable")?);
-                let mut candidates = vec![
-                    PathBuf::from("/Applications/AdvantageScope.app"),
-                    PathBuf::from("/Applications/AdvantageScope (WPILib).app"),
-                    home.join("Applications/AdvantageScope.app"),
-                ];
-                if let Ok(years) = fs::read_dir(home.join("wpilib")) {
-                    let mut years: Vec<_> = years.filter_map(Result::ok).collect();
-                    years.sort_by_key(|entry| std::cmp::Reverse(entry.file_name()));
-                    for year in years {
-                        candidates.push(year.path().join("advantagescope/AdvantageScope (WPILib).app"));
-                        candidates.push(year.path().join("advantagescope/AdvantageScope.app"));
-                    }
-                }
-                let app = candidates.into_iter().find(|p| p.is_dir()).ok_or(
-                    "AdvantageScope was not found. Install it, or choose its application path in Robot collection settings."
-                )?;
-                command = Command::new("open");
-                command.arg("-a").arg(app).arg(&path);
-            }
-            #[cfg(target_os = "windows")]
-            {
-                let home = PathBuf::from(std::env::var_os("USERPROFILE").ok_or("Home folder unavailable")?);
-                let mut candidates = vec![PathBuf::from("C:/Program Files/AdvantageScope/AdvantageScope.exe")];
-                if let Ok(years) = fs::read_dir(home.join("wpilib")) {
-                    let mut years: Vec<_> = years.filter_map(Result::ok).collect();
-                    years.sort_by_key(|entry| std::cmp::Reverse(entry.file_name()));
-                    for year in years { candidates.push(year.path().join("advantagescope/AdvantageScope.exe")); }
-                }
-                let app = candidates.into_iter().find(|p| p.is_file()).ok_or("AdvantageScope was not found. Choose its executable in Robot collection settings.")?;
-                command = Command::new(app);
-                command.arg(&path);
-            }
-            #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-            {
-                command = Command::new("advantagescope");
-                command.arg(&path);
-            }
-        }
-        command
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| format!("Could not launch log viewer: {e}"))?;
-        Ok(())
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-fn team_site(site: &str) -> Result<reqwest::Url, String> {
+pub(crate) fn team_site(site: &str) -> Result<reqwest::Url, String> {
     let site = reqwest::Url::parse(site).map_err(|_| "Invalid team website URL")?;
     if site.scheme() != "https"
         || site.host_str().is_none()
@@ -470,12 +414,12 @@ fn safe_log_name(name: &str) -> String {
 }
 fn read_denied(status: reqwest::StatusCode) -> String {
     if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
-        "The team website refused this device token. Create a device token in the team site's Logs › Connect Mayhem (the shared upload token can't read the library), or check it hasn't been revoked.".into()
+        "The team website refused this computer's sign-in. It may have been revoked: sign out and choose Sign in with 3256 Tools again.".into()
     } else {
         format!("The team log library is unavailable ({}).", status.as_u16())
     }
 }
-fn team_client(timeout: u64) -> Result<reqwest::blocking::Client, String> {
+pub(crate) fn team_client(timeout: u64) -> Result<reqwest::blocking::Client, String> {
     reqwest::blocking::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(timeout))
@@ -494,6 +438,13 @@ struct LibraryRow {
     created_at: String,
     #[serde(default)]
     device: Option<LibraryDevice>,
+    /// SHA-256 of the full recording this light copy was made from (sites with compaction).
+    #[serde(default)]
+    source_sha256: Option<String>,
+    #[serde(default)]
+    source_size: Option<u64>,
+    #[serde(default)]
+    stored_size: Option<u64>,
 }
 #[derive(Deserialize)]
 struct LibraryPage {
@@ -508,6 +459,11 @@ pub struct TeamLog {
     size: u64,
     uploaded: String,
     device: Option<String>,
+    /// The full recording's SHA-256 (a local library id) when this is a compacted copy.
+    source: Option<String>,
+    /// The full recording's size, and what the website stores.
+    source_size: Option<u64>,
+    stored_size: Option<u64>,
 }
 #[derive(Serialize, Debug)]
 pub struct TeamLogPage {
@@ -527,6 +483,9 @@ fn team_page(page: LibraryPage) -> TeamLogPage {
                 size: row.size,
                 uploaded: row.created_at,
                 device: row.device.map(|d| d.name),
+                source: row.source_sha256.filter(|h| valid_hash(h)),
+                source_size: row.source_size,
+                stored_size: row.stored_size,
             })
             .collect(),
         next: page.next,
@@ -534,21 +493,20 @@ fn team_page(page: LibraryPage) -> TeamLogPage {
 }
 #[tauri::command]
 pub async fn list_team_logs(
+    app: tauri::AppHandle,
     site: String,
-    token: String,
+    token: Option<String>,
     before: Option<String>,
 ) -> Result<TeamLogPage, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        if token.trim().is_empty() {
-            return Err("Add a device token to see the team library.".into());
-        }
+        let token = crate::team_auth::bearer(&app, &site, token)?;
         let mut endpoint = team_site(&site)?.join("/api/robot-logs").map_err(|e| e.to_string())?;
         if let Some(before) = before.filter(|b| !b.is_empty()) {
             endpoint.query_pairs_mut().append_pair("before", &before);
         }
         let response = team_client(30)?
             .get(endpoint)
-            .bearer_auth(token.trim())
+            .bearer_auth(&token)
             .send()
             .map_err(|_| "Could not reach the team website")?;
         if !response.status().is_success() {
@@ -632,37 +590,49 @@ fn read_failure(e: &std::io::Error) -> String {
         _ => "The download was interrupted. Try again.".into(),
     }
 }
-/// Deletes a temporary file when dropped.
-struct TempFile(PathBuf);
-impl Drop for TempFile {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
+/** Gzip `bytes`. */
+fn gzip(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    let mut encoder = flate2::write::GzEncoder::new(Vec::with_capacity(bytes.len() / 4), flate2::Compression::default());
+    encoder.write_all(bytes).map_err(|e| e.to_string())?;
+    encoder.finish().map_err(|e| e.to_string())
+}
+/** How much detail a team upload keeps (Robot › Team upload › Upload detail). */
+fn upload_options(detail: Option<&str>) -> crate::log_compact::Options {
+    use crate::log_compact::Options;
+    match detail {
+        Some("full") => Options::default(),
+        Some("light") => Options { max_rate_hz: Some(50), thin_all: true },
+        _ => Options { max_rate_hz: Some(100), thin_all: false },
     }
 }
-/** Gzip `path` into a temporary file next to the system's temp files. */
-fn gzip_copy(path: &Path, hash: &str) -> Result<(TempFile, u64), String> {
-    let target = TempFile(std::env::temp_dir().join(format!("mayhem-upload-{hash}-{}.wpilog.gz", std::process::id())));
-    let output = fs::File::create(&target.0).map_err(|e| e.to_string())?;
-    let mut encoder = flate2::write::GzEncoder::new(std::io::BufWriter::new(output), flate2::Compression::default());
-    std::io::copy(&mut fs::File::open(path).map_err(|e| e.to_string())?, &mut encoder).map_err(|e| e.to_string())?;
-    encoder
-        .finish()
-        .and_then(|w| w.into_inner().map_err(|e| e.into_error()))
-        .and_then(|f| f.sync_all())
-        .map_err(|e| e.to_string())?;
-    let size = fs::metadata(&target.0).map_err(|e| e.to_string())?.len();
-    Ok((target, size))
+/** The copy of a recording the website stores: compacted (log_compact.rs), then gzipped. */
+struct Packed {
+    /// The compacted WPILOG; its SHA-256 is the team library's id for it.
+    log: Vec<u8>,
+    hash: String,
+    gz: Vec<u8>,
+}
+fn pack(original: &[u8], detail: Option<&str>) -> Result<Packed, String> {
+    use sha2::{Digest, Sha256};
+    let (log, _) = crate::log_compact::compact(original, upload_options(detail))?;
+    let gz = gzip(&log)?;
+    Ok(Packed { hash: format!("{:x}", Sha256::digest(&log)), log, gz })
+}
+fn megabytes(bytes: u64) -> String {
+    let mb = bytes as f64 / 1_000_000.0;
+    if mb >= 10.0 { format!("{mb:.0} MB") } else { format!("{mb:.1} MB") }
 }
 /** Download one team recording into Mayhem's incoming folder after checking its SHA-256. */
 #[tauri::command]
 pub async fn download_team_log(
     app: tauri::AppHandle,
     site: String,
-    token: String,
+    token: Option<String>,
     sha256: String,
     name: String,
 ) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        let token = crate::team_auth::bearer(&app, &site, token)?;
         if !valid_hash(&sha256) {
             return Err("Invalid recording ID".into());
         }
@@ -672,7 +642,7 @@ pub async fn download_team_log(
         let client = team_client(180)?;
         let response = client
             .get(endpoint)
-            .bearer_auth(token.trim())
+            .bearer_auth(&token)
             .send()
             .map_err(|_| "Could not reach the team website")?;
         if response.status() == reqwest::StatusCode::NOT_FOUND {
@@ -721,82 +691,111 @@ struct UploadPlan {
     already_uploaded: Option<bool>,
     /// The website takes the gzipped file (sites from before compression leave this out).
     compressed: Option<bool>,
+    /// The library id, when the site already had this recording under another one.
+    sha256: Option<String>,
 }
+#[derive(Deserialize)]
+struct SiteError {
+    #[serde(default)]
+    error: Option<String>,
+}
+/** What an upload sent: the recording's size, what the website stores, and where to open it. */
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Uploaded {
+    url: String,
+    /// The team library's id for the stored copy.
+    sha256: String,
+    size: u64,
+    stored_size: u64,
+    already_uploaded: bool,
+}
+// A Tauri command's arguments are the fields of the object the app sends.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn upload_team_log(
+    app: tauri::AppHandle,
     path: String,
     site: String,
-    token: String,
+    token: Option<String>,
     name: String,
     expected_hash: String,
-) -> Result<String, String> {
+    detail: Option<String>,
+    max_bytes: Option<u64>,
+) -> Result<Uploaded, String> {
     tauri::async_runtime::spawn_blocking(move || {
         use sha2::{Digest, Sha256};
+        let token = crate::team_auth::bearer(&app, &site, token)?;
         let path = log_file(&path)?;
         if path.extension().and_then(|e| e.to_str()) != Some("wpilog") {
             return Err("Cloud sharing currently accepts WPILOG files.".into());
         }
         let site = team_site(&site)?;
         let endpoint = site.join("/api/robot-logs").map_err(|e| e.to_string())?;
-        let mut file = fs::File::open(&path).map_err(|e| e.to_string())?;
-        let mut hasher = Sha256::new();
-        let mut chunk = [0u8; 65536];
-        loop {
-            let n = file.read(&mut chunk).map_err(|e| e.to_string())?;
-            if n == 0 {
-                break;
-            }
-            hasher.update(&chunk[..n]);
-        }
-        let hash = format!("{:x}", hasher.finalize());
-        if hash != expected_hash {
+        let original = fs::read(&path).map_err(|e| e.to_string())?;
+        if format!("{:x}", Sha256::digest(&original)) != expected_hash {
             return Err(
                 "The local file changed after import. Reimport it before uploading.".into(),
             );
         }
-        let size = fs::metadata(&path).map_err(|e| e.to_string())?.len();
-        let (packed, stored_size) = gzip_copy(&path, &hash)?;
-        if stored_size > MAX_CLOUD_LOG {
-            return Err("This log is larger than 250 MB even compressed, the team website's limit.".into());
+        let size = original.len() as u64;
+        let packed = pack(&original, detail.as_deref())?;
+        drop(original);
+        let stored_size = packed.gz.len() as u64;
+        let limit = max_bytes.filter(|&m| m > 0).unwrap_or(DEFAULT_UPLOAD_LIMIT).min(MAX_CLOUD_LOG);
+        if stored_size > limit {
+            return Err(format!(
+                "{name} is {} even compacted (from {}), over the {} upload limit. Choose Light upload detail or raise Largest upload in Robot › Team upload.",
+                megabytes(stored_size), megabytes(size), megabytes(limit)
+            ));
         }
-        let client = reqwest::blocking::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(180))
-            .build()
-            .map_err(|_| "Could not initialize cloud connection")?;
+        let client = team_client(180)?;
         let request = client
             .post(endpoint.clone())
             .bearer_auth(&token)
-            .json(&serde_json::json!({"name":name,"size":size,"sha256":hash,"storedSize":stored_size,"encoding":"gzip"}))
+            .json(&serde_json::json!({
+                "name": name,
+                "size": packed.log.len(),
+                "sha256": packed.hash,
+                "storedSize": stored_size,
+                "encoding": "gzip",
+                "sourceSha256": expected_hash,
+                "sourceSize": size,
+            }))
             .send()
             .map_err(|_| "Could not reach the team website")?;
         if !request.status().is_success() {
-            return Err(format!(
-                "Team upload request failed ({}). Check the upload token and website setup.",
-                request.status().as_u16()
-            ));
+            let status = request.status();
+            let message = request.json::<SiteError>().ok().and_then(|e| e.error);
+            return Err(match (status.as_u16(), message) {
+                (401 | 403, _) => read_denied(status),
+                (_, Some(message)) => format!("The team website refused the upload: {message}"),
+                (code, None) => format!("Team upload request failed ({code})."),
+            });
         }
         let plan: UploadPlan = request
             .json()
             .map_err(|_| "Invalid response from team website")?;
-        if plan.already_uploaded != Some(true) {
+        let hash = plan.sha256.filter(|h| valid_hash(h)).unwrap_or(packed.hash.clone());
+        let already_uploaded = plan.already_uploaded == Some(true);
+        if !already_uploaded {
             let upload = reqwest::Url::parse(&plan.upload_url.ok_or("No upload URL returned")?)
                 .map_err(|_| "Invalid upload URL")?;
             if upload.scheme() != "https" {
                 return Err("Upload URL must use HTTPS".into());
             }
-            // A website from before compression stores the plain file and checks its size.
+            // A website from before compression stores (and serves) the plain WPILOG.
             let body = if plan.compressed == Some(true) {
-                &packed.0
-            } else if size <= MAX_CLOUD_LOG {
-                &path
+                packed.gz
+            } else if (packed.log.len() as u64) <= MAX_CLOUD_LOG {
+                packed.log
             } else {
                 return Err("This log is over 250 MB. Update the team website so it accepts compressed uploads.".into());
             };
             let response = client
                 .put(upload)
                 .header("content-type", "application/octet-stream")
-                .body(fs::File::open(body).map_err(|e| e.to_string())?)
+                .body(body)
                 .send()
                 .map_err(|_| "Cloud file transfer failed; the queue will retry")?;
             if !response.status().is_success() {
@@ -818,10 +817,16 @@ pub async fn upload_team_log(
                 ));
             }
         }
-        Ok(site
-            .join(&format!("/logs?log={hash}"))
-            .map_err(|e| e.to_string())?
-            .to_string())
+        Ok(Uploaded {
+            url: site
+                .join(&format!("/logs?log={hash}"))
+                .map_err(|e| e.to_string())?
+                .to_string(),
+            sha256: hash,
+            size,
+            stored_size,
+            already_uploaded,
+        })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -886,23 +891,31 @@ mod tests {
         assert!(team_site("https://user:pw@example.com").is_err());
     }
     #[test]
-    fn uploads_are_gzipped_copies() {
-        use std::io::Read as _;
-        let root = std::env::temp_dir().join(format!("mayhem-gzip-{}", std::process::id()));
+    fn uploads_are_compacted_gzipped_copies_that_download_as_the_compacted_log() {
+        use crate::log_compact::tests::Writer;
+        let mut w = Writer::new();
+        w.start(1, "/Robot/Voltage", "double");
+        w.start(2, "/Robot/Mode", "string");
+        for i in 0..5000u64 {
+            w.double(1, i * 20_000, if i % 500 < 3 { 6.8 } else { 12.5 });
+            w.record(2, i * 20_000, if i < 2500 { b"auto" } else { b"teleop" });
+        }
+        let original = w.0;
+        let packed = pack(&original, None).unwrap();
+        assert!(packed.gz.len() * 20 < original.len(), "{} -> {}", original.len(), packed.gz.len());
+        // The website keys the copy by the compacted log's hash; a download gives back exactly that log.
+        let root = std::env::temp_dir().join(format!("mayhem-pack-{}", std::process::id()));
         fs::create_dir_all(&root).unwrap();
-        let source = root.join("match.wpilog");
-        let original = b"WPILOG\x00\x01 a recording with repeated content ".repeat(2000);
-        fs::write(&source, &original).unwrap();
-        let path = {
-            let (packed, size) = gzip_copy(&source, &"a".repeat(64)).unwrap();
-            assert!(size < original.len() as u64 / 4, "{size}");
-            let mut unpacked = Vec::new();
-            flate2::read::GzDecoder::new(fs::File::open(&packed.0).unwrap()).read_to_end(&mut unpacked).unwrap();
-            assert_eq!(unpacked, original);
-            packed.0.clone()
-        };
-        assert!(!path.exists(), "the compressed copy is removed after the upload");
-        fs::remove_dir_all(root).unwrap();
+        let (size, hash) = save_verified(&packed.gz[..], &root.join("a.partial")).unwrap();
+        assert_eq!((size, hash.as_str()), (packed.log.len() as u64, packed.hash.as_str()));
+        assert_eq!(fs::read(root.join("a.partial")).unwrap(), packed.log);
+        // Packing is deterministic, so a re-upload finds the same library entry.
+        assert_eq!(pack(&original, None).unwrap().hash, packed.hash);
+        assert_ne!(pack(&original, Some("light")).unwrap().hash, pack(&original, Some("full")).unwrap().hash.replace('0', "x"));
+        assert!(pack(b"not a wpilog", None).is_err());
+        assert_eq!(megabytes(108_431_407), "108 MB");
+        assert_eq!(megabytes(4_700_000), "4.7 MB");
+        let _ = fs::remove_dir_all(&root);
     }
     #[test]
     fn gzip_downloads_stop_at_the_unpacked_limit() {

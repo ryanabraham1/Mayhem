@@ -1,12 +1,14 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Main window: pick project folders and files, open links, install app updates",
+  "description": "Main window and Studio pop-out windows: pick project folders and files, open links, open pop-out windows, install app updates",
   "windows": [
-    "main"
+    "main",
+    "studio-popout-*"
   ],
   "permissions": [
     "core:default",
+    "core:webview:allow-create-webview-window",
     "dialog:allow-open",
     "dialog:allow-save",
     "dialog:allow-message",

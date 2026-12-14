@@ -1,0 +1,98 @@
+/* Studio: export dialog, merged logs, live options, tuning, and the signal sidebar's selection, tooltip and
+   resize handle. Same --mx-* tokens as studio.css. Inputs repeat .st-app to outrank suite.css (see studio.css). */
+
+/* Modal dialog */
+.st-modal-backdrop { position: fixed; inset: 0; z-index: 950; display: grid; place-items: center; padding: 16px; background: rgba(10, 8, 20, 0.32); }
+.st-modal { display: flex; flex-direction: column; width: min(520px, 100%); max-height: calc(100vh - 32px); border-radius: 14px; background: var(--mx-surface); border: 1px solid var(--mx-line-strong); box-shadow: var(--mx-shadow-float); overflow: hidden; }
+.st-modal-head { display: flex; align-items: center; gap: 10px; padding: 14px 14px 10px 18px; }
+.st-modal-head h2 { margin: 0; flex: 1; font-size: 15px; font-weight: 600; }
+.st-modal-body { display: flex; flex-direction: column; gap: 14px; padding: 4px 18px 16px; overflow-y: auto; }
+.st-modal-foot { display: flex; align-items: center; gap: 8px; padding: 12px 14px 12px 18px; border-top: 1px solid var(--mx-line); background: var(--mx-surface-2); }
+.st-modal-foot .st-modal-summary { flex: 1; min-width: 0; font-size: 12px; color: var(--mx-muted); font-family: var(--mx-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-field { display: flex; flex-direction: column; gap: 6px; border: 0; margin: 0; padding: 0; min-width: 0; }
+.st-field > legend, .st-field > .st-field-label { padding: 0; margin-bottom: 6px; font-size: 11.5px; font-weight: 600; letter-spacing: 0.02em; color: var(--mx-muted); }
+.st-field-hint { margin: 0; font-size: 11.5px; line-height: 1.45; color: var(--mx-faint); }
+.st-field-row { display: flex; align-items: center; gap: 8px; }
+.st-error { margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--mx-bad-soft); color: var(--mx-bad); font-size: 12.5px; }
+
+/* Segmented choice: radio buttons drawn as one bar of buttons. */
+.st-seg { display: flex; flex-wrap: wrap; gap: 2px; padding: 2px; border-radius: 9px; background: var(--mx-surface-2); border: 1px solid var(--mx-line); }
+.st-seg label { position: relative; flex: 1 1 auto; display: grid; place-items: center; min-height: 28px; padding: 0 10px; border-radius: 7px; font-size: 12.5px; color: var(--mx-muted); cursor: pointer; white-space: nowrap; text-align: center; }
+.st-seg label:hover { color: var(--mx-ink); }
+.st-app.st-app.st-app .st-seg input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.st-seg label:has(input:checked) { background: var(--mx-surface); color: var(--mx-ink); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12), 0 0 0 1px var(--mx-line); font-weight: 500; }
+.st-seg label:has(input:focus-visible) { outline: 2px solid var(--mx-accent); outline-offset: 1px; }
+.st-seg label:has(input:disabled) { opacity: 0.45; cursor: default; }
+.st-seg.is-small label { min-height: 24px; padding: 0 8px; font-size: 12px; }
+
+.st-app.st-app.st-app.st-app input.st-text-input { height: 30px; width: 100%; min-width: 0; padding: 0 10px; border: 1px solid var(--mx-line-strong); border-radius: 8px; background: var(--mx-surface); color: var(--mx-ink); box-shadow: none; font-family: var(--mx-mono); font-size: 12.5px; }
+.st-app.st-app.st-app.st-app input.st-text-input:focus { outline: 2px solid color-mix(in srgb, var(--mx-accent) 55%, transparent); outline-offset: 0; border-color: var(--mx-accent); }
+.st-app.st-app.st-app.st-app input.st-text-input.is-narrow { width: 88px; flex: none; }
+.st-app.st-app.st-app .st-select { height: 26px; width: auto; padding: 0 6px; border: 1px solid var(--mx-line); border-radius: 6px; background: var(--mx-surface-2); color: var(--mx-ink); box-shadow: none; font-size: 12px; }
+
+/* Merged logs in the library */
+.st-sources { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.st-sources li { display: flex; align-items: baseline; gap: 6px; min-width: 0; font-size: 12px; }
+.st-sources code { flex: none; padding: 1px 5px; border-radius: 4px; background: var(--mx-surface-2); border: 1px solid var(--mx-line); font-family: var(--mx-mono); font-size: 10.5px; color: var(--mx-muted); }
+.st-sources span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-sources em { flex: none; font-style: normal; font-family: var(--mx-mono); font-size: 10.5px; color: var(--mx-faint); }
+.st-lib-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+.st-lib-item-wrap { position: relative; display: flex; align-items: center; }
+.st-lib-item-wrap > .st-lib-item { flex: 1; min-width: 0; }
+.st-lib-add { position: absolute; right: 4px; opacity: 0; }
+.st-lib-item-wrap:hover .st-lib-add, .st-lib-add:focus-visible { opacity: 1; }
+.st-lib-item-wrap:hover > .st-lib-item em { visibility: hidden; }
+
+/* Drop zone with two targets: open, or add to the open log. */
+.st-dropzone.is-split { pointer-events: auto; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 10px; background: transparent; border: 0; }
+.st-drop-target { display: grid; place-items: center; align-content: center; gap: 6px; border: 2px dashed var(--mx-line-strong); border-radius: 14px; background: color-mix(in srgb, var(--mx-surface) 88%, transparent); color: var(--mx-muted); font-size: 15px; font-weight: 600; text-align: center; padding: 12px; }
+.st-drop-target small { font-size: 12px; font-weight: 400; color: var(--mx-faint); }
+.st-drop-target.is-hot { border-color: var(--mx-accent); background: color-mix(in srgb, var(--mx-accent-soft) 85%, transparent); color: var(--mx-accent-ink); }
+
+/* Live options */
+.st-live-options { display: flex; flex-direction: column; gap: 8px; }
+.st-live-options .st-field-row { flex-direction: column; align-items: stretch; gap: 4px; }
+.st-live-options .st-field-row > span { font-size: 11px; font-weight: 500; color: var(--mx-muted); }
+.st-live-options .st-seg { flex-wrap: nowrap; }
+.st-live-options .st-seg label { min-width: 0; padding: 0 6px; }
+.st-live-options .st-select { width: 100%; }
+
+/* Tuning */
+.st-app .st-icon-btn.st-tune-toggle.is-on { background: var(--mx-warn-soft); color: var(--mx-warn); }
+.st-tune-banner { display: flex; align-items: center; gap: 6px; margin: 0 8px 6px; padding: 6px 8px; border-radius: 7px; background: var(--mx-warn-soft); color: var(--mx-warn); font-size: 11.5px; line-height: 1.35; }
+.st-tune-banner span { flex: 1; }
+.st-tune-banner .st-btn { height: 22px; padding: 0 7px; font-size: 11px; border-color: color-mix(in srgb, var(--mx-warn) 40%, transparent); background: transparent; color: inherit; }
+.st-app.st-app.st-app.st-app input.st-tune-input { flex: none; width: 76px; height: 20px; padding: 0 5px; border: 1px solid var(--mx-line-strong); border-radius: 5px; background: var(--mx-surface); color: var(--mx-ink); box-shadow: none; font-family: var(--mx-mono); font-size: 11px; text-align: right; }
+.st-app.st-app.st-app.st-app input.st-tune-input.is-set { border-color: var(--mx-warn); background: var(--mx-warn-soft); }
+.st-app.st-app.st-app.st-app input.st-tune-input:focus { outline: 2px solid color-mix(in srgb, var(--mx-warn) 50%, transparent); outline-offset: 0; }
+.st-app.st-app.st-app .st-tune-bool { flex: none; min-width: 46px; height: 20px; padding: 0 7px; border-radius: 10px; border: 1px solid var(--mx-line-strong); background: var(--mx-surface-2); color: var(--mx-muted); box-shadow: none; font-family: var(--mx-mono); font-size: 10.5px; cursor: pointer; }
+.st-app.st-app.st-app .st-tune-bool.is-true { background: color-mix(in srgb, var(--mx-good) 16%, transparent); border-color: color-mix(in srgb, var(--mx-good) 55%, transparent); color: var(--mx-good); }
+.st-app.st-app.st-app .st-tune-bool.is-false { background: color-mix(in srgb, var(--mx-bad) 12%, transparent); border-color: color-mix(in srgb, var(--mx-bad) 45%, transparent); color: var(--mx-bad); }
+.st-app.st-app.st-app .st-tune-bool.is-set { box-shadow: 0 0 0 2px var(--mx-warn-soft), 0 0 0 3px var(--mx-warn); }
+
+/* Signal sidebar: multi-select, resize, tooltip */
+.st-entry.is-selected { background: var(--mx-accent-soft); color: var(--mx-accent-ink); }
+.st-entry.is-selected .st-entry-type { color: inherit; opacity: 0.75; }
+.st-entry.is-generated .st-entry-name { color: var(--mx-muted); }
+.st-entries-resize { position: absolute; z-index: 5; top: 0; bottom: 0; left: -3px; width: 6px; cursor: col-resize; touch-action: none; }
+.st-entries-resize::after { content: ""; position: absolute; top: 0; bottom: 0; left: 2px; width: 2px; background: transparent; transition: background 0.12s; }
+.st-entries-resize:hover::after, .st-entries-resize.is-active::after { background: var(--mx-accent); }
+.st-entry-tip { position: fixed; z-index: 1100; max-width: 340px; padding: 8px 10px; border-radius: 9px; background: var(--mx-surface); border: 1px solid var(--mx-line-strong); box-shadow: var(--mx-shadow-float); font-size: 12px; pointer-events: none; }
+.st-entry-tip strong { display: block; margin-bottom: 4px; font-family: var(--mx-mono); font-size: 11.5px; font-weight: 600; word-break: break-all; }
+.st-entry-tip dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; margin: 0; }
+.st-entry-tip dl > div { display: contents; }
+.st-entry-tip dt { color: var(--mx-faint); }
+.st-entry-tip dd { margin: 0; font-family: var(--mx-mono); font-size: 11.5px; word-break: break-word; }
+.st-entry-tip p { margin: 6px 0 0; color: var(--mx-muted); line-height: 1.4; }
+.st-drag-count { position: fixed; top: -100px; left: -100px; padding: 4px 9px; border-radius: 7px; background: var(--mx-accent); color: #fff; font-size: 12px; font-weight: 600; }
+.st-lib-connect .st-live-options { flex-basis: 100%; margin-top: 4px; }
+@media (min-width: 901px) {
+  .st-app .st-entries { position: relative; width: var(--st-entries-w, 280px); }
+}
+@media (max-width: 900px) {
+  .st-entries-resize { display: none; }
+}
+.st-time.is-toggle { cursor: pointer; border-radius: 6px; padding: 2px 4px; margin: -2px -4px; }
+.st-time.is-toggle:hover { background: var(--mx-surface-2); }
+.st-time.is-toggle:focus-visible { outline: 2px solid var(--mx-accent); outline-offset: 0; }
+.st-time-mode { font-style: normal; font-family: var(--mx-font); font-size: 9.5px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--mx-accent); }

@@ -1,12 +1,13 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { savedRobotTab, setRobotTab, type RobotTab } from "./robotTab";
 import {
   ArrowDownToLine,
   Cable,
   CloudUpload,
-  Gauge,
   ListTree,
   HardDriveDownload,
+  LogIn,
+  LogOut,
   Plug,
   RefreshCw,
   Rocket,
@@ -16,7 +17,7 @@ import {
 import { desktop } from "../native";
 import { robotAddresses, useLive, useRobot } from "../robot";
 import { useLogLibrary } from "../logLibrary";
-import { teamSite } from "../logSync";
+import { teamSite, type UploadDetail } from "../logSync";
 import { SignalsEditor } from "../SignalsEditor";
 import { RobotNow } from "./RobotNow";
 import { RobotValues } from "./RobotValues";
@@ -97,7 +98,7 @@ export function ConnectionPanel() {
             }}
           />
         </Field>
-        <Field label="Address override">
+        <Field label="Robot address">
           <input
             aria-label="Robot address"
             placeholder={robotAddresses(robot.config.team)[0]}
@@ -109,11 +110,13 @@ export function ConnectionPanel() {
             {robotAddresses(robot.config.team).map((a) => (
               <option key={a} value={a} />
             ))}
+            <option value="localhost">Simulator on this computer</option>
           </datalist>
         </Field>
       </div>
       <p className="mx-help">
-        Plug into the robot over Ethernet or USB. Live values are read-only: Mayhem never commands the robot.
+        Plug into the robot over Ethernet or USB, or use <code>localhost</code> for a simulator on this computer (add <code>:port</code> if it
+        isn't on 5810). Live values are read-only: Mayhem never commands the robot.
         {error && <span className="is-bad"> {error}</span>}
       </p>
     </Panel>
@@ -256,6 +259,98 @@ function CollectionPanel() {
   );
 }
 
+/** What each upload detail keeps; every option drops repeated values and gzips the log. */
+const DETAIL_HINTS: Record<UploadDetail, string> = {
+  full: "Every value change is kept. Only exact repeats are dropped, then the log is compressed.",
+  standard: "Also thins numbers logged faster than 100 Hz, keeping each 10 ms window's low, high and last value so peaks and brownouts survive.",
+  light: "Smallest. Also thins poses and arrays to 50 Hz and big arrays (game pieces, vision) to 10 Hz. Booleans and console messages are never thinned.",
+};
+
+/** Sign in with 3256 Tools, who this computer is signed in as, and the device-token fallback. */
+function TeamAccountField() {
+  const { sync } = useLogLibrary();
+  const [token, setToken] = useState("");
+  const account = sync.account;
+  if (!desktop)
+    return (
+      <Group label="Team account" hint="Sign in from the Mayhem desktop app to share logs with the team.">
+        {null}
+      </Group>
+    );
+  return (
+    <Group
+      label="Team account"
+      hint={
+        account
+          ? account.method === "token"
+            ? "This computer uses a device token. Sign out to forget it."
+            : `This computer is listed as “${account.device}” in the team site's Logs › Connect Mayhem, where it can be revoked.`
+          : "Opens the team website in your browser. Approve there and Mayhem can read and upload robot logs for the team."
+      }
+    >
+      {account ? (
+        <div className="mx-inline">
+          <span>
+            Signed in to team {account.team}
+            {account.method === "token" ? " with a device token" : ` as ${account.name || account.email}`}
+          </span>
+          <Button size="sm" variant="ghost" icon={LogOut} onClick={() => void sync.signOut()}>
+            Sign out
+          </Button>
+        </div>
+      ) : sync.signingIn ? (
+        <div className="mx-inline" role="status">
+          <span>Finish signing in in your browser…</span>
+          <Button size="sm" variant="ghost" onClick={sync.cancelSignIn}>
+            Cancel
+          </Button>
+        </div>
+      ) : (
+        <div>
+          <Button icon={LogIn} disabled={!sync.accountChecked} onClick={() => void sync.signIn()}>
+            Sign in with 3256 Tools
+          </Button>
+          <details className="mx-advanced-disclosure">
+            <summary>Use a device token instead (robots, CI)</summary>
+            <form
+              className="mx-inline"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void sync.saveDeviceToken(token).then((ok) => ok && setToken(""));
+              }}
+            >
+              <input
+                type="password"
+                aria-label="Device token"
+                autoComplete="off"
+                value={token}
+                onChange={(e) => setToken(e.target.value)}
+                placeholder="mhm_…"
+              />
+              <Button size="sm" type="submit" disabled={!token.trim()}>
+                Use token
+              </Button>
+            </form>
+          </details>
+        </div>
+      )}
+    </Group>
+  );
+}
+
+/** A labelled group of controls. Unlike Field it is not a <label>, so clicking the caption presses nothing. */
+function Group({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
+  return (
+    <div className="mx-field-group">
+      <div className="mx-field">
+        <span className="mx-field-label">{label}</span>
+        {children}
+      </div>
+      {hint && <span className="mx-field-hint">{hint}</span>}
+    </div>
+  );
+}
+
 function UploadPanel() {
   const { sync, logs } = useLogLibrary();
   const c = sync.config;
@@ -286,60 +381,29 @@ function UploadPanel() {
           onBlur={() => sync.update({ site: teamSite(c.site) })}
         />
       </Field>
-      <Field
-        label="Device upload token"
-        hint={
-          <>
-            Sign in to the team website, open Logs, and choose <strong>Connect Mayhem</strong> to create a token for
-            this computer.{" "}
-            <button
-              type="button"
-              className="mx-link"
-              onClick={() => {
-                const url = `${teamSite(c.site)}/logs`;
-                if (desktop) void import("@tauri-apps/plugin-shell").then((m) => m.open(url));
-                else window.open(url, "_blank", "noopener");
-              }}
-            >
-              Get a token
-            </button>
-          </>
-        }
-      >
-        <input
-          type="password"
-          aria-label="Device upload token"
-          autoComplete="off"
-          value={sync.token}
-          onChange={(e) => sync.setToken(e.target.value)}
-          placeholder="mhm_…"
+      <TeamAccountField />
+      <Group label="Upload detail" hint={DETAIL_HINTS[c.uploadDetail]}>
+        <Segmented<UploadDetail>
+          label="Upload detail"
+          value={c.uploadDetail}
+          onChange={(uploadDetail) => sync.update({ uploadDetail })}
+          options={[
+            { value: "full", label: "Full", title: DETAIL_HINTS.full },
+            { value: "standard", label: "Standard", title: DETAIL_HINTS.standard },
+            { value: "light", label: "Light", title: DETAIL_HINTS.light },
+          ]}
         />
-      </Field>
-      <Toggle
-        label="Remember the token on this computer"
-        hint={c.rememberToken
-          ? "Saves automatically as you type, so uploads can resume after restarts and app updates."
-          : "Session only: this token will be forgotten when Mayhem closes. Enable to keep it after restarts and app updates."}
-        checked={c.rememberToken}
-        onChange={sync.setRemember}
+      </Group>
+      <NumberField
+        label="Largest upload"
+        unit="MB"
+        value={c.maxUploadMB}
+        min={1}
+        step={5}
+        digits={0}
+        change={(maxUploadMB) => sync.update({ maxUploadMB: Math.max(1, Math.round(maxUploadMB)) })}
       />
       <Toggle label="Pause uploads" checked={c.cloudPaused} onChange={(cloudPaused) => sync.update({ cloudPaused })} />
-    </Panel>
-  );
-}
-
-function ViewerPanel() {
-  const { sync } = useLogLibrary();
-  return (
-    <Panel title="AdvantageScope" icon={Gauge}>
-      <Field label="Application path" hint="Optional. Mayhem finds the WPILib installation automatically.">
-        <input
-          aria-label="AdvantageScope path"
-          value={sync.config.viewer}
-          placeholder="Detected automatically"
-          onChange={(e) => sync.update({ viewer: e.target.value })}
-        />
-      </Field>
     </Panel>
   );
 }
@@ -462,7 +526,6 @@ export function RobotPage({ s, openChanges }: { s: SuiteState; openChanges: () =
       {tab === "connection" && (
         <div className="mx-robot-grid">
           <ConnectionPanel />
-          <ViewerPanel />
         </div>
       )}
       {tab === "logs" && (

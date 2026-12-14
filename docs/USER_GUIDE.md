@@ -90,9 +90,19 @@ In **Logs**, import a `.wpilog` recording, then select it in the library. Origin
 | **Signals** | Search channels and plot recorded values at the shared playback cursor. |
 | **Field** | Replay recognized pose data at the same cursor. |
 
-Export the original or the analysis report from the recording header. In the desktop app, the **AdvantageScope** button opens the selected original in an installed viewer; set its application path on **Robot** if automatic detection fails.
+Export the original or the analysis report from the recording header. **Studio** opens the recording in Mayhem's own log viewer (graphs, 2D and 3D field, swerve, tables and more); no outside viewer is needed.
 
 Imports support WPILOG 1.0 scalars, numeric/boolean/string arrays and structs, read from the schemas the log carries (AdvantageKit and custom structs included; common WPILib types keep their `/x`, `/y`, `/heading` names). Unknown types and missing diagnostic coverage are reported. Files open up to 512 MB. Above two million decoded samples, runs of repeated values collapse to their first and last sample, which changes nothing you can see; if that isn't enough, high-rate signals are thinned keeping each stretch's lowest and highest values. Battery voltage, total current and loop timing are never thinned, and Log coverage names the signals that were. Agent tools (CLI/MCP) read up to ten million samples before thinning. Uploads to the team website are gzipped (about a third of the size), so logs up to 512 MB fit its 250 MB storage limit. Findings depend on available signals and should be checked against their evidence; real match diagnostic accuracy remains unvalidated.
+
+## View logs in Studio
+
+Studio is the log viewer. Open a file (WPILOG, `.dslog`/`.dsevents`, CSV, RLOG, `.revlog` or CTRE `.hoot`) by dropping it on the window, from **Open file…**, or with **Open in Studio** on a recording in Logs. Hoot files are converted with CTRE's owlet tool after you accept CTRE's license once; the desktop app downloads it.
+
+- **Views:** add a view, then drag signals from the list onto it (dropped on empty space, a signal gets a view that suits it). Views: line graph, 2D field, 3D field, swerve, mechanism, joysticks, points, table, statistics, console, metadata and video. Each signal's menu sets its color, units, axis and, on fields, what it is drawn as (robot, ghost, trajectory, heatmap, vision target, game piece and so on).
+- **Dashboards:** tabs across the top; drag to reorder, pop one out into its own window for a second monitor. A new log keeps your dashboard when its signals exist, so one layout works for every match and for the live robot.
+- **Timeline:** click or drag to seek, scroll to zoom, drag to pan, and zoom to the enabled period or a selection. `?` lists the keyboard shortcuts.
+- **Live:** under Robot, **Connect** to the robot (team number, `sim` or an address) and Studio streams NetworkTables; **Back to live** returns to the newest data after you scrub. Each live session is saved as it records, so it survives a closed app; the last three are under **Recent live sessions**.
+- **Video:** load a file, a YouTube link or the match video from The Blue Alliance, then sync it to the log.
 
 ## Connect and collect recordings
 

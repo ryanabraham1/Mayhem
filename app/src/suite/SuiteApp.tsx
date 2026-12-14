@@ -15,6 +15,7 @@ import {
   X,
   Cpu,
   FlaskConical,
+  ChartSpline,
 } from "lucide-react";
 import { useSuiteProject, type SuiteState } from "./useSuiteProject";
 import { RobotProvider, useLiveStatus, useRobot } from "./robot";
@@ -28,6 +29,8 @@ import { accents, type Accent, type ThemeChoice } from "./settings/theme";
 import { desktop, invoke } from "./native";
 import { ContextMenuHost } from "./ContextMenu";
 import { installUpdate, startUpdateChecks, useUpdater } from "../updater";
+import { useStudioLink } from "./studio/studioLink";
+import { useAppControl } from "./appControl";
 import "./suite.css";
 import appPackage from "../../package.json";
 
@@ -63,6 +66,7 @@ const StatesPage = pageChunk(() => import("./states/StatesPage").then((m) => m.S
 const SimulationPage = pageChunk(() => import("./robot/RobotSim").then((m) => m.SimulationPage));
 const LogsPage = pageChunk(() => import("./logs/LogsPage").then((m) => m.LogsPage));
 const RobotPage = pageChunk(() => import("./robot/RobotPage").then((m) => m.RobotPage));
+const StudioPage = pageChunk(() => import("./studio/StudioPage").then((m) => m.default));
 const SettingsPage = pageChunk(() => import("./settings/SettingsPage").then((m) => m.SettingsPage));
 const chunks: Record<Page, { preload: () => Promise<unknown> }> = {
   overview: OverviewPage,
@@ -71,6 +75,7 @@ const chunks: Record<Page, { preload: () => Promise<unknown> }> = {
   states: StatesPage,
   sim: SimulationPage,
   logs: LogsPage,
+  studio: StudioPage,
   robot: RobotPage,
   settings: SettingsPage,
 };
@@ -113,8 +118,10 @@ export type Page =
   | "states"
   | "sim"
   | "logs"
+  | "studio"
   | "robot"
   | "settings";
+export const PAGES: readonly Page[] = ["overview", "changes", "autos", "states", "sim", "logs", "studio", "robot", "settings"];
 const navigation = [
   { id: "overview", name: "Overview", icon: LayoutDashboard },
   { id: "changes", name: "Changes", icon: GitCompare },
@@ -122,6 +129,7 @@ const navigation = [
   { id: "states", name: "State machines", icon: GitBranch },
   { id: "sim", name: "Simulation", icon: FlaskConical },
   { id: "logs", name: "Logs", icon: Activity },
+  { id: "studio", name: "Studio", icon: ChartSpline },
   { id: "robot", name: "Robot", icon: Cpu },
 ] as const;
 const PAGE_KEY = "mayhem.page.v1";
@@ -205,7 +213,7 @@ function Shell({
   dark: boolean;
 }) {
   const [page, setPageState] = useState<Page>(() =>
-    load<Page>(PAGE_KEY, ["overview", "changes", "autos", "states", "sim", "logs", "robot", "settings"], "overview"),
+    load<Page>(PAGE_KEY, PAGES, "overview"),
   );
   const [accent, setAccent] = useState(() => load<Accent>(ACCENT_KEY, accents, "Purple"));
   useEffect(() => {
@@ -214,7 +222,7 @@ function Shell({
       localStorage.setItem(ACCENT_KEY, accent);
     } catch {}
   }, [accent]);
-  const editor = page === "autos" || page === "states";
+  const editor = page === "autos" || page === "states" || page === "studio";
   const [compact, setCompact] = useState(false);
   const [editorExpanded, setEditorExpanded] = useState(false);
   const collapsed = editor ? !editorExpanded : compact;
@@ -255,7 +263,9 @@ function Shell({
   }, [repo, repoProject]);
   const [visited, setVisited] = useState(() => new Set<Page>([page]));
   if (!visited.has(page)) setVisited(new Set(visited).add(page));
-  useEffect(preloadAllWhenIdle, []);
+  useEffect(() => {
+    preloadAllWhenIdle();
+  }, []);
   const setPage = (p: Page) => {
     setPageState(p);
     if (p !== "autos") s.setPlaying(false);
@@ -263,6 +273,11 @@ function Shell({
       localStorage.setItem(PAGE_KEY, p);
     } catch {}
   };
+  const studioRequest = useStudioLink((x) => x.pending);
+  useEffect(() => {
+    if (studioRequest) setPage("studio");
+  }, [studioRequest]);
+  useAppControl({ page, setPage, theme, setTheme, accent, setAccent, s });
 
   return (
     <div className="mx-app" data-page={page} data-compact={collapsed}>
@@ -386,6 +401,7 @@ function Shell({
             <LogsPage season={seasonOf(s.project.field)} notify={s.notify} openRobot={() => { setRobotTab("logs"); setPage("robot"); }} />
           </KeptPage>
         )}
+        {visited.has("studio") && <KeptPage active={page === "studio"}><StudioPage /></KeptPage>}
         {visited.has("robot") && <KeptPage active={page === "robot"}><RobotPage s={s} openChanges={() => setPage("changes")} /></KeptPage>}
         {visited.has("changes") && <KeptPage active={page === "changes"}><ChangesPage notify={s.notify} go={setPage} /></KeptPage>}
         {visited.has("settings") && (

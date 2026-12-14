@@ -44,7 +44,8 @@ for (const seed of SEEDS)
     if (DESKTOP(seed)) await desktop(page, fixtureRepo());
     const errors: string[] = [];
     page.on("pageerror", (e) => errors.push(e.message));
-    page.on("console", (m) => m.type() === "error" && !/favicon|Failed to load resource/.test(m.text()) && errors.push(m.text()));
+    // The browser's own network messages (a missing file, no robot at the address "Live robot" tries) are not app errors.
+    page.on("console", (m) => m.type() === "error" && !/favicon|Failed to load resource|^WebSocket connection to .* failed/.test(m.text()) && errors.push(m.text()));
     page.on("dialog", (d) => d.dismiss());
     page.on("filechooser", () => {});
     const text = await readFile(new URL("../tests/fixtures/robot-project.json", import.meta.url), "utf8");

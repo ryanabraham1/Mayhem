@@ -1,4 +1,7 @@
-import { CalendarDays, History, Keyboard, LifeBuoy, Monitor, Moon, Palette, RefreshCw, Sun } from "lucide-react";
+import { useSyncExternalStore } from "react";
+import { Bot, CalendarDays, History, Keyboard, LifeBuoy, Monitor, Moon, Palette, RefreshCw, Sun } from "lucide-react";
+import { bridgeConnected, bridgeEnabled, onBridge, onBridgeEnabled, setBridgeEnabled } from "../../control/bridge";
+import { desktop } from "../native";
 import { SEASONS } from "../core/seasons.ts";
 import { recoverySnapshot, download } from "../storage";
 import { Button, PageHeader, Panel, Segmented } from "../ui";
@@ -109,6 +112,7 @@ export function SettingsPage({
               </Button>
             )}
           </Panel>
+          <AgentControlPanel />
           <Panel title="Recovery" icon={LifeBuoy}>
             <p className="mx-help">
               Mayhem keeps the last valid save and sets aside damaged files before replacing them.
@@ -135,5 +139,31 @@ export function SettingsPage({
         <AgentsPage key={s.project.id} s={s} />
       </section>
     </div>
+  );
+}
+
+/** Whether AI agents (through `node scripts/mayhem.mjs mcp`) may drive this window. */
+function AgentControlPanel() {
+  const enabled = useSyncExternalStore(onBridgeEnabled, () => bridgeEnabled(desktop));
+  const connected = useSyncExternalStore(onBridge, bridgeConnected);
+  return (
+    <Panel title="AI agents" icon={Bot}>
+      <Segmented<"on" | "off">
+        label="Let agents control this window"
+        value={enabled ? "on" : "off"}
+        onChange={(v) => setBridgeEnabled(v === "on")}
+        options={[
+          { value: "on", label: "On" },
+          { value: "off", label: "Off" },
+        ]}
+      />
+      <p className="mx-help" role="status">
+        {!enabled
+          ? "Agents can't reach this window."
+          : connected
+            ? "Connected. Agents can open pages, read logs and use Studio."
+            : "Waiting for an agent. Start one with node scripts/mayhem.mjs mcp."}
+      </p>
+    </Panel>
   );
 }

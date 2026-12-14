@@ -1,0 +1,33 @@
+/* The web Studio's page: Studio fills the window. Studio's own styles (studio.css) use the app's tokens. */
+@import "@fontsource-variable/inter/wght.css";
+@import "@fontsource/jetbrains-mono/latin-400.css";
+
+:root {
+  --font: "Inter Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
+  color-scheme: light;
+}
+:root[data-theme="dark"] { color-scheme: dark; }
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; margin: 0; }
+body { background: var(--mx-surface-2); color: var(--mx-ink); font-family: var(--font); font-size: 14px; -webkit-font-smoothing: antialiased; overflow: hidden; }
+button, input, select, textarea { font: inherit; color: inherit; }
+
+.sw-brand { display: flex; align-items: center; gap: 6px; flex: none; padding-right: 6px; margin-right: 2px; border-right: 1px solid var(--mx-line); }
+.sw-brand a.st-icon-btn { text-decoration: none; }
+.sw-mark { width: 18px; height: 18px; border-radius: 5px; background: linear-gradient(135deg, var(--mx-color), var(--mx-highlight)); flex: none; margin-left: 4px; }
+.sw-name { font-size: 13px; font-weight: 600; white-space: nowrap; color: var(--mx-ink); }
+@media (max-width: 720px) { .sw-name { display: none; } }
+
+.st-lib-head h2 .sw-head-icon { vertical-align: -2px; color: var(--mx-muted); }
+.st-lib-head .st-lib-count { margin-left: auto; margin-right: 4px; }
+.sw-self-start { align-self: flex-start; text-decoration: none; color: var(--mx-ink); }
+.sw-cloud-list { overflow-y: auto; min-height: 0; flex: 1; }
+.sw-cloud-item { height: auto; min-height: 30px; padding: 5px 6px; flex-direction: column; align-items: stretch; gap: 1px; }
+.sw-cloud-item span { flex: none; }
+
+.sw-toast { position: fixed; left: 50%; bottom: 56px; transform: translateX(-50%); z-index: 50; display: flex; align-items: center; gap: 10px; max-width: calc(100vw - 32px); padding: 8px 8px 8px 14px; border: 1px solid var(--mx-line); border-radius: var(--mx-r-lg); background: var(--mx-surface); box-shadow: var(--mx-shadow-float); font-size: 12.5px; color: var(--mx-ink); }
+.sw-toast-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sw-bar { position: relative; width: 120px; height: 4px; border-radius: 2px; background: var(--mx-sunken); overflow: hidden; flex: none; }
+.sw-bar i { position: absolute; inset: 0 auto 0 0; background: var(--mx-accent); border-radius: 2px; transition: width 0.15s; }
+.sw-bar i.is-indeterminate { animation: sw-slide 1.1s ease-in-out infinite; }
+@keyframes sw-slide { from { left: -30%; } to { left: 100%; } }

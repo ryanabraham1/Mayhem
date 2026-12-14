@@ -63,3 +63,33 @@ simplification (`app/src/suite/core/sketch.ts`, from BLine-Web's
 (https://github.com/edanliahovetsky/BLine-Web), and modified. BLine-Web is
 under the same BSD 3-Clause license and copyright holders as BLine-Lib; the
 full text is reproduced above.
+
+## AdvantageScope
+
+Mayhem Studio's 2D field and controller images (`app/src/studio/assets/*.webp`)
+come from AdvantageScope and its AdvantageScopeAssets releases by Littleton
+Robotics (FRC 6328 "Mechanical Advantage"), resized and re-encoded as WebP. The
+current seasons' 3D field models ship with the desktop app and the web Studio:
+`scripts/fetch-field-models.mjs` downloads them from the same releases at build
+time into `app/public/ascope/` (gzipped, with the licence in
+`ascope/LICENSE.txt`). Other fields and robot models are downloaded at run time
+and are not shipped. Studio's readers for Driver Station (`.dslog`, `.dsevents`),
+CSV and RLOG files follow AdvantageScope's readers so both show the same
+values, and `app/src/studio/core/phoenixEnums.ts` (Phoenix 6 enum names) is
+copied from AdvantageScope. AdvantageScope is under the BSD 3-Clause license, Copyright (c)
+2021-2026 Littleton Robotics. Which file came from where, and the full license
+text, are in `app/public/licenses/AdvantageScope-Assets.txt`.
+
+## REV revlog-converter
+
+`app/src/studio/core/revlog.ts` and `app/src/studio/core/revlogDbc.ts` are a
+port of REV Robotics' `@rev-robotics/revlog-converter` 2.0.0 and a reduced copy
+of its CAN definitions, under the BSD 3-Clause license; the copyright notice
+and license text are reproduced at the top of `revlogDbc.ts`.
+
+## CTRE owlet
+
+Mayhem does not ship CTRE's owlet. To open `.hoot` logs, the desktop app
+downloads it from CTRE (https://redist.ctr-electronics.com) after the user
+accepts CTRE's license
+(https://raw.githubusercontent.com/CrossTheRoadElec/Phoenix-Releases/refs/heads/master/CTRE_LICENSE.txt).
