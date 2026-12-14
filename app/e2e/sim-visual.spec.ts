@@ -35,7 +35,8 @@ const fixture = (name: string) => JSON.parse(readFileSync(join(here, "fixtures",
 
 // The season fields ship with the app (pnpm build fetches them into public/ascope); CI builds first.
 test.skip(!existsSync(join(FIELDS, "index.json")) && !process.env.CI, "needs the season field models (run pnpm build once)");
-test.describe.configure({ timeout: 240_000 });
+// One at a time, in one worker: each draws a whole field with software WebGL on CI, and two at once starve each other.
+test.describe.configure({ mode: "default", timeout: 480_000 });
 
 // WPILib's quaternion is w, x, y, z.
 const rotate = (q: number[], v: V3): V3 => {
@@ -121,7 +122,8 @@ async function recordedRobot(page: Page, frames: Frame[]) {
 
 async function openLive(page: Page, repo: string, frames: Frame[], name: string) {
   const bundledRequests: string[] = [];
-  await desktop(page, repo, { bundled: FIELDS, bundledRequests });
+  // Its own app data: another test's download of a fake field model must not stand in for the shipped one.
+  await desktop(page, repo, { bundled: FIELDS, bundledRequests, dataDir: mkdtempSync(join(tmpdir(), "mayhem-visual-")) });
   await recordedRobot(page, frames);
   await page.setViewportSize({ width: 1500, height: 950 });
   await page.goto("/");
@@ -157,7 +159,7 @@ async function showFrame(page: Page, frames: Frame[], i: number) {
         if (!r.robot || Math.hypot(r.robot.origin[0] - x, r.robot.origin[1] - y) > 0.005) return false;
         return want.every(([kind, list]) => !r.pieces[kind] || (r.pieces[kind].length === list.length && list.every((p, k) => len(sub(r.pieces[kind][k].center, p)) < 0.005)));
       },
-      { timeout: 20_000 },
+      { timeout: 60_000 },
     )
     .toBe(true);
   return report(page);
@@ -486,7 +488,8 @@ test("the robot close-up orbits, pans and zooms by hand, resets on double-click,
   await page.getByRole("group", { name: "Robot mode" }).getByRole("button", { name: "Teleop" }).click();
   await page.evaluate(() => ((window as any).__visualSent = []));
   await page.keyboard.down("w");
-  await expect.poll(() => page.evaluate(() => (window as any).__visualSent)).toContainEqual({ kind: "axis", axis: "leftY", value: -1 });
+  // The sim ticks between frames, and a software-drawn frame can take seconds on CI.
+  await expect.poll(() => page.evaluate(() => (window as any).__visualSent), { timeout: 60_000 }).toContainEqual({ kind: "axis", axis: "leftY", value: -1 });
   await page.keyboard.up("w");
 
   // Right-drag pans: the camera moves sideways without going round.
