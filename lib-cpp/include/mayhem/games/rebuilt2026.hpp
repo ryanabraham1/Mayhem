@@ -32,6 +32,7 @@
 #include "mayhem/games/rebuilt2026_hub_mesh.hpp"
 #include "mayhem/sim/field.hpp"
 #include "mayhem/sim/game_pieces.hpp"
+#include "mayhem/sim/mechanism_collision.hpp"
 #include "mayhem/sim/mesh.hpp"
 #include "mayhem/sim/rng.hpp"
 
@@ -307,6 +308,7 @@ class Game {
       BuildRobotObstacles();
       BuildFuelObstacles();
       BuildMeshes();
+      BuildMechanismSolids();
     }
   }
   Game(const Game&) = delete;
@@ -315,6 +317,14 @@ class Game {
   sim::Terrain& FieldTerrain() { return terrain_; }
   sim::Obstacles& RobotObstacles() { return robotObstacles_; }
   sim::Obstacles& FuelObstacles() { return fuelObstacles_; }
+  /**
+   * Every solid a robot's mechanisms (an arm, an intake, held FUEL) can touch, for
+   * sim::MechanismBody::Overlap. Groups: "hub" (its body and, above it, its CAD mesh and net),
+   * "trench", "tower", "alliance wall" (with the OUTPOST's openings), "outpost" (around and
+   * behind the openings: the CHUTE and its DOOR), "corral", "field wall" (the guardrails).
+   * Empty without the field.
+   */
+  const sim::FieldSolids& MechanismSolids() const { return mechanismSolids_; }
   sim::GamePieces& Fuel() { return fuel_; }
   const sim::GamePieces& Fuel() const { return fuel_; }
   bool FieldEnabled() const { return o_.field; }
@@ -473,6 +483,7 @@ class Game {
   sim::GamePieces fuel_;
   sim::Terrain terrain_;
   sim::Obstacles robotObstacles_, fuelObstacles_;
+  sim::FieldSolids mechanismSolids_;
   std::vector<std::unique_ptr<sim::TriangleMesh>> meshes_;
   std::array<sim::TriangleMesh*, 2> door_{nullptr, nullptr};
   Mode mode_ = Mode::Disabled;
@@ -630,6 +641,28 @@ class Game {
       meshes_.push_back(std::move(net));
       meshes_.push_back(std::move(chute));
       meshes_.push_back(std::move(door));
+    }
+  }
+
+  void BuildMechanismSolids() {
+    const auto starts = [](const std::string& name, const char* prefix) { return name.rfind(prefix, 0) == 0; };
+    // The structures robots meet (their bodies), then the real walls FUEL meets.
+    mechanismSolids_.AddObstacles(robotObstacles_, [&](const std::string& n) -> std::string {
+      if (starts(n, "hub")) return "hub";
+      if (starts(n, "trench")) return "trench";
+      if (starts(n, "tower")) return "tower";
+      return "";
+    });
+    mechanismSolids_.AddObstacles(fuelObstacles_, [&](const std::string& n) -> std::string {
+      if (starts(n, "guardrail")) return "field wall";
+      if (starts(n, "alliance_wall")) return "alliance wall";
+      if (starts(n, "outpost")) return "outpost";
+      if (starts(n, "corral")) return "corral";
+      return "";
+    });
+    for (const auto& m : meshes_) {
+      const std::string& n = m->Name();
+      mechanismSolids_.AddMesh(n, starts(n, "hub") ? "hub" : "outpost", *m);
     }
   }
 

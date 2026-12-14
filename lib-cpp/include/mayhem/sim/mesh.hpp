@@ -73,6 +73,15 @@ class TriangleMesh {
       AddTriangle(vertex(indices[i]), vertex(indices[i + 1]), vertex(indices[i + 2]));
   }
   std::size_t Size() const { return tris_.size(); }
+  /** Bounding box of the triangles (built on first use). */
+  const Vec3& Lo() const {
+    if (!built_) const_cast<TriangleMesh*>(this)->Build(cell_);
+    return lo_;
+  }
+  const Vec3& Hi() const {
+    if (!built_) const_cast<TriangleMesh*>(this)->Build(cell_);
+    return hi_;
+  }
 
   /** Bin the triangles into an x-y grid of `cell` metres. Called by the first query if needed. */
   void Build(double cell = 0.08) {
