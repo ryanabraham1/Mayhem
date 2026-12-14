@@ -25,10 +25,13 @@ export interface Asset {
 export const ROBOT_MODEL_HINT = "commit the team's AdvantageScope robot model (tools/sim/cad-to-advantagescope.py) to tools/sim/advantagescope in the robot code";
 
 /**
- * The team's robot model: the one committed in the robot repo, else one in AdvantageScope's
- * userAssets (where a team's own CAD robot goes; autoAssets holds other teams' robots).
+ * The open project's robot model: the one committed in its robot code (`repo`). A model in
+ * AdvantageScope's userAssets is whichever robot someone put there (often another of the team's
+ * robots), so it stands in only when there is no robot code at all; a project whose code has no
+ * model gets none, never another robot's.
  */
-export const teamRobot = (list: Asset[]) => list.find((a) => a.kind === "robot" && a.team) ?? list.find((a) => a.kind === "robot" && a.dir.includes("userAssets"));
+export const teamRobot = (list: Asset[], repo: string) =>
+  list.find((a) => a.kind === "robot" && a.team) ?? (repo ? undefined : list.find((a) => a.kind === "robot" && a.dir.includes("userAssets")));
 
 const loader = new GLTFLoader();
 const models = new Map<string, Promise<THREE.Group>>();
@@ -250,6 +253,40 @@ interface Rig {
   drawn: { fuel?: unknown; flying?: unknown; coral?: unknown; algae?: unknown };
 }
 
+type Place = { p: THREE.Vector3; q: THREE.Quaternion };
+const slots = new WeakMap<THREE.Object3D, { mesh: THREE.Object3D; cad: Place; zeroed: Place }>();
+/**
+ * A component of a robot model: its part (`mesh`), where the CAD has it (`cad`: the robot model's
+ * own transform) and its zeroed transform (joint at the origin). Starts in its CAD place.
+ */
+export function articulate(mesh: THREE.Object3D, cad: Place, zeroed: Place) {
+  const group = new THREE.Group();
+  group.add(mesh);
+  slots.set(group, { mesh, cad, zeroed });
+  placeComponent(group, undefined);
+  return group;
+}
+/**
+ * Puts a robot model's component (robotModel's `components`) at a robot-relative pose, as
+ * AdvantageScope does: the part's zeroed transform, then the pose. With no pose (the robot code
+ * logs fewer components than the model has, or none yet) the part stays where the CAD has it
+ * instead of dropping its joint to the robot's origin on the floor.
+ */
+export function placeComponent(group: THREE.Object3D, pose: { p: [number, number, number]; q: [number, number, number, number] } | undefined) {
+  const slot = slots.get(group);
+  if (!slot) return;
+  const at = pose ? slot.zeroed : slot.cad;
+  slot.mesh.position.copy(at.p);
+  slot.mesh.quaternion.copy(at.q);
+  if (pose) {
+    group.position.set(...pose.p);
+    group.quaternion.set(...pose.q);
+  } else {
+    group.position.set(0, 0, 0);
+    group.quaternion.identity();
+  }
+}
+
 /** A robot (base plus articulated components) from an AdvantageScope robot asset. */
 export async function robotModel(asset: Asset) {
   const config = JSON.parse(asset.config);
@@ -262,13 +299,15 @@ export async function robotModel(asset: Asset) {
   const parts: THREE.Group[] = [];
   const componentFiles = asset.models.filter((m) => /^model_\d+\.glb$/.test(m)).sort((a, b) => Number(a.slice(6, -4)) - Number(b.slice(6, -4)));
   for (const [i, file] of componentFiles.entries()) {
-    const group = new THREE.Group();
     const mesh = (await model(`${asset.dir}/${file}`)).clone(true);
-    // AdvantageScope: the zeroed rotations and position move the part so its joint sits at the component origin.
+    // AdvantageScope: the zeroed rotations and position move the part so its joint sits at the
+    // component origin, where a logged pose puts it. With no pose the part keeps its CAD place.
     const zeroed = config.components?.[i]?.zeroedPosition ?? [0, 0, 0];
-    mesh.quaternion.copy(rotations(config.components?.[i]?.zeroedRotations));
-    mesh.position.set(zeroed[0], zeroed[1], zeroed[2]);
-    group.add(mesh);
+    const group = articulate(
+      mesh,
+      { p: holder.position.clone(), q: holder.quaternion.clone() },
+      { p: new THREE.Vector3(zeroed[0], zeroed[1], zeroed[2]), q: rotations(config.components?.[i]?.zeroedRotations) },
+    );
     root.add(group);
     parts.push(group);
   }
@@ -371,14 +410,7 @@ function pose(rig: Rig, track: Track3D, t: number, offset: THREE.Vector2) {
     rig.root.position.set(r.p[0] - offset.x, r.p[1] - offset.y, r.p[2]);
     rig.root.quaternion.set(...r.q);
   }
-  track.components.forEach((list, i) => {
-    const c = sampleAt(list, t);
-    const g = rig.components[i];
-    if (c && g) {
-      g.position.set(...c.p);
-      g.quaternion.set(...c.q);
-    }
-  });
+  rig.components.forEach((g, i) => placeComponent(g, track.components[i] && sampleAt(track.components[i], t)));
   const e = rig.estimate && sampleAt(track.estimate, t);
   if (rig.estimate && e) {
     rig.estimate.position.set(e.x - offset.x, e.y - offset.y, 0);
@@ -480,7 +512,8 @@ export function Replay3D({
           logs.after ? loadTrack3D(logs.after) : undefined,
         ]);
         if (cancelled) return;
-        const robot = teamRobot(list) ?? list.find((a) => a.kind === "robot");
+        // The project's own robot, else a stock one from AdvantageScope (never another of the team's robots).
+        const robot = teamRobot(list, repo) ?? list.find((a) => a.kind === "robot" && !a.team && !a.dir.includes("userAssets"));
         if (!robot) throw new Error(`To see 3D replays, ${ROBOT_MODEL_HINT}.`);
         if (!before && !after) throw new Error("These runs did not log a 3D robot pose (/RealOutputs/Sim/RobotPose).");
         const fieldConfig = JSON.parse(field.config);

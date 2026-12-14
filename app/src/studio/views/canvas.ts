@@ -11,6 +11,8 @@ export interface Theme {
   canvas: string;
   accent: string;
   accentSoft: string;
+  /** The accent for text and thin marks: darker in light mode, lighter in dark. */
+  accentInk: string;
   green: string;
   amber: string;
   red: string;
@@ -33,6 +35,7 @@ export function readTheme(el: Element): Theme {
     canvas: v("--mx-surface-2", "#f7f8fa"),
     accent: v("--mx-accent", "#6a3df0"),
     accentSoft: v("--mx-accent-soft", "#f0ebff"),
+    accentInk: v("--mx-accent-ink", "#5a2fd6"),
     green: v("--mx-good", "#087854"),
     amber: v("--mx-warn", "#965606"),
     red: v("--mx-bad", "#d33452"),

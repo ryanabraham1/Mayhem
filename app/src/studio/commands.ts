@@ -2,23 +2,27 @@ import { useEffect } from "react";
 import { registerCommands, type Command } from "../control/registry";
 import { activeDashboard, PANE_KINDS, paneOrder, parseWorkspace, type Dashboard, type PaneKind } from "./core/layout.ts";
 import { decimate, formatValue, rangeStats, type LogData } from "./core/source.ts";
-import { useStudio } from "./store";
+import { LOCKED_NOTICE, useStudio } from "./store";
 import { addSignalSmart, openUrl } from "./actions";
 import { moreStudioCommands } from "./moreCommands";
 import { analysisCommands } from "./analysisCommands";
 import { viewCommands } from "./viewCommands";
+import { doglogCommands } from "./doglogCommands";
 import type { HootConverter } from "./hoot";
 import type { WindowOpener } from "./popout";
 import type { VideoHost } from "./video/videoHost";
 
 /** Where Studio is hosted can add ways to open logs (the app's library, files on disk). */
 export interface StudioHost {
+  dashboards?: { request: import("./CloudDashboards").DashboardRequest; site: string };
   openLibraryLog?: (id: string) => Promise<void>;
   openPath?: (path: string) => Promise<void>;
   /** "Add log": the bytes of a library log or a file on disk, to merge into the open log. */
   readLibraryLog?: (id: string) => Promise<{ name: string; buffer: ArrayBuffer }>;
   readPath?: (path: string) => Promise<{ name: string; buffer: ArrayBuffer }[]>;
   library?: () => { id: string; name: string; duration?: number; importedAt?: string }[];
+  /** Shows the app's Logs page, where logs are imported into the library; without it the library note has no link. */
+  openLogs?: () => void;
   /** The robot address the app is set up for, as the live connection's default. */
   robot?: string;
   /** Makes an address the app's robot address (the host keeps one for every page); without it Studio remembers its own. */
@@ -225,7 +229,7 @@ export function studioCommands(host: StudioHost): Command[] {
     },
     {
       name: "studio.configure_pane",
-      description: "Changes a pane: title, kind, or options (field: season 2025|2026, robotSize m, trail s, camera orbit|follow|ds|fixed, station auto|0-5 (blue 1-3, red 1-3), fixedCamera index, fov degrees, robot model name; swerve: maxSpeed m/s, sizeX/sizeY m (frame), orientation 0|90|180|270 (where the robot front points, degrees counterclockwise from right; 90 = up); points: width/height (camera resolution px, 0 = fit to the points), orientation xr,yd|xr,yu|xu,yl, origin ul|ur|ll|lr|c (per-signal settings: studio.signal_options); joysticks: joystick 0-5; video: offset s, locked).",
+      description: "Changes a pane: title, kind, or options (field: season 2025|2026, robotSize (30|27|24 inches, project, or meters), trail s, camera orbit|follow|ds|fixed, station auto|0-5 (blue 1-3, red 1-3), fixedCamera index, fov degrees, view x,y,z,tx,ty,tz (saved field camera position and target, m), robot model name; swerve: maxSpeed m/s, sizeX/sizeY m (frame), orientation 0|90|180|270 (where the robot front points, degrees counterclockwise from right; 90 = up); points: width/height (camera resolution px, 0 = fit to the points), orientation xr,yd|xr,yu|xu,yl, origin ul|ur|ll|lr|c (per-signal settings: studio.signal_options); joysticks: joystick 0-5; video: offset s, locked).",
       params: { pane: { type: "string", description: "Pane id", required: true }, title: { type: "string", description: "New title" }, kind: { type: "string", description: "New view type", enum: PANE_KINDS }, options: { type: "object", description: "Options to merge" } },
       run: (a) =>
         st().updatePane(String(a.pane), (p) => ({
@@ -422,8 +426,25 @@ export function studioCommands(host: StudioHost): Command[] {
   ];
 }
 
+/** A command whose change a locked dashboard refused fails with the reason, instead of seeming to work. */
+export function refusalsThrow(c: Command): Command {
+  return {
+    ...c,
+    run: (args) => {
+      const before = useStudio.getState().notice;
+      const check = <T,>(result: T): T => {
+        const after = useStudio.getState().notice;
+        if (after && after !== before && after.text === LOCKED_NOTICE) throw new Error(LOCKED_NOTICE.replace("from its tab menu", "first (studio.dashboard action unlock)"));
+        return result;
+      };
+      const result = c.run(args);
+      return result instanceof Promise ? result.then(check) : check(result);
+    },
+  };
+}
+
 export function useStudioCommands(host: StudioHost) {
   useEffect(() => {
-    return registerCommands([...studioCommands(host), ...moreStudioCommands(host), ...analysisCommands({ need, resolveSignal }), ...viewCommands()]);
+    return registerCommands([...studioCommands(host), ...moreStudioCommands(host), ...analysisCommands({ need, resolveSignal }), ...viewCommands(), ...doglogCommands({ need })].map(refusalsThrow));
   }, [host]);
 }

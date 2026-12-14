@@ -4,7 +4,8 @@ import type { StudioHost } from "../../studio/commands";
 import { useStudio } from "../../studio/store";
 import { readStoredLog, useLogLibrary } from "../logLibrary";
 import { desktop, nativeRead } from "../native";
-import { useStudioLink } from "./studioLink";
+import { showLogsPage, useStudioLink } from "./studioLink";
+import { dashboardRequest, loadSyncConfig } from "../logSync";
 import { useRobot } from "../robot";
 import { robotAddress } from "../../studio/core/nt4";
 import { dsPartner } from "../../studio/core/convert";
@@ -32,6 +33,7 @@ export default function StudioPage() {
         const shorthand = /^(\d{1,5}|sim|simulator)(:\d+)?$/i.test(address.trim());
         updateRobot({ address: !shorthand ? address.trim() : at.port === 5810 ? at.host : `${at.host}:${at.port}` });
       },
+      openLogs: showLogsPage,
       library: () => logs.filter((l) => !l.archived).map((l) => ({ id: l.id, name: l.name, duration: l.summary?.duration, importedAt: new Date(l.added).toISOString() })),
       openLibraryLog: async (id) => {
         const log = logs.find((l) => l.id === id);
@@ -45,6 +47,7 @@ export default function StudioPage() {
       },
       ...(desktop
         ? {
+            dashboards: { request: dashboardRequest, site: loadSyncConfig().site },
             convertHoot: convertHootOnDesktop,
             video: desktopVideoHost,
             openWindow: openDesktopWindow,
@@ -65,6 +68,16 @@ export default function StudioPage() {
     }),
     [logs, robot, updateRobot],
   );
+  // The shell names the open log beside its file status.
+  useEffect(() => {
+    const name = (log: { name: string } | null) => useStudioLink.setState({ openLog: log?.name ?? null });
+    name(useStudio.getState().log);
+    const off = useStudio.subscribe((st, prev) => st.log !== prev.log && name(st.log));
+    return () => {
+      off();
+      useStudioLink.setState({ openLog: null });
+    };
+  }, []);
   useEffect(() => {
     if (!pending) return;
     useStudioLink.setState({ pending: null });

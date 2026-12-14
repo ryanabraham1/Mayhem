@@ -6,6 +6,7 @@ import { BUILTIN_SCHEMAS, structCompiler, type StructLayout, type StructValue } 
 import { friendlyProtoType, ProtoRegistry } from "./protobuf.ts";
 import { PhotonDecoder } from "./photon.ts";
 import { decodeMsgpack } from "./msgpack.ts";
+import { ComputedEntry, loggedFormulas, type ComputedDef } from "./computed.ts";
 
 export type Kind = "number" | "boolean" | "string" | "numberArray" | "booleanArray" | "stringArray" | "struct" | "structArray" | "raw";
 
@@ -173,6 +174,12 @@ export class LogData {
   private conflicts = new Map<string, string[]>();
   private decodedCache = new Map<string, unknown[]>();
   private childCache = new Map<string, Signal[]>();
+  /** Computed entries by key: the log's own formulas (DogLog) and ones defined on the dashboard. */
+  readonly computed = new Map<string, ComputedEntry>();
+  /** The definitions `define` was given, as text (to tell whether they changed). */
+  definedKey = "";
+  private readonly buffer: ArrayBuffer;
+  private readonly index: LogIndex;
   private timesCache = new Map<string, Float64Array>();
   private numberCache = new Map<string, NumberSeries | null>();
   private textCache = new Map<string, TextSeries | null>();
@@ -180,6 +187,8 @@ export class LogData {
   /** `size`: how much of `buffer` is the log (a live log's buffer has room to grow). */
   constructor(name: string, buffer: ArrayBuffer, index: LogIndex, size = buffer.byteLength) {
     this.name = name;
+    this.buffer = buffer;
+    this.index = index;
     this.bytes = new Uint8Array(buffer);
     this.view = new DataView(buffer);
     this.sizeBytes = size;
@@ -225,6 +234,14 @@ export class LogData {
     const types = new Map<string, string[]>();
     for (const e of this.entries) types.set(e.name, [...(types.get(e.name) ?? []), e.type]);
     for (const [name, list] of types) if (list.length > 1) this.conflicts.set(name, list);
+    // DogLog's formula entries become the computed entries they describe, under the same name.
+    const formulas = loggedFormulas(this, this.entries);
+    for (const c of formulas) {
+      this.computed.set(c.key, c);
+      this.entries[this.entries.findIndex((e) => e.key === c.key)] = c.info;
+    }
+    // Every name the formula entry answered to (its aliases too) now gives the computed entry.
+    if (formulas.length) for (const [name, e] of this.byKey) if (this.computed.has(e.key)) this.byKey.set(name, this.computed.get(e.key)!.info);
   }
 
   /** Why an entry's values may not all show, for the warning sign in the signal list (AdvantageScope's type
@@ -257,6 +274,52 @@ export class LogData {
     return { bytes, extension: e.type.slice(4).toLowerCase() };
   }
 
+  /**
+   * Adds the computed entries a dashboard defines (replacing ones defined before). A logged entry of the same
+   * name wins. Only for a log not yet shown: views keep the log they were given, so changes make a new one
+   * (`withDefinitions`).
+   */
+  define(defs: ComputedDef[]) {
+    for (const [key, c] of this.computed) {
+      if (!c.defined) continue;
+      this.computed.delete(key);
+      this.byKey.delete(key);
+      this.entries.splice(this.entries.indexOf(c.info), 1);
+    }
+    for (const d of defs) {
+      const name = d.name.startsWith("/") ? d.name : `/${d.name}`;
+      if (this.byKey.has(name)) continue;
+      const c = new ComputedEntry(this, name, name, d.formula, d.unit || undefined, true);
+      this.computed.set(name, c);
+      this.byKey.set(name, c.info);
+      this.entries.push(c.info);
+    }
+    this.definedKey = defs.length ? JSON.stringify(defs) : "";
+  }
+
+  /** This log with other dashboard-defined computed entries: a new LogData sharing the bytes and decoded series. */
+  withDefinitions(defs: ComputedDef[]): LogData {
+    const next = new LogData(this.name, this.buffer, this.index, this.sizeBytes);
+    if (this.merge) next.merge = this.merge;
+    if (this.zero !== undefined) next.zero = this.zero;
+    for (const [k, v] of this.timesCache) if (!this.computedKey(k)) next.timesCache.set(k, v);
+    for (const [k, v] of this.numberCache) if (!this.computedKey(k)) next.numberCache.set(k, v);
+    for (const [k, v] of this.textCache) if (!this.computedKey(k)) next.textCache.set(k, v);
+    next.define(defs);
+    return next;
+  }
+
+  private computedKey(id: string) {
+    const key = splitId(id)[0];
+    return this.computed.has(this.byKey.get(key)?.key ?? key);
+  }
+
+  /** The computed entry an id belongs to (through any alias), if any. */
+  computedOf(id: string): ComputedEntry | undefined {
+    const e = this.byKey.get(splitId(id)[0]);
+    return e ? this.computed.get(e.key) : undefined;
+  }
+
   /** Series decoded by an earlier snapshot of the same growing log: only records past their end are decoded. */
   private seeds: { times: Map<string, Float64Array>; numbers: Map<string, NumberSeries>; texts: Map<string, TextSeries> } | null = null;
 
@@ -266,6 +329,7 @@ export class LogData {
    */
   adoptCaches(prev: LogData) {
     const state = (id: string) => {
+      if (prev.computedKey(id) || this.computedKey(id)) return "other";
       const key = splitId(id)[0];
       const a = prev.byKey.get(key),
         b = this.byKey.get(key);
@@ -312,6 +376,8 @@ export class LogData {
     if (!e) return [];
     if (isDecodedType(e.type)) return this.decodedChildren(e);
     const kind = kindOf(e.type);
+    const computed = this.computed.get(e.key);
+    if (computed) return computed.fieldPaths.map((path) => ({ id: `${key}#${path}`, name: path, kind: "number", type: "field", count: e.count }));
     if (kind === "struct") {
       const layout = this.layout(e.type);
       return (layout?.leaves ?? []).map((l) => ({ id: `${key}#${l.path}`, name: l.path, kind: l.numeric ? "number" : "string", type: "field", count: e.count }));
@@ -392,6 +458,12 @@ export class LogData {
     let t = this.timesCache.get(key);
     if (t) return t;
     const e = this.byKey.get(key);
+    const computed = e && this.computed.get(e.key);
+    if (computed) {
+      t = computed.series().t;
+      this.timesCache.set(key, t);
+      return t;
+    }
     t = new Float64Array(e?.count ?? 0);
     const seed = this.seeds?.times.get(key);
     const from = seed && seed.length <= t.length ? seed.length : 0;
@@ -420,7 +492,10 @@ export class LogData {
   /** Decodes record `i` of an entry into a plain value. */
   decode(key: string, i: number): StructValue | Uint8Array | undefined {
     const e = this.byKey.get(key);
-    if (!e || i < 0 || i >= e.count) return undefined;
+    if (!e) return undefined;
+    const computed = this.computed.get(e.key);
+    if (computed) return computed.value(i) as StructValue | undefined;
+    if (i < 0 || i >= e.count) return undefined;
     const { payload, size } = readHeader(this.bytes, e.records[i]);
     return this.decodePayload(e.type, payload, size);
   }
@@ -516,6 +591,8 @@ export class LogData {
     const [key, path] = splitId(id);
     const e = this.byKey.get(key);
     if (!e) return null;
+    const computed = this.computed.get(e.key);
+    if (computed) return computed.numbers(path);
     const t = this.times(key);
     const n = e.count;
     const v = new Float64Array(n);

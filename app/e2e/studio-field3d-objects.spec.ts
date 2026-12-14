@@ -70,8 +70,10 @@ function objectsLog() {
 
 async function openLog(page: Page) {
   await page.goto("/");
+  await page.getByRole("button", { name: "Toggle navigation" }).click();
   await page.getByRole("button", { name: "Studio", exact: true }).click();
   await page.getByLabel("Open log file").setInputFiles({ name: "objects.wpilog", mimeType: "application/octet-stream", buffer: objectsLog() });
+  await page.getByRole("button", { name: "Build from this log" }).click();
   await expect(page.getByRole("region", { name: "2D field", exact: true })).toBeVisible();
 }
 
@@ -81,6 +83,13 @@ async function newField3d(page: Page, signal: string) {
   await page.getByRole("menuitem", { name: "New 3d field" }).click();
   await page.getByLabel("Search signals").fill("");
   return page.getByRole("region", { name: "3D field", exact: true });
+}
+
+/** Picks from a source's dropdown (what it is drawn as, its options, visibility and color). */
+async function fromSourceMenu(page: Page, pane: Locator, name: string, item: string, group?: string) {
+  await pane.getByRole("button", { name: `${name} options`, exact: true }).click();
+  const menu = page.getByRole("menu");
+  await (group ? menu.getByRole("group", { name: group }) : menu).getByRole(group === "Show as" ? "menuitemradio" : "menuitem", { name: item, exact: true }).click();
 }
 
 async function dropOn(page: Page, signal: string, pane: Locator) {
@@ -134,9 +143,9 @@ async function draws(page: Page, pane: Locator, name: string, min = 40) {
   const view = pane.getByLabel(/^3D field view/);
   await page.waitForTimeout(300);
   const shown = await snap(view);
-  await pane.getByRole("button", { name: `Hide ${name}` }).click();
+  await fromSourceMenu(page, pane, name, "Hide");
   await expect.poll(async () => (await compare(page, shown, await snap(view))).changed, { message: `${name} draws something` }).toBeGreaterThan(min);
-  await pane.getByRole("button", { name: `Show ${name}` }).click();
+  await fromSourceMenu(page, pane, name, "Show");
   await expect.poll(async () => (await compare(page, shown, await snap(view))).changed).toBeLessThan(min);
 }
 
@@ -181,10 +190,12 @@ test("picks each source's 3D type like AdvantageScope: attachments to the robot,
 
   // The rest are picked from the 3D field's own list (the 2D field's arrow is the 3D cone).
   const pick = async (name: string, type: string) => {
-    await pane.getByLabel(`Show ${name} as`).selectOption({ label: type });
+    await fromSourceMenu(page, pane, name, type, "Show as");
     await expect(source(pane, name)).toHaveAccessibleName(`${name}, ${type}`);
   };
-  const choices = await pane.getByLabel("Show Vision/TagPoses as").locator("option").allTextContents();
+  await pane.getByRole("button", { name: "Vision/TagPoses options", exact: true }).click();
+  const choices = await page.getByRole("menu").getByRole("group", { name: "Show as" }).getByRole("menuitemradio").allTextContents();
+  await page.keyboard.press("Escape");
   expect(choices).toEqual(expect.arrayContaining(["Robot", "Ghost", "Component", "Trajectory", "AprilTag", "Axes", "Cone", "Game piece", "Camera override"]));
   await pick("Auto/Target", "Cone");
   await pick("Vision/TagPoses", "AprilTag");
@@ -217,9 +228,9 @@ test("picks each source's 3D type like AdvantageScope: attachments to the robot,
   await pane.getByRole("button", { name: "Robot", exact: true }).click();
   await page.waitForTimeout(700);
   const turned = await snap(view);
-  await pane.getByRole("button", { name: "Hide Drive/Heading" }).click();
+  await fromSourceMenu(page, pane, "Drive/Heading", "Hide");
   await expect.poll(async () => (await compare(page, turned, await snap(view))).changed).toBeGreaterThan(500);
-  await pane.getByRole("button", { name: "Show Drive/Heading" }).click();
+  await fromSourceMenu(page, pane, "Drive/Heading", "Show");
 
   // Driver station: the log says blue 3, so "auto" is blue 3; red 1 is across the field.
   await pane.getByRole("button", { name: "Driver station" }).click();
@@ -244,10 +255,10 @@ test("picks each source's 3D type like AdvantageScope: attachments to the robot,
   await page.waitForTimeout(300);
   const turretView = await snap(view);
   await page.screenshot({ path: test.info().outputPath("camera-override.png") });
-  await pane.getByRole("button", { name: "Hide Shooter/Camera" }).click();
+  await fromSourceMenu(page, pane, "Shooter/Camera", "Hide");
   await expect(pane.getByText("This robot model has no cameras.")).toBeVisible();
   expect((await compare(page, turretView, await snap(view))).changed).toBeGreaterThan(2000);
-  await pane.getByRole("button", { name: "Show Shooter/Camera" }).click();
+  await fromSourceMenu(page, pane, "Shooter/Camera", "Show");
   await pane.getByRole("button", { name: "Field", exact: true }).click();
 
   // Dark mode.

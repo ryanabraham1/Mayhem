@@ -8,7 +8,7 @@
 //!    the browser to `http://127.0.0.1:<port>/callback?code=…&state=…`; the code is single-use,
 //!    lives five minutes and is bound to the challenge.
 //! 3. `team_sign_in_finish` takes that one request, checks `state`, and trades code + verifier at
-//!    `<site>/api/robot-logs/token` for a revocable device token scoped to robot logs.
+//!    `<site>/api/robot-logs/token` for a revocable device token for robot logs and approved Studio dashboard access.
 //!
 //! The token never reaches the web view: it is kept in `team-account.json` in Mayhem's data folder
 //! (owner-only, 0600 on macOS and Linux) and read here when logs.rs talks to the website.

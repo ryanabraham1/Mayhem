@@ -16,9 +16,12 @@ export interface Pose3 {
   q: [number, number, number, number];
 }
 export interface ModuleState {
+  /** Meters per second; 0 for a module position. */
   speed: number;
   /** Radians. */
   angle: number;
+  /** A SwerveModulePosition: its distance is not a speed, so only the module's angle is drawn. */
+  angleOnly?: boolean;
 }
 
 type Obj = Record<string, unknown>;
@@ -121,8 +124,9 @@ export function poses3(value: unknown): Pose3[] {
   return p ? [p] : [];
 }
 
-/** Swerve module states: SwerveModuleState structs, or [angle, speed] number pairs (degrees when the
- * signal name says so). */
+/** Swerve module states: SwerveModuleState (or SwerveModuleVelocity) structs, or [angle, speed] number pairs
+ * (degrees when the signal name says so). SwerveModulePosition structs give their angles only (`angleOnly`):
+ * a distance driven is not a speed. */
 export function moduleStates(value: unknown, name = ""): ModuleState[] {
   if (!Array.isArray(value)) return [];
   if (value.length && typeof value[0] === "number") {
@@ -134,9 +138,11 @@ export function moduleStates(value: unknown, name = ""): ModuleState[] {
   return value.flatMap((v) => {
     if (!isObj(v)) return [];
     // SwerveModuleState (speed), 2027's SwerveModuleVelocity (velocity), SwerveModulePosition (distance).
-    const speed = num(v.speed) ?? num(v.velocity) ?? num(v.distance);
+    const speed = num(v.speed) ?? num(v.velocity);
     const angle = rotation2(v.angle);
-    return speed === undefined || angle === undefined ? [] : [{ speed, angle }];
+    if (angle === undefined) return [];
+    if (speed !== undefined) return [{ speed, angle }];
+    return num(v.distance) === undefined ? [] : [{ speed: 0, angle, angleOnly: true }];
   });
 }
 

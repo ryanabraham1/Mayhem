@@ -1,3 +1,4 @@
+import { gzipSync } from "node:zlib";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -54,7 +55,8 @@ test.beforeAll(async () => {
       return json(200, { logs: [{ sha256: SHA, name: "qual-12.wpilog", size: LOG.length, created_at: "2026-03-14T18:00:00Z", device: { name: "Robot" } }], next: null });
     }
     if (url.pathname === `/api/robot-logs/${SHA}/file`) return signedIn ? json(200, { url: `/blob/${SHA}`, name: "qual-12.wpilog" }) : json(401, { error: "Sign in" });
-    if (url.pathname === `/blob/${SHA}` || url.pathname === "/files/match.wpilog") return res.writeHead(200, { "content-type": "application/octet-stream", "content-length": LOG.length }).end(LOG);
+    if (url.pathname === `/blob/${SHA}`) return res.writeHead(200, { "content-type": "application/octet-stream" }).end(gzipSync(LOG));
+    if (url.pathname === "/files/match.wpilog") return res.writeHead(200, { "content-type": "application/octet-stream", "content-length": LOG.length }).end(LOG);
     const shipped = url.pathname.match(/^\/(?:studio|plain)\/ascope\/(.+)$/);
     if (shipped) {
       fieldRequests.push(url.pathname);
@@ -95,7 +97,7 @@ test("web Studio opens logs by URL and from the team site's library, without the
   // Plain build: a log by URL, downloaded and opened; no team library.
   await page.goto(`${origin}/plain/index.html?url=${encodeURIComponent("/files/match.wpilog")}`);
   await expect(page.getByLabel("Library").getByText("match.wpilog")).toBeVisible();
-  await expect(page.getByRole("region", { name: "Line graph", exact: true })).toContainText("SystemStats/BatteryVoltage");
+  await expect(page.getByText("This dashboard is empty")).toBeVisible();
   await expect(page.getByRole("region", { name: "Team logs" })).toHaveCount(0);
 
   // Light/dark toggle, remembered for the next visit.
@@ -119,12 +121,13 @@ test("web Studio opens logs by URL and from the team site's library, without the
   await team.getByRole("button", { name: "Refresh team logs" }).click();
   await team.getByRole("button", { name: /qual-12\.wpilog/ }).click();
   await expect(page.getByLabel("Library").getByText("qual-12.wpilog").first()).toBeVisible();
-  await expect(page.getByRole("region", { name: "2D field", exact: true })).toBeVisible();
+  await expect(page.getByText("This dashboard is empty")).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`\\?log=${SHA}$`));
   await expect(team.getByRole("button", { name: /qual-12\.wpilog/ })).toHaveAttribute("aria-current", "true");
 
   // The site's "Open in Studio" link: ?log=<sha256> opens that log straight away.
   await page.goto(`${origin}/studio/index.html?log=${SHA}`);
+  await page.getByRole("button", { name: "Build from this log" }).click();
   await expect(page.getByRole("region", { name: "Line graph", exact: true })).toContainText("SystemStats/BatteryVoltage");
 
   expect(sockets.filter((u) => u.includes(":47820"))).toEqual([]);
@@ -171,6 +174,7 @@ test("the web Studio ships the season fields, and downloads one only when a 3D v
 
   // On the site: opening a log (graphs, 2D field) downloads no model.
   await page.goto(`${origin}/studio/index.html?url=${encodeURIComponent("/files/match.wpilog")}`);
+  await page.getByRole("button", { name: "Build from this log" }).click();
   await expect(page.getByRole("region", { name: "Line graph", exact: true })).toContainText("SystemStats/BatteryVoltage");
   await expect(page.getByRole("region", { name: "2D field", exact: true })).toBeVisible();
   expect(fieldRequests).toEqual([]);
@@ -191,4 +195,41 @@ test("the web Studio ships the season fields, and downloads one only when a 3D v
   expect([...new Set(fieldRequests)].sort()).toEqual(["/studio/ascope/Field3d_2026FRCFieldV2/model.glb.gz", "/studio/ascope/Field3d_2026FRCFieldV2/model_0.glb.gz", "/studio/ascope/index.json"]);
   await page.screenshot({ path: test.info().outputPath("site-field.png") });
   expect(errors).toEqual([]);
+});
+
+test("cloud dashboards save privately, sync edits, share, and keep a conflict local", async ({ page, context }) => {
+  await context.addCookies([{ name: "team", value: "1", url: origin }]);
+  let revision = 0;
+  let shared = false;
+  let layout: Record<string, unknown> = {};
+  await page.route("**/api/robot-logs/dashboards", async (route) => {
+    const body = route.request().postDataJSON();
+    const row = () => ({ id: "stored", name: "Main", revision, shared, mine: true });
+    if (!body) return route.fulfill({ json: { dashboards: revision ? [row()] : [] } });
+    if (body.action === "open") return route.fulfill({ json: { ...row(), layout } });
+    if (body.action !== "create" && body.revision !== revision) return route.fulfill({ status: 409, json: { error: "The cloud copy changed." } });
+    if (body.action === "share") shared = body.shared;
+    else layout = body.layout;
+    revision++;
+    return route.fulfill({ json: row() });
+  });
+  await page.goto(`${origin}/studio/index.html?log=${SHA}`);
+  await page.getByRole("button", { name: "Build from this log" }).click();
+  const cloud = page.getByRole("button", { name: "Cloud dashboards", exact: true });
+  await cloud.click();
+  await page.getByRole("button", { name: "Sync this dashboard" }).click();
+  await expect(page.getByText("Private · v1")).toBeVisible();
+  await page.getByRole("button", { name: "Share with team" }).click();
+  await expect(page.getByText("Shared with team · v2")).toBeVisible();
+  await page.getByRole("button", { name: "Close cloud dashboards" }).click();
+  await page.getByRole("button", { name: "Add view" }).click();
+  await page.getByRole("menuitem", { name: "Table" }).click();
+  await expect.poll(() => revision).toBe(3);
+  expect(JSON.stringify(layout)).toContain('"kind":"table"');
+  revision++;
+  await page.getByRole("button", { name: "Add view" }).click();
+  await page.getByRole("menuitem", { name: "Console" }).click();
+  await expect(cloud).toHaveAttribute("title", "The cloud copy changed.");
+  await expect(page.getByRole("region", { name: "Console", exact: true })).toBeVisible();
+  expect(JSON.stringify(layout)).not.toContain('"kind":"console"');
 });

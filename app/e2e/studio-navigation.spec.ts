@@ -13,12 +13,18 @@ const MATCH_VIDEO = join(import.meta.dirname, "../tests/fixtures/match-video.web
 const pane = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
 const timeline = (page: Page) => page.getByLabel("Timeline", { exact: true });
 const cursor = (page: Page) => timeline(page).getByRole("button", { name: /^Time / });
+/** The timeline's Zoom menu: Selection, Robot enabled or Whole log. */
+async function zoomTo(page: Page, to: "Selection" | "Robot enabled" | "Whole log") {
+  await page.getByRole("button", { name: "Zoom", exact: true }).click();
+  await page.getByRole("menuitem", { name: to }).click();
+}
 
 async function openStudio(page: Page, errors: string[]) {
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto("/");
   await page.getByRole("button", { name: "Studio", exact: true }).click();
   await page.getByLabel("Open log file").setInputFiles({ name: "q12.wpilog", mimeType: "application/octet-stream", buffer: studioMatchLog() });
+  await page.getByRole("button", { name: "Build from this log" }).click();
   await expect(pane(page, "Line graph")).toBeVisible();
 }
 
@@ -36,8 +42,8 @@ test("timeline: zoom to enabled, select and zoom, scroll to zoom, loop playback,
   await openStudio(page, errors);
   const strip = page.getByLabel(/^Log timeline/);
 
-  // Zoom to when the robot was enabled (first enable to last disable), by button and Ctrl+\.
-  await page.getByRole("button", { name: "Zoom to enabled" }).click();
+  // Zoom to when the robot was enabled (first enable to last disable), from the Zoom menu and by Ctrl+\.
+  await zoomTo(page, "Robot enabled");
   await expect(page.getByLabel("Log timeline, showing 3.00s to 29.00s")).toBeVisible();
   await page.keyboard.press("0");
   await expect(page.getByLabel("Log timeline", { exact: true })).toBeVisible();
@@ -49,7 +55,9 @@ test("timeline: zoom to enabled, select and zoom, scroll to zoom, loop playback,
   const box = (await strip.boundingBox())!;
   const at = (s: number) => box.x + (s / 30) * box.width;
   const y = box.y + box.height / 2;
-  await expect(page.getByRole("button", { name: "Zoom to the selection" })).toBeDisabled();
+  await page.getByRole("button", { name: "Zoom", exact: true }).click();
+  await expect(page.getByRole("menuitem", { name: "Selection" })).toBeDisabled();
+  await page.keyboard.press("Escape");
   await page.keyboard.down("Shift");
   await page.mouse.move(at(6), y);
   await page.mouse.down();
@@ -57,7 +65,9 @@ test("timeline: zoom to enabled, select and zoom, scroll to zoom, loop playback,
   await page.mouse.move(at(12), y, { steps: 5 });
   await page.mouse.up();
   await page.keyboard.up("Shift");
-  await expect(page.getByRole("button", { name: "Zoom to the selection" })).toBeEnabled();
+  await page.getByRole("button", { name: "Zoom", exact: true }).click();
+  await expect(page.getByRole("menuitem", { name: "Selection" })).toBeEnabled();
+  await page.keyboard.press("Escape");
   await page.mouse.dblclick(at(9), y);
   await expect(page.getByLabel(/^Log timeline, showing 6\.\d\ds to 1[12]\.\d\ds$/)).toBeVisible();
 
@@ -145,7 +155,7 @@ test("pop-out: a pane opens in its own window that follows the main window's cur
   // The main window's cursor and zoom show in the pop-out…
   await page.keyboard.press("End");
   await expect(popup.getByLabel("Timeline", { exact: true }).getByRole("button", { name: /^Time / })).toContainText("30.00s");
-  await page.getByRole("button", { name: "Zoom to enabled" }).click();
+  await zoomTo(page, "Robot enabled");
   await expect(popup.getByLabel("Log timeline, showing 3.00s to 29.00s")).toBeVisible();
   // …and moving the cursor in the pop-out moves the main window's.
   await popup.keyboard.press("Home");
@@ -248,14 +258,24 @@ test("swerve, points and metadata take AdvantageScope's options", async ({ page 
   await openStudio(page, errors);
 
   // Swerve: max speed, frame size, rotation, and which module sits at each corner.
+  // Max speed and the frame size are set once, behind Setup; rotation stays in the tools row.
   const swerve = pane(page, "Swerve");
+  const setup = swerve.getByRole("button", { name: "Setup" });
+  await expect(swerve.getByLabel("Max speed")).toHaveCount(0);
+  await setup.click();
   await expect(swerve.getByLabel("Max speed")).toHaveValue("4.5");
   await swerve.getByLabel("Max speed").fill("3");
   await swerve.getByLabel("Frame width (side to side)").fill("0.4");
   await swerve.getByLabel("Frame width (side to side)").press("Enter");
   await swerve.getByRole("button", { name: "Rotate view clockwise" }).click();
   await expect(swerve.getByLabel("Front points right")).toBeVisible();
+  await expect(swerve.getByLabel("Max speed")).toHaveCount(0);
+  await setup.click();
   await expect(swerve.getByLabel("Max speed")).toHaveValue("3");
+  await expect(swerve.getByLabel("Frame width (side to side)")).toHaveValue("0.4");
+  await page.keyboard.press("Escape");
+  await expect(setup).toHaveAttribute("aria-expanded", "false");
+  await expect(setup).toHaveAttribute("title", "Setup: 3 m/s · 0.65 × 0.4 m");
   await swerve.getByRole("button", { name: "Hide SwerveStates/Measured" }).click({ button: "right" });
   await page.getByRole("menuitemcheckbox", { name: "Modules FL=1 FR=0 BL=3 BR=2" }).click();
   await swerve.getByRole("button", { name: "Hide SwerveStates/Measured" }).click({ button: "right" });
