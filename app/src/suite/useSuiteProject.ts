@@ -10,7 +10,6 @@ import {
 } from "./core/model.ts";
 import {
   initialFrame,
-  simulate,
   step,
   type ActionStatus,
   type Frame,
@@ -25,8 +24,6 @@ import { diskDecision, projectDiff, projectKey } from "./core/diskSync.ts";
 import { desktop, invoke } from "./native";
 import { matchFromTable, syncHeader } from "./core/generated-header.ts";
 
-/** How far ahead the preview forecast simulates a routine. */
-export const FORECAST_SECONDS = 60;
 export type PlaceTool = "select" | "pose" | "translation" | "handoff";
 
 /** What the app needs to regenerate a robot repo's MayhemProject.h (projects.rs). */
@@ -273,7 +270,7 @@ export function useSuiteProject() {
   // so the robot can interpolate instead of jumping two samples every 40 ms.
   useEffect(() => {
     if (!playing) return;
-    let recorded = preview.getState().frames;
+    let { frames: recorded, cursor } = preview.getState();
     let playhead = preview.getState().frame.time;
     let previous: number | undefined;
     let request = 0;
@@ -292,9 +289,9 @@ export function useSuiteProject() {
       }
       if (additions.length) recorded = [...recorded, ...additions];
       playhead = Math.min(playhead, current.time);
-      let index = recorded.findIndex(f => f.time > playhead + 1e-9);
-      index = index < 0 ? recorded.length - 1 : Math.max(0, index - 1);
-      showPreview(preview, index, playhead, recorded);
+      // Playback only advances. Seeking stops this loop and sets a new cursor.
+      while (cursor + 1 < recorded.length && recorded[cursor + 1].time <= playhead + 1e-9) cursor++;
+      showPreview(preview, cursor, playhead, recorded);
       if (current.status !== "running" && playhead >= current.time - 1e-9) {
         setPlaying(false);
         return;
@@ -304,17 +301,6 @@ export function useSuiteProject() {
     request = requestAnimationFrame(animate);
     return () => cancelAnimationFrame(request);
   }, [playing, preview, project, routine, signals, freezeDrive, previewMode, actions]);
-  // Whole-run forecast from the start: total time and timeline markers.
-  const forecast = useMemo(
-    () =>
-      simulate(project, routine, signals, {
-        mode: previewMode,
-        actions,
-        freezeDrive,
-        maxSeconds: FORECAST_SECONDS,
-      }),
-    [project, routine, signals, previewMode, actions, freezeDrive],
-  );
   // Jump to a time, simulating forward from the recorded run when needed.
   const seek = (time: number) => {
     setPlaying(false);
@@ -945,7 +931,6 @@ export function useSuiteProject() {
     setPlaying,
     togglePlay,
     resetPreview,
-    forecast,
     seek,
     previewMode,
     setPreviewMode,

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import {
   Activity,
   AlertOctagon,
@@ -16,7 +16,7 @@ import { FieldArt } from "../FieldArt";
 import { seasonOf } from "../core/seasons.ts";
 import { routeSegments } from "../core/routes.ts";
 import type { AutoRoutine, SuiteProject } from "../core/model.ts";
-import { simulate } from "../core/runtime";
+import { simulateOutcome } from "../core/runtime";
 import { desktop } from "../native";
 import { cppExportState, downloadCpp } from "../cppExport";
 import { useLogLibrary } from "../logLibrary";
@@ -30,7 +30,7 @@ import { Explainer } from "./Explainer";
 
 export type Destination = "autos" | "states" | "logs" | "robot" | "changes";
 
-function MiniField({ project, routine }: { project: SuiteProject; routine: AutoRoutine }) {
+const MiniField = memo(function MiniField({ project, routine }: { project: SuiteProject; routine: AutoRoutine }) {
   const { width, height } = project.field;
   const seasonField = seasonOf(project.field).field;
   const start = routine.start ?? project.robot.start;
@@ -60,7 +60,7 @@ function MiniField({ project, routine }: { project: SuiteProject; routine: AutoR
       <circle cx={start.x} cy={height - start.y} r=".26" fill="var(--mx-start)" />
     </svg>
   );
-}
+});
 
 /** What agents (or anyone) changed and is waiting for a person, and what was merged but isn't on the robot. */
 function ChangesToReview({ go }: { go: (d: Destination) => void }) {
@@ -142,7 +142,7 @@ export function OverviewPage({ s, go }: { s: SuiteState; go: (d: Destination) =>
     return project.routines.map((routine, index) => {
       const errors = s.issues.filter((issue) => issue.severity === "error" &&
         (issue.path === `routines.${index}` || issue.path.startsWith(`routines.${index}.`)));
-      const run = simulate(project, routine, signals, { mode: "path", maxSeconds: 30 });
+      const run = simulateOutcome(project, routine, signals, { mode: "path", maxSeconds: 30 });
       return { routine, errors, seconds: run.status === "completed" ? run.frame.time : undefined };
     });
   }, [project, s.issues]);

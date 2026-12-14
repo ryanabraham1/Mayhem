@@ -11,6 +11,17 @@ test.beforeEach(async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Competition robot", exact: true })).toBeVisible();
 });
 
+test("loads tools on demand and leaves the log reader asleep on Overview", async ({ page }) => {
+  await page.waitForLoadState("networkidle");
+  expect(page.workers()).toHaveLength(0);
+  const scripts = () => page.evaluate(() => performance.getEntriesByType("resource").map((r) => new URL(r.name).pathname));
+  expect((await scripts()).filter((p) => /\/(StudioPage|RobotSim|SettingsPage|AutosPage)-.*\.js$/.test(p))).toEqual([]);
+  await page.getByRole("button", { name: "Autonomous", exact: true }).focus();
+  await expect.poll(scripts).toContainEqual(expect.stringMatching(/\/AutosPage-.*\.js$/));
+  await page.keyboard.press("Enter");
+  await expect(page.getByLabel("Autonomous field editor")).toBeVisible();
+});
+
 test("authors an auto, previews it, exports it and reopens it in a new browser", async ({ page, browser }, info) => {
   await page.getByRole("button", { name: "Switch project" }).click();
   await page.getByLabel("New project name").fill("Practice robot");

@@ -3,7 +3,7 @@ import { registerCommands } from "../control/registry";
 import { bridgeEnabled, onBridgeEnabled, startBridge } from "../control/bridge";
 import { useLogLibrary } from "./logLibrary";
 import { desktop } from "./native";
-import { accents, type Accent, type ThemeChoice } from "./settings/SettingsPage";
+import { accents, type Accent, type ThemeChoice } from "./settings/theme";
 import { formatCustom, isHexColor, parseCustom } from "../palette";
 import type { SuiteState } from "./useSuiteProject";
 import { openInStudio } from "./studio/studioLink";

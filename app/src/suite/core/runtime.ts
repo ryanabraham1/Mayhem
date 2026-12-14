@@ -742,11 +742,15 @@ export function unmodeledLimits(routine: AutoRoutine, frames: Frame[]) {
       message: `${n.name}: robot code limits the speed here (${n.robotSpeedLimit}); the preview drives it at the project's limits, so the robot is slower than shown.`,
     }));
 }
-export function simulate(
+type SimulationOptions = PreviewOptions & { maxSeconds?: number; freezeDrive?: boolean };
+
+/** Run without retaining the trace when only the outcome and duration are needed. */
+export function simulateOutcome(
   project: SuiteProject,
   routine: AutoRoutine,
   signals: Signals,
-  options: PreviewOptions & { maxSeconds?: number; freezeDrive?: boolean } = {},
+  options: SimulationOptions = {},
+  frames?: Frame[],
 ) {
   if (
     options.maxSeconds !== undefined &&
@@ -756,7 +760,7 @@ export function simulate(
   )
     throw new Error("maxSeconds must be in (0,600].");
   let frame = initialFrame(project, routine, options);
-  const frames: Frame[] = [frame];
+  frames?.push(frame);
   const count = Math.min(30000, Math.ceil((options.maxSeconds ?? 40) / 0.02));
   for (let i = 0; i < count && frame.status === "running"; i++) {
     frame = step(
@@ -768,7 +772,17 @@ export function simulate(
       options.freezeDrive,
       options,
     );
-    frames.push(frame);
+    frames?.push(frame);
   }
-  return { status: frame.status, frame, frames };
+  return { status: frame.status, frame };
+}
+
+export function simulate(
+  project: SuiteProject,
+  routine: AutoRoutine,
+  signals: Signals,
+  options: SimulationOptions = {},
+) {
+  const frames: Frame[] = [];
+  return { ...simulateOutcome(project, routine, signals, options, frames), frames };
 }

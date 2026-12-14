@@ -16,9 +16,10 @@ export interface Feature {
 }
 
 export const FEATURES: Feature[] = [
+  { page: "Everywhere", feature: "Load tools on demand", reach: "go Overview, focus Autonomous, press Enter", proof: ["suite.spec.ts: loads tools on demand and leaves the log reader asleep on Overview"] },
   // Everywhere
   { page: "Everywhere", feature: "Every page survives random clicks, typing and keys: no crash, no sideways scroll, every control named", reach: "any page", proof: ["ui-properties.spec.ts: UI properties hold on a random walk (seed ${seed})"] },
-  { page: "Everywhere", feature: "Fast page switching: startup loads only the first page's code, the rest load when idle, and a page left and come back to keeps its state", reach: "go State machines; pick a state; go Overview; go State machines", proof: ["page-switch.spec.ts: opens with only its first page's code, and a page left and come back to keeps its state"] },
+  { page: "Everywhere", feature: "Fast page switching: startup loads only the first page's code, other tools load on hover, focus or navigation, and a page left and come back to keeps its state", reach: "go State machines; pick a state; go Overview; go State machines", proof: ["page-switch.spec.ts: opens with only its first page's code, and a page left and come back to keeps its state"] },
   { page: "Everywhere", feature: "Offline setup kept across all pages and both themes", reach: "go each page; Switch to dark mode", proof: ["suite.spec.ts: simulates state inputs and keeps offline setup across all pages and themes"] },
   { page: "Everywhere", feature: "The robot code follows the open project: Simulation (states, buttons, the running program), Changes and the 3D robot use the git repository the project file is in, with no folder chosen by hand", reach: "Switch project; Open project file; go Simulation", proof: ["project-robot.spec.ts: Simulation follows the open project: its states, its robot code and its 3D robot"] },
   { page: "Everywhere", feature: "Opening a project file from outside the app switches to it and links it", reach: "open a .mayhem.json with Mayhem", proof: ["live-reload.spec.ts: opening a file from outside the app switches to it, links it and does not duplicate it"] },

@@ -4,7 +4,17 @@ test("shows where the pointer is, and keeps the field under the route while pann
   await page.goto("/");
   await page.getByRole("button", { name: "Autonomous", exact: true }).click();
   const editor = page.getByLabel("Autonomous field editor");
-  await expect(page.locator(".mx-field-wrap").first()).toHaveCSS("background-color", "rgb(246, 248, 251)");
+  // The field sits on the theme's stage color (each theme picks its own).
+  const stage = await page.evaluate(() => {
+    const probe = document.createElement("div");
+    probe.style.backgroundColor = "var(--mx-stage)";
+    document.body.append(probe);
+    const color = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    return color;
+  });
+  expect(stage).toMatch(/^rgb\(/);
+  await expect(page.locator(".mx-field-wrap").first()).toHaveCSS("background-color", stage);
   const field = page.locator(".mx-field-backdrop");
   const readout = page.locator(".mx-field-readout");
   const box = (await editor.boundingBox())!;
