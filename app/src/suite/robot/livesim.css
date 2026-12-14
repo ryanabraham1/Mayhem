@@ -214,13 +214,43 @@
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: var(--mx-r-md);
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
-  pointer-events: auto;
-  cursor: grab;
-  touch-action: none;
+  pointer-events: none;
   user-select: none;
 }
 .mx-live-inset > * {
   pointer-events: auto;
+  z-index: 1;
+}
+/* The close-up's camera surface: drags, scrolls and pinches here move its camera only. */
+.mx-live-inset > .mx-live-inset-surface {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  cursor: grab;
+  touch-action: none;
+}
+.mx-live-inset > .mx-live-inset-surface:active {
+  cursor: grabbing;
+}
+.mx-live-inset > .mx-live-inset-label {
+  pointer-events: none;
+}
+.mx-live-inset-turn {
+  position: absolute;
+  top: 5px;
+  right: 6px;
+  height: 20px;
+  padding: 0 8px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 999px;
+  background: rgba(10, 10, 14, 0.55);
+  color: rgba(255, 255, 255, 0.6);
+  font-size: 11px;
+  cursor: pointer;
+}
+.mx-live-inset-turn[aria-pressed="true"] {
+  background: rgba(255, 255, 255, 0.92);
+  color: #15161b;
 }
 .mx-live-inset-label {
   position: absolute;

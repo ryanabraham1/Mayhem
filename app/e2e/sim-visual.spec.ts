@@ -106,7 +106,9 @@ async function recordedRobot(page: Page, frames: Frame[]) {
         if (cmd === "sim_session_start") return { id: "visual", folder: "/sim/sessions/visual", state: JSON.stringify(state()) };
         if (cmd === "sim_session_stop") return { log: "/sim/sessions/visual/robot.wpilog", result: null };
         if (cmd === "sim_session_send") {
-          for (const s of JSON.parse(args.request).steps) if (s.kind === "wait") time += s.seconds;
+          const steps = JSON.parse(args.request).steps;
+          (w.__visualSent ??= []).push(...steps);
+          for (const s of steps) if (s.kind === "wait") time += s.seconds;
           await new Promise((r) => setTimeout(r, 20));
           return JSON.stringify(state());
         }
@@ -454,7 +456,7 @@ test("2026 REBUILT: the live sim draws every Fuel where the robot code's sim has
   await tagPicture(page, "2026-apriltag-26", 26, tag.center, tag.normal);
 });
 
-test("the robot close-up turns around the robot when dragged and zooms when scrolled, leaving the field view where it was", async ({ page }) => {
+test("the robot close-up orbits, pans and zooms by hand, resets on double-click, keeps its angle per project, and leaves the field view and driving alone", async ({ page }) => {
   const frames = fixture("offseason-2026.json");
   const repo = projectRepo({ name: "2026 REBUILT", width: 16.541, height: 8.0692 }, { x: frames[0].RobotPose[0], y: frames[0].RobotPose[1] });
   await openLive(page, repo, frames, "Competition");
@@ -463,27 +465,74 @@ test("the robot close-up turns around the robot when dragged and zooms when scro
   const before = await cameras();
   const robot = frames[0].RobotPose.slice(0, 3) as V3;
   const inset = page.getByRole("group", { name: "Robot close-up" });
-  await shot(page, "inset-3-4");
-  // Drag across the close-up: its camera goes round the robot, at the same distance; the field view stays.
-  const box = (await inset.boundingBox())!;
-  await page.mouse.move(box.x + box.width * 0.3, box.y + box.height * 0.4);
+  const surface = inset.getByRole("img", { name: "Robot close-up camera" });
+  const box = (await surface.boundingBox())!;
+  const at = (fx: number, fy: number) => [box.x + box.width * fx, box.y + box.height * fy] as const;
+  const fieldStays = async () => expect(len(sub((await cameras()).main, before.main)), "the field view did not move").toBeLessThan(1e-6);
+  await shot(page, "inset-before-drag");
+
+  // Drag: the close-up's camera goes round the robot at the same distance; the field view stays.
+  await page.mouse.move(...at(0.3, 0.45));
   await page.mouse.down();
-  await page.mouse.move(box.x + box.width * 0.7, box.y + box.height * 0.5, { steps: 6 });
+  await page.mouse.move(...at(0.7, 0.55), { steps: 6 });
   await page.mouse.up();
   await expect.poll(async () => len(sub((await cameras()).inset, before.inset))).toBeGreaterThan(0.5);
   const turned = await cameras();
-  const flat = (v: V3) => Math.hypot(v[0] - robot[0], v[1] - robot[1]);
-  expect(flat(turned.inset)).toBeCloseTo(flat(before.inset), 0);
-  expect(len(sub(turned.main, before.main)), "the field view did not move").toBeLessThan(1e-6);
-  await shot(page, "inset-turned");
-  // Scrolling over it zooms it in; the field view still stays.
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height * 0.4);
-  await page.mouse.wheel(0, -400);
-  await expect.poll(async () => len(sub((await cameras()).inset, robot))).toBeLessThan(len(sub(turned.inset, robot)) - 0.2);
-  expect(len(sub((await cameras()).main, before.main)), "the field view did not move").toBeLessThan(1e-6);
+  expect(len(sub(turned.inset, add(robot, [0, 0, 0.3])))).toBeCloseTo(len(sub(before.inset, add(robot, [0, 0, 0.3]))), 1);
+  await fieldStays();
+  await shot(page, "inset-after-drag");
+
+  // Driving keys still drive after a drag in the close-up.
+  await page.getByRole("group", { name: "Robot mode" }).getByRole("button", { name: "Teleop" }).click();
+  await page.evaluate(() => ((window as any).__visualSent = []));
+  await page.keyboard.down("w");
+  await expect.poll(() => page.evaluate(() => (window as any).__visualSent)).toContainEqual({ kind: "axis", axis: "leftY", value: -1 });
+  await page.keyboard.up("w");
+
+  // Right-drag pans: the camera moves sideways without going round.
+  const beforePan = await cameras();
+  await page.mouse.move(...at(0.5, 0.45));
+  await page.mouse.down({ button: "right" });
+  await page.mouse.move(...at(0.65, 0.45), { steps: 4 });
+  await page.mouse.up({ button: "right" });
+  await expect.poll(async () => len(sub((await cameras()).inset, beforePan.inset))).toBeGreaterThan(0.05);
+  await fieldStays();
+
+  // Scroll zooms in, never closer than INSET_ZOOM.min (0.7 m) nor under the carpet.
+  for (let i = 0; i < 12; i++) await page.mouse.wheel(0, -500);
+  await expect.poll(async () => (await cameras()).inset[2]).toBeGreaterThan(0.04);
+  await fieldStays();
   await shot(page, "inset-zoomed");
-  // A preset puts it back.
-  await inset.getByRole("button", { name: "3/4" }).click();
-  await page.evaluate(() => ((window as any).__visualFrame = 1));
-  await expect.poll(async () => len(sub((await cameras()).inset, before.inset))).toBeLessThan(0.05);
+
+  // Kept for this project across a restart of the app.
+  const kept = await cameras();
+  await page.reload();
+  await page.getByRole("navigation", { name: "Suite tools" }).getByRole("button", { name: "Simulation" }).click();
+  await page.getByRole("button", { name: "Start", exact: true }).click();
+  await expect(page.locator(".mx-live-3d-status")).toHaveCount(0, { timeout: 180_000 });
+  await showFrame(page, frames, 0);
+  await expect.poll(async () => len(sub((await cameras()).inset, kept.inset))).toBeLessThan(0.01);
+
+  // Double-click puts it back to the preset angle.
+  await surface.dblclick();
+  await expect.poll(async () => len(sub((await cameras()).inset, before.inset))).toBeLessThan(0.01);
+  await shot(page, "inset-reset");
+
+  // Field-fixed: the robot turns, the camera keeps its direction on the field; turning with the robot, it goes round too.
+  const toggle = inset.getByRole("button", { name: "Turns with robot" });
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  const turnFrame = frames.findIndex((f) => Math.abs(2 * Math.atan2(f.RobotPose[6], f.RobotPose[3]) - 2 * Math.atan2(frames[0].RobotPose[6], frames[0].RobotPose[3])) > 0.5);
+  if (turnFrame > 0) {
+    const heading = (f: Frame) => 2 * Math.atan2(f.RobotPose[6], f.RobotPose[3]);
+    const dir = (c: V3, f: Frame) => Math.atan2(c[1] - f.RobotPose[1], c[0] - f.RobotPose[0]);
+    await showFrame(page, frames, turnFrame);
+    const withRobot = dir((await cameras()).inset, frames[turnFrame]) - dir(before.inset, frames[0]);
+    expect(Math.abs(Math.atan2(Math.sin(withRobot - (heading(frames[turnFrame]) - heading(frames[0]))), Math.cos(withRobot - (heading(frames[turnFrame]) - heading(frames[0])))))).toBeLessThan(0.05);
+    await showFrame(page, frames, 0);
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-pressed", "false");
+    await showFrame(page, frames, turnFrame);
+    const fixed = dir((await cameras()).inset, frames[turnFrame]) - dir(before.inset, frames[0]);
+    expect(Math.abs(Math.atan2(Math.sin(fixed), Math.cos(fixed)))).toBeLessThan(0.05);
+  }
 });
