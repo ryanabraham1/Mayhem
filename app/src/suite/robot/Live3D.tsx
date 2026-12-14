@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
-import { fieldModel, hidden, IN, pieceMesh, pieceModel, robotModel, rotations, seasonField } from "../changes/Replay3D";
+import { fieldModel, hidden, IN, pieceMesh, pieceModel, ROBOT_MODEL_HINT, robotModel, rotations, seasonField, teamRobot } from "../changes/Replay3D";
+import { useRobotRepo } from "../robotRepo";
 import type { LiveScene } from "../core/review/livesim.ts";
 import type { Season } from "../core/seasons.ts";
 import { Button, Segmented } from "../ui";
@@ -63,6 +64,7 @@ export function Live3D({
   onFlat: () => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
+  const [repo] = useRobotRepo();
   const frame = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState("Loading the field model…");
   const [isStandIn, setStandIn] = useState(false);
@@ -134,15 +136,15 @@ export function Live3D({
 
     (async () => {
       try {
-        const { field, list } = await seasonField(season, () => !cancelled && setStatus(`Downloading the ${season.year} field model…`));
+        const { field, list } = await seasonField(season, () => !cancelled && setStatus(`Downloading the ${season.year} field model…`), repo);
         const config = JSON.parse(field.config);
         offset.set(((config.widthInches ?? season.field.length / IN) * IN) / 2, ((config.heightInches ?? season.field.width / IN) * IN) / 2);
         const m = (await fieldModel(`${field.dir}/model.glb`, hidden(season))).clone();
         m.applyQuaternion(rotations(config.rotations));
         if (Array.isArray(config.position)) m.position.set(...(config.position as [number, number, number]));
         fieldRoot = m;
-        // The team's robot: the one in AdvantageScope's userAssets (another team's robot would mislead).
-        const team = list.find((a) => a.kind === "robot" && a.dir.includes("userAssets"));
+        // The team's robot: the robot repo's own, or one in AdvantageScope's userAssets (another team's robot would mislead).
+        const team = teamRobot(list);
         robot = team ? await robotModel(team) : { root: standIn(red), components: [] };
         pieces = pieceMesh(await pieceModel(field, season.gamePiece), 1500);
         if (cancelled) return;
@@ -279,7 +281,7 @@ export function Live3D({
       renderer.forceContextLoss();
       renderer.domElement.remove();
     };
-  }, [season, red, live]);
+  }, [season, red, live, repo]);
 
   return (
     <div className="mx-live-3d" ref={host} role="region" aria-label="Field in 3D" title="Drag to orbit, scroll to zoom">
@@ -305,7 +307,7 @@ export function Live3D({
           </Button>
         </div>
       )}
-      {isStandIn && <span className="mx-live-3d-note">Stand-in robot: add the team's CAD robot to AdvantageScope (tools/sim/cad-to-advantagescope.py) to see it here.</span>}
+      {isStandIn && <span className="mx-live-3d-note">Stand-in robot: to see the real one, {ROBOT_MODEL_HINT}.</span>}
     </div>
   );
 }

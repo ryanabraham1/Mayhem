@@ -23,6 +23,10 @@ fn roots() -> Vec<PathBuf> {
     out
 }
 
+/// Where a robot repo keeps its AdvantageScope robot model, committed with the code
+/// (`tools/sim/advantagescope/Robot_<name>/`), so every computer with the code has it.
+const REPO_ASSETS: &str = "tools/sim/advantagescope";
+
 #[derive(Serialize)]
 pub struct Asset {
     /// "robot" or "field".
@@ -33,25 +37,36 @@ pub struct Asset {
     config: String,
     /// model.glb, model_0.glb, … present in the folder.
     models: Vec<String>,
+    /// From the robot repo itself: the team's own robot.
+    team: bool,
 }
 
+fn list_assets(root: &std::path::Path, team: bool, out: &mut Vec<Asset>) {
+    let Ok(entries) = fs::read_dir(root) else { return };
+    for entry in entries.flatten() {
+        let dir = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        let kind = if name.starts_with("Robot_") { "robot" } else if name.starts_with("Field3d_") { "field" } else { continue };
+        let Ok(config) = fs::read_to_string(dir.join("config.json")) else { continue };
+        let mut models: Vec<String> = fs::read_dir(&dir)
+            .map(|it| it.flatten().map(|e| e.file_name().to_string_lossy().to_string()).filter(|n| n.starts_with("model") && n.ends_with(".glb")).collect())
+            .unwrap_or_default();
+        models.sort();
+        out.push(Asset { kind: kind.into(), name, dir: dir.display().to_string(), config, models, team });
+    }
+}
+
+/// The 3D models on this computer: the robot repo's own (`repo`), then AdvantageScope's folders
+/// and the fields Mayhem downloaded.
 #[tauri::command]
-pub async fn ascope_assets() -> Result<Vec<Asset>, String> {
-    tauri::async_runtime::spawn_blocking(|| {
+pub async fn ascope_assets(repo: Option<String>) -> Result<Vec<Asset>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
         let mut out = Vec::new();
+        if let Some(repo) = repo.filter(|r| !r.is_empty()) {
+            list_assets(&PathBuf::from(repo).join(REPO_ASSETS), true, &mut out);
+        }
         for root in roots() {
-            let Ok(entries) = fs::read_dir(&root) else { continue };
-            for entry in entries.flatten() {
-                let dir = entry.path();
-                let name = entry.file_name().to_string_lossy().to_string();
-                let kind = if name.starts_with("Robot_") { "robot" } else if name.starts_with("Field3d_") { "field" } else { continue };
-                let Ok(config) = fs::read_to_string(dir.join("config.json")) else { continue };
-                let mut models: Vec<String> = fs::read_dir(&dir)
-                    .map(|it| it.flatten().map(|e| e.file_name().to_string_lossy().to_string()).filter(|n| n.starts_with("model") && n.ends_with(".glb")).collect())
-                    .unwrap_or_default();
-                models.sort();
-                out.push(Asset { kind: kind.into(), name, dir: dir.display().to_string(), config, models });
-            }
+            list_assets(&root, false, &mut out);
         }
         Ok(out)
     })
@@ -59,13 +74,22 @@ pub async fn ascope_assets() -> Result<Vec<Asset>, String> {
     .map_err(|e| e.to_string())?
 }
 
+/// A model file Mayhem may read: in AdvantageScope's folders, or in a robot repo's
+/// `tools/sim/advantagescope/<asset>/`.
+fn model_allowed(path: &std::path::Path) -> bool {
+    if path.extension().map_or(true, |e| e != "glb") {
+        return false;
+    }
+    let in_repo = path.parent().and_then(|asset| asset.parent()).is_some_and(|root| root.ends_with(REPO_ASSETS));
+    in_repo || roots().iter().filter_map(|r| fs::canonicalize(r).ok()).any(|r| path.starts_with(r))
+}
+
 /// One model file from an AdvantageScope asset folder.
 #[tauri::command]
 pub async fn ascope_model(path: String) -> Result<tauri::ipc::Response, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let path = fs::canonicalize(&path).map_err(|e| e.to_string())?;
-        let allowed = roots().iter().filter_map(|r| fs::canonicalize(r).ok()).any(|r| path.starts_with(r));
-        if !allowed || path.extension().map_or(true, |e| e != "glb") {
+        if !model_allowed(&path) {
             return Err("Only AdvantageScope model files can be read.".into());
         }
         fs::read(path).map(tauri::ipc::Response::new).map_err(|e| e.to_string())
@@ -266,6 +290,27 @@ mod tests {
         assert_eq!(fs::read(dir.join("Field3d_TestV1/model.glb")).unwrap(), vec![1, 2]);
         assert!(!dir.join("Field3d_TestV1.partial").exists());
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn repo_models_are_listed_as_the_teams_and_readable() {
+        let repo = std::env::temp_dir().join(format!("mayhem-repo-asset-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&repo);
+        let robot = repo.join(REPO_ASSETS).join("Robot_Test");
+        fs::create_dir_all(&robot).unwrap();
+        fs::write(robot.join("config.json"), "{}").unwrap();
+        fs::write(robot.join("model.glb"), [1]).unwrap();
+        fs::write(robot.join("model_0.glb"), [2]).unwrap();
+        fs::write(repo.join("secret.glb"), [3]).unwrap();
+        let mut out = Vec::new();
+        list_assets(&repo.join(REPO_ASSETS), true, &mut out);
+        assert_eq!(out.len(), 1);
+        assert!(out[0].team && out[0].kind == "robot" && out[0].models == ["model.glb", "model_0.glb"]);
+        let canon = |p: PathBuf| fs::canonicalize(p).unwrap();
+        assert!(model_allowed(&canon(robot.join("model_0.glb"))));
+        assert!(!model_allowed(&canon(repo.join("secret.glb"))));
+        assert!(!model_allowed(&canon(robot.join("config.json"))));
+        fs::remove_dir_all(&repo).unwrap();
     }
 
     #[test]

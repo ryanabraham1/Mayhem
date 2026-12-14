@@ -35,6 +35,20 @@ function repo() {
 }
 
 describe("desktop bridge", () => {
+  it("lists the robot repo's own robot model first, as the team's", async () => {
+    const dir = repo();
+    const robot = join(dir, "tools/sim/advantagescope/Robot_Test");
+    mkdirSync(robot, { recursive: true });
+    writeFileSync(join(robot, "config.json"), "{}");
+    writeFileSync(join(robot, "model_0.glb"), "b");
+    writeFileSync(join(robot, "model.glb"), "a");
+    const handle = createBridge(bridgeState(dir));
+    const [first] = await handle("ascope_assets", { repo: dir });
+    expect(first).toMatchObject({ kind: "robot", name: "Robot_Test", dir: robot, team: true, models: ["model.glb", "model_0.glb"] });
+    const without = await handle("ascope_assets", { repo: null });
+    expect(without.some((a: { team: boolean }) => a.team)).toBe(false);
+  });
+
   it("fakes every native command the app uses", async () => {
     const commands = [...commandsInSource()];
     expect(commands.length).toBeGreaterThan(30);

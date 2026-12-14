@@ -29,7 +29,7 @@ vi.mock("three", async (original) => {
   }
   return { ...(await original<typeof import("three")>()), WebGLRenderer, PMREMGenerator };
 });
-import { Replay3D } from "../src/suite/changes/Replay3D";
+import { Replay3D, teamRobot, type Asset } from "../src/suite/changes/Replay3D";
 
 beforeEach(() => {
   draws.count = 0;
@@ -59,4 +59,14 @@ it("draws a 3D replay only when the picture changes", () => {
   expect(drawnIn(() => fireEvent.wheel(canvas, { deltaY: 100 }))).toBeGreaterThan(0);
   expect(drawnIn()).toBe(0);
   expect(drawnIn(() => fireEvent(canvas, new Event("webglcontextrestored")))).toBe(1);
+});
+
+it("uses the robot repo's own robot model before AdvantageScope's, and never another team's", () => {
+  const asset = (name: string, dir: string, team = false): Asset => ({ kind: "robot", name, dir, config: "{}", models: ["model.glb"], team });
+  const user = asset("Robot_Mine", "/as/userAssets/Robot_Mine");
+  const other = asset("Robot_Kitbot", "/as/autoAssets/Robot_Kitbot");
+  const repo = asset("Robot_32562026", "/robot/tools/sim/advantagescope/Robot_32562026", true);
+  expect(teamRobot([other, user, repo])).toBe(repo);
+  expect(teamRobot([other, user])).toBe(user);
+  expect(teamRobot([other])).toBeUndefined();
 });

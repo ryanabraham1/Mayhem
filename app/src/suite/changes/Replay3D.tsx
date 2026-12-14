@@ -6,16 +6,28 @@ import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment
 import { sampleAt, track3D, type Track3D } from "./sim3d.ts";
 import { invoke, nativeRead } from "../native";
 import { DEFAULT_SEASON, type Season } from "../core/seasons.ts";
+import { useRobotRepo } from "../robotRepo";
 import type { Shaded, WeldPart } from "../core/weld.ts";
 
-/** Robot and field models from AdvantageScope's asset folders (the team's CAD robot, the season field). */
+/** Robot and field models: the robot repo's own (tools/sim/advantagescope) and AdvantageScope's asset folders. */
 export interface Asset {
   kind: "robot" | "field";
   name: string;
   dir: string;
   config: string;
   models: string[];
+  /** Committed in the robot repo (tools/sim/advantagescope): the team's own robot. */
+  team?: boolean;
 }
+
+/** Where to put the team's robot model so every computer with the code shows it. */
+export const ROBOT_MODEL_HINT = "commit the team's AdvantageScope robot model (tools/sim/cad-to-advantagescope.py) to tools/sim/advantagescope in the robot code";
+
+/**
+ * The team's robot model: the one committed in the robot repo, else one in AdvantageScope's
+ * userAssets (where a team's own CAD robot goes; autoAssets holds other teams' robots).
+ */
+export const teamRobot = (list: Asset[]) => list.find((a) => a.kind === "robot" && a.team) ?? list.find((a) => a.kind === "robot" && a.dir.includes("userAssets"));
 
 const loader = new GLTFLoader();
 const models = new Map<string, Promise<THREE.Group>>();
@@ -106,14 +118,15 @@ export function hidden(season: Season, staged: string[] = []) {
   return parts.length ? new RegExp(parts.join("|"), "i") : undefined;
 }
 
-let assetList: Promise<Asset[]> | undefined;
-export const assets = () => {
-  if (!assetList) {
-    const loading = invoke<Asset[]>("ascope_assets", {});
-    loading.catch(() => assetList === loading && (assetList = undefined));
-    assetList = loading;
+const assetLists = new Map<string, Promise<Asset[]>>();
+/** The 3D models on this computer, the robot repo's (`repo`) first. */
+export const assets = (repo = "") => {
+  if (!assetLists.has(repo)) {
+    const loading = invoke<Asset[]>("ascope_assets", { repo: repo || null });
+    loading.catch(() => assetLists.get(repo) === loading && assetLists.delete(repo));
+    assetLists.set(repo, loading);
   }
-  return assetList;
+  return assetLists.get(repo)!;
 };
 
 const fetching = new Map<string, Promise<unknown>>();
@@ -122,9 +135,9 @@ const fetching = new Map<string, Promise<unknown>>();
  * AdvantageScope's asset release (downloaded once; Mayhem keeps it). `onFetch` hears when it has
  * to download.
  */
-export async function seasonField(season: Season, onFetch?: () => void): Promise<{ field: Asset; list: Asset[] }> {
+export async function seasonField(season: Season, onFetch?: () => void, repo = ""): Promise<{ field: Asset; list: Asset[] }> {
   const find = (list: Asset[]) => list.find((a) => a.kind === "field" && season.advantageScopeField.test(a.name));
-  let list = await assets();
+  let list = await assets(repo);
   let field = find(list);
   if (!field) {
     onFetch?.();
@@ -135,8 +148,8 @@ export async function seasonField(season: Season, onFetch?: () => void): Promise
       fetching.set(name, loading);
     }
     await fetching.get(name);
-    assetList = undefined;
-    list = await assets();
+    assetLists.clear();
+    list = await assets(repo);
     field = find(list);
   }
   if (!field) throw new Error(`The ${season.year} field model (${season.advantageScopeAsset}) could not be found or downloaded.`);
@@ -394,6 +407,7 @@ export function Replay3D({
   onCanvas?: (canvas: HTMLCanvasElement | null) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
+  const [repo] = useRobotRepo();
   const [status, setStatus] = useState("Loading the 3D field and robot…");
   const state = useRef<{
     renderer: THREE.WebGLRenderer;
@@ -410,7 +424,7 @@ export function Replay3D({
   viewRef.current = view;
   const estimateRef = useRef(estimate);
   estimateRef.current = estimate;
-  const key = useMemo(() => `${season.year}|${logs.before}|${logs.after}`, [season.year, logs.before, logs.after]);
+  const key = useMemo(() => `${season.year}|${logs.before}|${logs.after}|${repo}`, [season.year, logs.before, logs.after, repo]);
 
   useEffect(() => {
     let cancelled = false;
@@ -460,13 +474,13 @@ export function Replay3D({
     (async () => {
       try {
         const [{ field, list }, before, after] = await Promise.all([
-          seasonField(season, () => !cancelled && setStatus(`Downloading the ${season.year} field model…`)),
+          seasonField(season, () => !cancelled && setStatus(`Downloading the ${season.year} field model…`), repo),
           logs.before ? loadTrack3D(logs.before) : undefined,
           logs.after ? loadTrack3D(logs.after) : undefined,
         ]);
         if (cancelled) return;
-        const robot = list.find((a) => a.kind === "robot" && a.dir.includes("userAssets")) ?? list.find((a) => a.kind === "robot");
-        if (!robot) throw new Error("Add the team's robot model to AdvantageScope (tools/sim/cad-to-advantagescope.py) to see 3D replays.");
+        const robot = teamRobot(list) ?? list.find((a) => a.kind === "robot");
+        if (!robot) throw new Error(`To see 3D replays, ${ROBOT_MODEL_HINT}.`);
         if (!before && !after) throw new Error("These runs did not log a 3D robot pose (/RealOutputs/Sim/RobotPose).");
         const fieldConfig = JSON.parse(field.config);
         const offset = new THREE.Vector2(((fieldConfig.widthInches ?? (season.field.length / IN)) * IN) / 2, ((fieldConfig.heightInches ?? (season.field.width / IN)) * IN) / 2);
