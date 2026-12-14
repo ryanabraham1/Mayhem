@@ -470,7 +470,9 @@ test("the robot close-up orbits, pans and zooms by hand, resets on double-click,
   const frames = fixture("offseason-2026.json");
   const repo = projectRepo({ name: "2026 REBUILT", width: 16.541, height: 8.0692 }, { x: frames[0].RobotPose[0], y: frames[0].RobotPose[1] });
   await openLive(page, repo, frames, "Competition");
-  await showFrame(page, frames, 0);
+  const start = await showFrame(page, frames, 0);
+  // No robot model in this robot code: the stand-in, on its wheels on the carpet (its lowest point at the pose's z), not floating.
+  expect(start.robot!.box.min[2] - frames[0].RobotPose[2], "the stand-in robot stands on the carpet").toBeCloseTo(0, 2);
   const cameras = () => page.evaluate(() => (document.querySelector(".mx-live-3d canvas") as any).mayhem3d.cameras()) as Promise<{ main: V3; inset: V3 }>;
   const before = await cameras();
   const robot = frames[0].RobotPose.slice(0, 3) as V3;
