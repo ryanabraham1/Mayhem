@@ -133,6 +133,18 @@ test("plays a recording: the clock, graph and robot move together, and it stops 
   // Playing again from the end starts over.
   await play.click();
   await expect(clock).toHaveText(/^[0-5]\./);
+  await pause.click();
+  // The time strip scrubs while dragged, not only where it's pressed.
+  const box = (await time.boundingBox())!;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(box.x + box.width * 0.1, y);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.5, y, { steps: 5 });
+  await expect.poll(async () => Number(await time.getAttribute("aria-valuenow"))).toBeCloseTo(6, 0);
+  await page.mouse.move(box.x + box.width * 0.75, y, { steps: 5 });
+  await expect.poll(async () => Number(await time.getAttribute("aria-valuenow"))).toBeCloseTo(9, 0);
+  await page.mouse.up();
+  await expect(clock).toHaveText(/^(8\.[5-9]|9\.[0-4])s$/);
 });
 
 test("replays a log on a state machine, following the state it recorded", async ({ page }) => {

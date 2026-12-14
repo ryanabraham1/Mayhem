@@ -6,7 +6,7 @@
 // same source list as the 2D field (fieldObjects.ts). World coordinates are WPILib's field
 // coordinates: metres, origin at the blue alliance's right corner, x down the field, z up.
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { Settings2 } from "lucide-react";
+import { Settings2, SlidersHorizontal } from "lucide-react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
@@ -473,6 +473,8 @@ export default function Field3D({ pane }: { pane: Pane }) {
   const [info, setInfo] = useState<Info>({ loading: true, robots: [], cameras: [], pieces: [], fields: [] });
   const [progress, setProgress] = useState<{ received?: number; total?: number; error?: string } | undefined>();
   const [setup, setSetup] = useState(false);
+  // The view's less used choices (field of view, field and robot model) open beside the camera buttons.
+  const [more, setMore] = useState(false);
   const [hideNote, setHideNote] = useState(false);
   const handle = useRef<Handle>(undefined);
   const modeRef = useRef(mode);
@@ -1733,10 +1735,13 @@ export default function Field3D({ pane }: { pane: Pane }) {
               ))}
             </select>
           )}
-          {(mode === "orbit" || mode === "follow" || mode === "ds") && (
+          <button type="button" className={`st-three-more ${more ? "is-on" : ""}`} aria-label="View options" aria-expanded={more} title="Field of view, field model, robot model" onClick={() => setMore(!more)}>
+            <SlidersHorizontal size={13} />
+          </button>
+          {more && (mode === "orbit" || mode === "follow" || mode === "ds") && (
             <FovInput value={fovOf(pane)} set={(fov) => setOption({ fov })} />
           )}
-          <select className="st-three-robot" aria-label="Field model" title="The field the robots are drawn on" value={fieldChoice} onChange={(e) => setOption({ field3d: e.target.value })}>
+          {more && <select className="st-three-robot" aria-label="Field model" title="The field the robots are drawn on" value={fieldChoice} onChange={(e) => setOption({ field3d: e.target.value })}>
             <option value="">{season.year} field</option>
             {BUILTIN_FIELDS.map((f) => (
               <option key={f.id} value={f.id}>
@@ -1748,8 +1753,8 @@ export default function Field3D({ pane }: { pane: Pane }) {
                 {f.label}
               </option>
             ))}
-          </select>
-          {info.robots.length > 0 && (
+          </select>}
+          {more && info.robots.length > 0 && (
             <select className="st-three-robot" aria-label="Robot model" value={robotChoice ?? ""} onChange={(e) => setOption({ robot: e.target.value })}>
               <option value="">{teamModel ? "Team robot" : "Simple robot"}</option>
               {info.robots.map((r) => (
@@ -1824,7 +1829,7 @@ export default function Field3D({ pane }: { pane: Pane }) {
               <p className="st-three-muted">
                 {repo ? (
                   <>
-                    Simple robot shown: this project's robot code has no robot model. Commit its AdvantageScope model to <code>tools/sim/advantagescope</code> in the robot code, or pick a model above.
+                    Simple robot shown: this project's robot code has no robot model. Commit its AdvantageScope model to <code>tools/sim/advantagescope</code> in the robot code, or pick one under View options (bottom right).
                   </>
                 ) : (
                   <>

@@ -28,7 +28,7 @@ export function Timeline() {
   const range = useStudio((s) => s.range);
   const rangeLocked = useStudio((s) => s.rangeLocked);
   const periods = useMemo(() => (log ? matchPeriods(log) : []), [log]);
-  const drag = useRef<{ mode: "seek" | "pending" | "pan" | "select"; t0: number; x0: number; r0: [number, number] } | null>(null);
+  const drag = useRef<{ mode: "seek" | "edge0" | "edge1" | "select"; t0: number; x0: number; r0: [number, number] } | null>(null);
   const { ref } = useCanvas(
     (ctx, w, h, theme) => {
       const s = useStudio.getState();
@@ -135,7 +135,16 @@ export function Timeline() {
     const st = s();
     return !!st.log && st.range[1] - st.range[0] < st.log.duration * 0.98;
   };
-  const inRange = (t: number) => t >= s().range[0] && t <= s().range[1];
+  /** The zoomed range's edge under the pointer (within 5 px), which a drag resizes; null elsewhere. */
+  const edgeAt = (clientX: number): "edge0" | "edge1" | null => {
+    const st = s();
+    if (!st.log || !zoomed() || !ref.current) return null;
+    const r = ref.current.getBoundingClientRect();
+    const x = (t: number) => r.left + ((t - st.log!.start) / Math.max(0.001, st.log!.end - st.log!.start)) * r.width;
+    if (Math.abs(clientX - x(st.range[0])) <= 5) return "edge0";
+    if (Math.abs(clientX - x(st.range[1])) <= 5) return "edge1";
+    return null;
+  };
   // Scrolling zooms the graphs' range around the pointer; scrolling sideways pans it. Scrolling to the
   // right end of a live log follows the newest data again, as AdvantageScope's timeline does.
   useEffect(() => {
@@ -206,8 +215,9 @@ export function Timeline() {
             if (e.shiftKey) {
               drag.current = { mode: "select", t0: t, x0: e.clientX, r0 };
               s().setSelection([t, t]);
-            } else if (zoomed() && inRange(t)) drag.current = { mode: "pending", t0: t, x0: e.clientX, r0 };
+            } else if (edgeAt(e.clientX)) drag.current = { mode: edgeAt(e.clientX)!, t0: t, x0: e.clientX, r0 };
             else {
+              // Pressing anywhere else, inside the zoomed range too, moves the cursor; dragging scrubs it.
               drag.current = { mode: "seek", t0: t, x0: e.clientX, r0 };
               s().seek(t);
             }
@@ -225,23 +235,21 @@ export function Timeline() {
             s().setHover(t);
             if (log) setPeek({ x: e.clientX - e.currentTarget.getBoundingClientRect().left, t });
             if (!d) {
-              (e.target as HTMLElement).style.cursor = zoomed() && inRange(t) ? "grab" : "";
+              (e.target as HTMLElement).style.cursor = edgeAt(e.clientX) ? "ew-resize" : "";
               return;
             }
-            if (d.mode === "pending" && Math.abs(e.clientX - d.x0) > 3) d.mode = "pan";
             if (d.mode === "seek") s().seek(t);
-            else if (d.mode === "pan") {
-              (e.target as HTMLElement).style.cursor = "grabbing";
-              const dt = rawTimeAt(e.clientX) - rawTimeAt(d.x0);
-              s().setRange(d.r0[0] + dt, d.r0[1] + dt);
+            else if (d.mode === "edge0" || d.mode === "edge1") {
+              // Dragging an edge of the zoomed range resizes it (at least 0.1 s wide).
+              const raw = rawTimeAt(e.clientX);
+              if (d.mode === "edge0") s().setRange(Math.min(raw, d.r0[1] - 0.1), d.r0[1]);
+              else s().setRange(d.r0[0], Math.max(raw, d.r0[0] + 0.1));
             } else if (d.mode === "select") s().setSelection([d.t0, t]);
           }}
           onPointerUp={(e) => {
             const d = drag.current;
             drag.current = null;
             if (!d) return;
-            if (d.mode === "pending") s().seek(d.t0);
-            if (d.mode === "pan") (e.target as HTMLElement).style.cursor = "grab";
             const r = ref.current!.getBoundingClientRect();
             s().setHover(e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom ? timeAt(e.clientX) : null);
             // A Shift-click without a drag selects nothing.

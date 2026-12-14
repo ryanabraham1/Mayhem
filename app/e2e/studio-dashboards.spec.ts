@@ -21,9 +21,12 @@ async function tabMenu(page: Page, item: string, role: "menuitem" | "menuitemrad
 }
 
 /** Adds a view from the toolbar's Add view menu. */
+/** Adds a view from the Add view menu; the 2D and 3D field are its one Field view, switched in the pane's header. */
 async function addView(page: Page, name: string) {
+  const field = name === "2D field" || name === "3D field";
   await page.getByRole("button", { name: "Add view" }).click();
-  await page.getByRole("menu").getByRole("menuitem", { name }).click();
+  await page.getByRole("menu").getByRole("menuitem", { name: field ? "Field" : name }).click();
+  if (name === "3D field") await page.locator(".st-pane.is-focused").getByRole("group", { name: "Field view" }).getByRole("button", { name: "3D" }).click();
 }
 
 test("a locked dashboard unlocks, recolors and moves to a folder, refuses pane edits with a notice, and still takes view changes", async ({ page }) => {

@@ -288,6 +288,7 @@ test("the robot model's own cameras and the field model's driver stations are ca
   await openLog(page);
   const pane = await newField3d(page, "/RealOutputs/Odometry/Robot");
   const view = pane.getByLabel(/^3D field view/);
+  await pane.getByRole("button", { name: "View options" }).click();
   await expect(pane.getByLabel("Robot model")).toHaveValue("");
   await expect(pane.getByRole("status", { name: "3D field notes" })).toBeHidden();
 
@@ -414,6 +415,7 @@ test("each robot picks its own model, a game piece source picks one of the field
 
   // Every robot is the pane's model (the team robot) until a source picks its own: the kit robot's
   // green bumpers appear with the partner, and only there.
+  await pane.getByRole("button", { name: "View options" }).click();
   await pane.getByLabel("Robot model").selectOption({ label: "TeamBot (test)" });
   const green = "g > 140 && r < 90 && b < 110";
   await page.waitForTimeout(500);

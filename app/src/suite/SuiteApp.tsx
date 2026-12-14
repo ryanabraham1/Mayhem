@@ -257,8 +257,6 @@ function Shell({
   useEffect(() => {
     if (logsRequest) setPage("logs");
   }, [logsRequest]);
-  // Studio's open log, named beside the file status so it stays in view with Studio's library closed.
-  const studioLog = useStudioLink((x) => x.openLog);
   useAppControl({ page, setPage, theme, setTheme, accent, setAccent, customColor, setCustomColor, s });
 
   return (
@@ -319,6 +317,22 @@ function Shell({
           </span>
           <ChevronsUpDown size={14} />
         </button>
+        {s.projectPath && (
+          // The linked project file's state, under its name: a quiet line, red when the file needs attention.
+          <span
+            className={`mx-disk-status ${s.diskError || s.diskConflict ? "is-bad" : s.reloadedAt ? "is-news" : ""}`}
+            role="status"
+            title={`Watching ${s.projectPath}`}
+          >
+            {s.diskError
+              ? "File invalid · showing last good version"
+              : s.diskConflict
+                ? "File changed · see below"
+                : s.reloadedAt
+                  ? `Reloaded from disk · ${s.reloadedAt.toLocaleTimeString()}`
+                  : "Watching file"}
+          </span>
+        )}
         <nav className="mx-nav" aria-label="Suite tools">
           {navigation.map(({ id, name, icon: Icon }) => (
             <button
@@ -362,27 +376,6 @@ function Shell({
       </header>
       <main className="mx-main">
         <UpdateNotice />
-        {s.projectPath && (
-          <span
-            className={`mx-disk-status ${s.diskError || s.diskConflict ? "is-bad" : s.reloadedAt ? "is-news" : ""}`}
-            role="status"
-            title={`Watching ${s.projectPath}`}
-          >
-            {s.diskError
-              ? "File invalid · showing last good version"
-              : s.diskConflict
-                ? "File changed · see below"
-                : s.reloadedAt
-                  ? `Reloaded from disk · ${s.reloadedAt.toLocaleTimeString()}`
-                  : "Watching file"}
-            {page === "studio" && studioLog && <span className="mx-disk-status-log" title={`Open in Studio: ${studioLog}`}> · {studioLog}</span>}
-          </span>
-        )}
-        {!s.projectPath && page === "studio" && studioLog && (
-          <span className="mx-disk-status" role="status" title={`Open in Studio: ${studioLog}`}>
-            {studioLog}
-          </span>
-        )}
         {visited.has("overview") && <KeptPage active={page === "overview"}><OverviewPage s={s} go={setPage} /></KeptPage>}
         {visited.has("autos") && <KeptPage active={page === "autos"}><AutosPage s={s} /></KeptPage>}
         {visited.has("states") && <KeptPage active={page === "states"}><StatesPage key={s.project.id} s={s} openAutos={() => setPage("autos")} /></KeptPage>}

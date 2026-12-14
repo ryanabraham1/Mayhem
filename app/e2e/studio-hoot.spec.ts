@@ -48,7 +48,7 @@ test("opens a CTRE Hoot log through owlet once CTRE's license is accepted, and s
   await license.getByRole("button", { name: "Continue" }).click();
   await expect(license).toBeHidden();
   expect(state.hoot.licenseAccepted).toBe(true);
-  await expect(page.getByLabel("Library").getByText("sim.hoot")).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "Signals" }).getByRole("status").filter({ hasText: "sim.hoot" })).toBeVisible();
   await page.getByLabel("Search signals").fill("Yaw");
   await expect(page.getByRole("treeitem", { name: /Yaw/ })).toBeVisible();
   await page.getByLabel("Search signals").fill("");
@@ -67,7 +67,7 @@ test("opens a CTRE Hoot log through owlet once CTRE's license is accepted, and s
   await notice.getByRole("button", { name: "Don't show again" }).click();
   await expect(notice).toBeHidden();
   await page.getByLabel("Open log file").setInputFiles(hoot("qual.hoot", "NONPRO"));
-  await expect(page.getByLabel("Library").getByText("qual.hoot")).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "Signals" }).getByRole("status").filter({ hasText: "qual.hoot" })).toBeVisible();
   await expect(notice).toBeHidden();
 
   // If part of owlet's output can't be read, the rest opens and Studio says what's missing.

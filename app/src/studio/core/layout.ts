@@ -21,6 +21,13 @@ export const PANE_LABEL: Record<PaneKind, string> = {
   points: "Points",
 };
 
+/** The kinds the Add view menus offer: the 2D and 3D field are one "Field" view, switched inside the pane (as in
+ * DogLog), so the 3D one is reached from there. */
+export const MENU_KINDS: readonly PaneKind[] = PANE_KINDS.filter((k) => k !== "field3d");
+export const isFieldKind = (k: PaneKind) => k === "field2d" || k === "field3d";
+/** What a pane's header and the Add view menus call a kind ("Field" for both fields). */
+export const viewLabel = (k: PaneKind) => (isFieldKind(k) ? "Field" : PANE_LABEL[k]);
+
 export type Axis = "left" | "right" | "discrete";
 /** How a field pane draws a signal. */
 export type FieldRole = "robot" | "ghost" | "trajectory" | "vision" | "points" | "heatmap";
@@ -110,7 +117,7 @@ function mapDashboard(w: Workspace, id: string, f: (d: Dashboard) => Dashboard):
  * Pane options that change how a pane is looked at, not what the dashboard holds, so a locked dashboard still
  * takes them: a graph's y zoom, a video's file and sync, a field's camera.
  */
-export const VIEW_OPTIONS: ReadonlySet<string> = new Set(["leftMin", "leftMax", "rightMin", "rightMax", "video", "youtube", "offset", "locked", "cameras", "camera", "station", "fixedCamera", "fov", "follow"]);
+export const VIEW_OPTIONS: ReadonlySet<string> = new Set(["leftMin", "leftMax", "rightMin", "rightMax", "video", "youtube", "offset", "locked", "cameras", "camera", "station", "fixedCamera", "fov", "follow", "bare"]);
 
 /** Key order and absent-vs-undefined do not count as changes. */
 function canonical(value: unknown): unknown {

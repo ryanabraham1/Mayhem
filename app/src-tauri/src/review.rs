@@ -371,9 +371,17 @@ fn reaches(root: &str, base: &str, tip: &str, target: &str) -> Option<bool> {
     let tree = format!("{tip}^{{tree}}");
     let mut args = AS_MAYHEM.to_vec();
     args.extend(["commit-tree", tree.as_str(), "-p", base, "-m", "Mayhem: is this change in there?"]);
-    let Ok(squashed) = git(root, &args) else { return Some(false) };
-    let squashed = squashed.trim();
-    Some(!squashed.is_empty() && git(root, &["cherry", &to, squashed, base]).unwrap_or_default().lines().any(|l| l.starts_with('-')))
+    if let Ok(squashed) = git(root, &args) {
+        let squashed = squashed.trim();
+        if !squashed.is_empty() && git(root, &["cherry", &to, squashed, base]).unwrap_or_default().lines().any(|l| l.starts_with('-')) {
+            return Some(true);
+        }
+    }
+    // The same change landed another way (redone on another branch, edited while merging):
+    // merging the tip into the target would change nothing.
+    let merged = git(root, &["merge-tree", "--write-tree", &to, tip]).unwrap_or_default();
+    let target_tree = git(root, &["rev-parse", &format!("{to}^{{tree}}")]).unwrap_or_default();
+    Some(!target_tree.trim().is_empty() && merged.lines().next().map(str::trim) == Some(target_tree.trim()))
 }
 
 #[derive(Serialize)]
@@ -586,7 +594,7 @@ mod tests {
         let s = Scratch::new("branches");
         let start = s.git(&["rev-parse", "HEAD"]);
         // Three branches off the same commit, each changing its own file.
-        for name in ["merge-me", "squash-me", "open"] {
+        for name in ["merge-me", "squash-me", "open", "redone"] {
             s.git(&["checkout", "-q", "-b", name, &start]);
             s.write(&format!("src/main/cpp/{name}.cpp"), "void A() {}\n", &format!("{name} 1"));
             s.write(&format!("src/main/cpp/{name}.cpp"), "void A() { B(); }\n", &format!("{name} 2"));
@@ -596,18 +604,23 @@ mod tests {
         s.git(&["merge", "-q", "--no-ff", "merge-me", "-m", "Merge merge-me"]);
         s.git(&["merge", "-q", "--squash", "squash-me"]);
         s.git(&["commit", "-qm", "squash-me (#2)"]);
+        // The same change made again on another branch along with more, and merged from there: no
+        // commit or patch matches, but main has the same code.
+        fs::write(s.0.join("src/main/cpp/Robot.cpp"), "void Run() { Go(); Stop(); }\n").unwrap();
+        s.write("src/main/cpp/redone.cpp", "void A() { B(); }\n", "redo it in one go (#3)");
 
         let listed = branches(&s.path()).unwrap();
         assert_eq!(listed.main.as_ref().unwrap().rev, "main");
         let by = |name: &str| listed.branches.iter().find(|b| b.name == name).unwrap();
-        assert_eq!(listed.branches.len(), 3);
-        for name in ["merge-me", "squash-me", "open"] {
+        assert_eq!(listed.branches.len(), 4);
+        for name in ["merge-me", "squash-me", "open", "redone"] {
             assert_eq!(by(name).base, start, "{name} left main at the first commit");
             assert_eq!(by(name).ahead, 2);
         }
         assert!(by("merge-me").merged);
         assert!(by("squash-me").merged, "a squash merge keeps the patch, not the commits");
         assert!(!by("open").merged);
+        assert!(by("redone").merged, "main has the same code from another branch");
 
         // The same question for any other commit: what the robot runs, what a log ran.
         let root = s.path();

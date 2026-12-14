@@ -37,7 +37,7 @@ test("opens a log, builds a dashboard from it, and is driven by mouse and keyboa
   await page.getByLabel("Open log file").setInputFiles({ name: "match.wpilog", mimeType: "application/octet-stream", buffer: matchLog() });
 
   // Explicitly build the dashboard: the pose on a field, voltage with enabled on a graph, the console.
-  await expect(page.getByLabel("Library").getByText("match.wpilog")).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "Signals" }).getByRole("status").filter({ hasText: "match.wpilog" })).toBeVisible();
   await page.getByRole("button", { name: "Build from this log" }).click();
   await expect(pane(page, "2D field")).toBeVisible();
   await expect(pane(page, "Line graph")).toContainText("SystemStats/BatteryVoltage");
@@ -201,6 +201,8 @@ test("keeps a live session when the app closes, to open, save or delete later", 
     await page.getByRole("button", { name: "Build from this log" }).click();
     await expect(pane(page, "2D field")).toBeVisible();
 
+    // With a log open, recent sessions are in the library.
+    await page.getByRole("button", { name: "Show library" }).click();
     const download = page.waitForEvent("download");
     await recent.getByRole("button", { name: /^Download live session/ }).click();
     expect((await download).suggestedFilename()).toMatch(/\.wpilog$/);

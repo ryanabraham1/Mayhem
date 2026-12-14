@@ -4,10 +4,11 @@ import { formatValue, isExpandableType, structuredType, type LogData } from "./c
 import { saveFile } from "./saveFile";
 import { signalUnit, unitLabel } from "./core/graphData.ts";
 import { deleteDefinition, openComputedEditor } from "./ComputedEditor";
-import { activeDashboard, PANE_LABEL, type PaneKind } from "./core/layout.ts";
+import { activeDashboard, PANE_LABEL, paneOrder, viewLabel, type PaneKind } from "./core/layout.ts";
 import { toggleBranch, useSignalTree } from "./signalTree";
 import { useStudio } from "./store";
-import { addSignalSmart } from "./actions";
+import { AddLogButton } from "./LogTools";
+import { addSignalSmart, takesSignals, toggleOnPane, unusableOn } from "./actions";
 import { openMenu, openMenuAt, type MenuItem } from "./Menu";
 import { usePrefs } from "./prefs";
 import { setSidebarWanted } from "./liveControl";
@@ -147,7 +148,8 @@ export function branchesTo(log: LogData, id: string): string[] {
 
 const ADD_KINDS: PaneKind[] = ["graph", "field2d", "field3d", "table", "stats", "swerve", "mechanism", "points", "console"];
 
-export function EntryBrowser() {
+/** `top`: what sits above the list (the live robot section). */
+export function EntryBrowser({ top }: { top?: React.ReactNode } = {}) {
   const log = useStudio((s) => s.log);
   const [query, setQuery] = useState("");
   // Kept outside the sidebar, so hiding and showing it keeps the branches that were open.
@@ -155,6 +157,16 @@ export function EntryBrowser() {
   const reveal = useSignalTree((t) => t.reveal);
   const [focusId, setFocusId] = useState<string | null>(null);
   const workspace = useStudio((s) => s.workspace);
+  // The selected pane: each signal's checkbox shows whether it is on that pane, and checking one puts it there.
+  // With no pane selected yet, the first one that takes signals.
+  const target = useStudio((s) => {
+    const d = activeDashboard(s.workspace);
+    const p = s.focused ? d.panes[s.focused] : undefined;
+    if (p) return takesSignals(p) ? p : null;
+    return paneOrder(d.root).map((id) => d.panes[id]).find((x) => x && takesSignals(x)) ?? null;
+  });
+  const targetName = target ? (target.title ?? viewLabel(target.kind)) : "";
+  const onTarget = useMemo(() => new Set(target?.signals.map((x) => x.id)), [target]);
   // Each signal's color where a view of this dashboard draws it, so the list matches the plots.
   const plotted = useMemo(() => {
     const out = new Map<string, string>();
@@ -295,6 +307,17 @@ export function EntryBrowser() {
         <h2>Signals</h2>
         {log && <span className="st-lib-count">{log.entries.length.toLocaleString()}</span>}
       </div>
+      {log && (
+        <p className="st-entries-log" role="status" title={log.name}>
+          {log.name}
+        </p>
+      )}
+      {top}
+      {target && (
+        <p className="st-entries-target" role="status">
+          Checked signals show in <strong>{targetName}</strong>
+        </p>
+      )}
       <div className="st-entries-head">
         <label className="st-search">
           <Search size={14} />
@@ -339,6 +362,9 @@ export function EntryBrowser() {
             const warning = log ? log.typeWarning(r.id) : null;
             const current = tune && log ? latestValue(log, r.id) : undefined;
             const computed = !r.folder && log ? log.computed.get(r.id) : undefined;
+            const checked = !r.folder && onTarget.has(r.id);
+            // Greyed out: the selected pane can't show it (one it already has stays, to uncheck).
+            const unusable = target && log && !r.folder && !checked ? unusableOn(target, log, r.id) : null;
             return (
               <div
                 key={`${r.id}:${index}`}
@@ -348,7 +374,7 @@ export function EntryBrowser() {
                 aria-label={r.label}
                 tabIndex={0}
                 aria-selected={selected.has(r.id)}
-                className={`st-entry ${r.folder ? "is-folder" : ""} ${selected.has(r.id) ? "is-selected" : ""} ${computed?.problem ? "has-problem" : ""}`}
+                className={`st-entry ${r.folder ? "is-folder" : ""} ${selected.has(r.id) ? "is-selected" : ""} ${computed?.problem ? "has-problem" : ""} ${unusable ? "is-unusable" : ""}`}
                 style={{ top: index * ROW, paddingLeft: 6 + r.depth * 14 }}
                 onFocus={() => setFocusId(r.id)}
                 onBlur={(e) => {
@@ -410,7 +436,24 @@ export function EntryBrowser() {
                 }}
               >
                 <span className="st-entry-caret">{r.expandable && <ChevronRight size={13} className={open.has(r.id) ? "is-open" : ""} />}</span>
-                {r.folder ? <Folder size={14} className="st-entry-folder" /> : <GripVertical size={12} className="st-entry-grip" aria-hidden />}
+                {r.folder ? (
+                  <Folder size={14} className="st-entry-folder" />
+                ) : target ? (
+                  <input
+                    type="checkbox"
+                    className="st-entry-check"
+                    checked={checked}
+                    disabled={!!unusable}
+                    aria-label={`Show ${r.label} in ${targetName}`}
+                    title={unusable ?? (checked ? `Remove from ${targetName}` : `Show in ${targetName}`)}
+                    onClick={(e) => e.stopPropagation()}
+                    onDoubleClick={(e) => e.stopPropagation()}
+                    onKeyDown={(e) => e.stopPropagation()}
+                    onChange={() => toggleOnPane(target.id, r.id)}
+                  />
+                ) : (
+                  <GripVertical size={12} className="st-entry-grip" aria-hidden />
+                )}
                 {!r.folder && plotted.has(r.id) && <i className="st-entry-dot" style={{ background: plotted.get(r.id) }} aria-hidden />}
                 {computed && <Sigma size={12} className="st-entry-computed" aria-label={computed.defined ? "Computed entry defined in this dashboard" : "Computed entry"} />}
                 <span className="st-entry-name">{r.label}</span>
@@ -461,9 +504,10 @@ export function EntryBrowser() {
       <div className="st-entries-foot">
         {log && <p>Drag a signal to a view. Double-click to add it.</p>}
         <div className="st-entries-actions">
-          <button className="st-btn st-btn-sm" disabled={!log} onClick={() => openComputedEditor()} title="Calculate an entry from others with a formula, saved with this dashboard">
-            <Plus size={12} /> New computed entry
+          <button className="st-btn st-btn-sm" aria-label="New computed entry" disabled={!log} onClick={() => openComputedEditor()} title="Calculate an entry from others with a formula, saved with this dashboard">
+            <Plus size={12} /> Computed entry
           </button>
+          <AddLogButton compact />
           {log && log.computed.size > 0 && <span className="st-lib-note">{log.computed.size} computed</span>}
         </div>
       </div>

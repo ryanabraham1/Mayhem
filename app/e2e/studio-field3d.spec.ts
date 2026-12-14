@@ -120,6 +120,7 @@ test("downloads the season's real field, draws the team's robot CAD with its mov
   await expect(note).toContainText("Simple field. The real 2026 field could not be downloaded.");
   await expect(note).toContainText("GitHub refused the download (503).");
   // The team's CAD (from AdvantageScope's userAssets) is the robot, without being asked.
+  await pane.getByRole("button", { name: "View options" }).click();
   await expect(pane.getByLabel("Robot model")).toHaveValue("");
   await expect(pane.getByLabel("Robot model").locator("option").first()).toHaveText("Team robot");
   await page.screenshot({ path: test.info().outputPath("simple-field.png") });
@@ -219,6 +220,7 @@ test("without the desktop app or a shipped field the 3D field is the simple one,
   await expect(pane.getByRole("button", { name: "Driver station" })).toHaveAttribute("aria-pressed", "true");
   await pane.getByLabel("Driver station").selectOption({ label: "Blue 2" });
   // AdvantageScope's "Set FOV": any whole number of degrees from 10 to 160, kept with the pane.
+  await pane.getByRole("button", { name: "View options" }).click();
   const fov = pane.getByLabel("Field of view");
   await expect(fov).toHaveValue("50");
   await fov.fill("145");

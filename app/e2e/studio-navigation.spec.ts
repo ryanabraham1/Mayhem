@@ -37,6 +37,33 @@ async function desktopStudio(page: Page, errors: string[]) {
   return state;
 }
 
+test("timeline: dragging inside the zoomed range scrubs the cursor, and dragging its edge resizes the range", async ({ page }) => {
+  const errors: string[] = [];
+  await openStudio(page, errors);
+  const strip = page.getByLabel(/^Log timeline/);
+  await zoomTo(page, "Robot enabled");
+  await expect(page.getByLabel("Log timeline, showing 3.00s to 29.00s")).toBeVisible();
+  const box = (await strip.boundingBox())!;
+  const at = (s: number) => box.x + (s / 30) * box.width;
+  const y = box.y + box.height / 2;
+  // Inside the range: the cursor follows the drag, the range stays.
+  await page.mouse.move(at(10), y);
+  await page.mouse.down();
+  await page.mouse.move(at(15), y, { steps: 6 });
+  await expect(cursor(page)).toContainText(/1[45]\.\d\ds/);
+  await page.mouse.move(at(20), y, { steps: 6 });
+  await page.mouse.up();
+  await expect(cursor(page)).toContainText(/(19|20)\.\d\ds/);
+  await expect(page.getByLabel("Log timeline, showing 3.00s to 29.00s")).toBeVisible();
+  // The range's right edge: dragged in, the range narrows.
+  await page.mouse.move(at(29), y);
+  await page.mouse.down();
+  await page.mouse.move(at(24), y, { steps: 6 });
+  await page.mouse.up();
+  await expect(page.getByLabel(/^Log timeline, showing 3\.00s to 2[34]\.\d\ds$/)).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 test("timeline: zoom to enabled, select and zoom, scroll to zoom, loop playback, and the shortcuts help", async ({ page }) => {
   const errors: string[] = [];
   await openStudio(page, errors);
