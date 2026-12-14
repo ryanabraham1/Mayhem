@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 // Exercise the real worker/parser with a deterministic WPILOG, never mocked worker results.
 // @ts-expect-error JavaScript fixture generator has no declaration file.
 import { demoLog } from "../../scripts/make-demo-log.mjs";
+import { matchLog } from "../tests/matchLog.ts";
 
 test.beforeEach(async ({ page }) => {
   page.on("pageerror", error => { throw error; });
@@ -68,6 +69,20 @@ test("imports WPILOG through its worker, persists it and replays it", async ({ p
   await expect(saved).toBeVisible();
   await saved.click();
   await expect(page.getByRole("button", { name: "Play log playback" })).toBeVisible();
+});
+
+test("analyzes a full match log far over the 2 million sample budget, thinned, with its sag and spike", async ({ page }) => {
+  // 152 s, 481 signals at 50 Hz: about 4M samples, the size of a real match (the team site used to refuse it).
+  test.setTimeout(120_000);
+  await page.getByRole("button", { name: "Logs", exact: true }).click();
+  await page.getByLabel("Import recording").first().setInputFiles({ name: "match.wpilog", mimeType: "application/octet-stream", buffer: Buffer.from(matchLog(152, 481).buffer) });
+  await expect(page.getByText("Min battery 6.80 V · peak draw 180 A")).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText(/^152\.0 s · \d+ signals/)).toBeVisible();
+  await expect(page.getByText(/sample limit|No partial analysis/)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^100\.0–100\.0 s Lowest 6\.80 V at 180 A/ })).toBeVisible();
+  await expect(page.getByText(/^Large recording: repeated values were collapsed and \d+ high-rate signals were thinned/)).toBeVisible();
+  await page.getByRole("button", { name: "Power", exact: true }).click();
+  await expect(page.getByText("Biggest current draws")).toBeVisible();
 });
 
 test("plays a recording: the clock, graph and robot move together, and it stops at the end", async ({ page }) => {
