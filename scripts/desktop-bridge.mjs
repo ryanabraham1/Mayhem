@@ -117,6 +117,8 @@ export function fakeOwletWPILog() {
 
 /** The 3D models the real AdvantageScopeAssets release (default-assets-v2) offers, as assets3d.rs lists them. */
 const ASCOPE_OFFERS = [
+  { name: "Field3d_2022FRCFieldV1", size: 2412345 },
+  { name: "Field3d_20262027FTCFieldV1", size: 1534567 },
   { name: "Field3d_2025FRCFieldAndyMarkV3", size: 3789831 },
   { name: "Field3d_2025FRCFieldWeldedV3", size: 3787054 },
   { name: "Field3d_2026FRCFieldV2", size: 4872257 },
@@ -178,7 +180,9 @@ export function writeFakeAscopeAsset(dir, name) {
     writeFileSync(
       join(folder, "config.json"),
       JSON.stringify({
-        name: `${name.match(/\d{4}/)?.[0] ?? ""} Field (test)`,
+        name: `${name.match(/\d{4}/)?.[0] ?? ""} ${/FTC/.test(name) ? "FTC " : ""}Field (test)`,
+        // AdvantageScope's convention per field: the robot's alliance wall in 2022, FTC's rotated centre, the blue wall since 2023.
+        coordinateSystem: /2022/.test(name) ? "wall-alliance" : /FTC/.test(name) ? "center-rotated" : "wall-blue",
         rotations: [{ axis: "x", degrees: 90 }],
         widthInches: 651.22,
         heightInches: 317.677,

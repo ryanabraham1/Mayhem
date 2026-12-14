@@ -5,6 +5,8 @@ import { readFileSync } from "node:fs";
 const port = Number(process.env.MAYHEM_E2E_PORT ?? 4173);
 const storage = JSON.parse(readFileSync(new URL("./e2e/details-open.json", import.meta.url), "utf8"));
 for (const o of storage.origins) o.origin = `http://127.0.0.1:${port}`;
+/** Specs whose tests draw 3D views (Studio's 3D field, the live sim's and the project robot's 3D view, web Studio's). */
+const WEBGL_SPECS = /\/(studio-field3d|studio-field3d-objects|studio-field-settings|live-sim|project-robot|studio-web|replay-frames)\.spec\.ts$/;
 
 export default defineConfig({
   testDir: "./e2e",
@@ -24,6 +26,12 @@ export default defineConfig({
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
   },
+  // Without a GPU (CI) Chromium draws WebGL on the CPU, so two 3D views drawn at once starve each other and
+  // neither loads its field in time. The specs that draw 3D views take turns; everything else runs beside them.
+  projects: [
+    { name: "3d", testMatch: WEBGL_SPECS, workers: 1 },
+    { name: "app", testIgnore: WEBGL_SPECS },
+  ],
   webServer: {
     command: `npm run preview -- --host 127.0.0.1 --port ${port} --strictPort`,
     url: `http://127.0.0.1:${port}`,

@@ -218,10 +218,18 @@ test("without the desktop app or a shipped field the 3D field is the simple one,
   await pane.getByRole("button", { name: "Driver station" }).click();
   await expect(pane.getByRole("button", { name: "Driver station" })).toHaveAttribute("aria-pressed", "true");
   await pane.getByLabel("Driver station").selectOption({ label: "Blue 2" });
-  // AdvantageScope's "Set FOV": a wider lens, kept with the pane.
-  await expect(pane.getByLabel("Field of view")).toHaveValue("50");
-  await pane.getByLabel("Field of view").selectOption({ label: "90° view" });
-  await expect(pane.getByLabel("Field of view")).toHaveValue("90");
+  // AdvantageScope's "Set FOV": any whole number of degrees from 10 to 160, kept with the pane.
+  const fov = pane.getByLabel("Field of view");
+  await expect(fov).toHaveValue("50");
+  await fov.fill("145");
+  await fov.press("Enter");
+  // Out of range: refused, the lens stays.
+  await fov.fill("200");
+  await fov.press("Enter");
+  await expect(fov).toHaveValue("145");
+  await fov.fill("90");
+  await fov.press("Enter");
+  await expect(fov).toHaveValue("90");
   // Every camera mode is in the pane's menu too.
   await page.getByRole("button", { name: /3D field options$/ }).click();
   await page.getByRole("menuitemcheckbox", { name: "Camera: robot", exact: true }).click();

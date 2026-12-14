@@ -16,7 +16,11 @@ import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 import { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeometry.js";
 import type { Pane, PaneSignal } from "../core/layout.ts";
-import { CAMERAS, cameraOf, fovOf, FOV_CHOICES, type CameraMode } from "./cameraModes.ts";
+import { CAMERAS, cameraOf, fovOf, FOV_CHOICES, FOV_MAX, FOV_MIN, type CameraMode } from "./cameraModes.ts";
+import { fieldSystemOf, frameOf, systemFor, toBlue, toBlue3, type CoordinateSystem } from "./coordinates.ts";
+import { useRenderMode } from "./renderMode.ts";
+import { usePrefs } from "../prefs";
+import { BUILTIN_FIELDS, DEFAULT_STATIONS, STANDARD_LENGTH, STANDARD_WIDTH, axesField, evergreenField, isBuiltinField, type BuiltinField } from "../../three/builtinFields.ts";
 import type { LogData } from "../core/source.ts";
 import { matchPeriods, type Period } from "../core/match.ts";
 import { moduleStates, poses3, type Pose3 } from "../core/geometry.ts";
@@ -81,6 +85,8 @@ const fixedOf = (pane: Pane) => Math.max(0, Number(pane.options?.fixedCamera ?? 
 const BOX = "box";
 const modelOf = (sig: PaneSignal) => (typeof sig.options?.model === "string" && sig.options.model ? sig.options.model : undefined);
 /** A game piece source's own piece: one of the field model's `gamePieces` by name (else the season's). */
+/** The 3D field a pane shows (AdvantageScope's field picker): "" the season's, a built-in one, or a Field3d_ asset's folder name. */
+export const fieldChoiceOf = (pane: Pane) => (typeof pane.options?.field3d === "string" ? pane.options.field3d : "");
 const pieceOf = (sig: PaneSignal) => (typeof sig.options?.gamePiece === "string" && sig.options.gamePiece ? sig.options.gamePiece : undefined);
 
 /** Changes whenever light/dark or the accent changes. */
@@ -95,6 +101,57 @@ function useThemeKey() {
 }
 
 const MB = (bytes: number) => `${(bytes / 1e6).toFixed(bytes < 1e7 ? 1 : 0)} MB`;
+
+/** "Field3d_2025FRCFieldAndyMarkV3" as "2025 FRC Field Andy Mark V3". */
+export const fieldLabel = (folder: string) =>
+  folder
+    .replace(/^Field3d_/, "")
+    .replace(/^(\d{4})(\d{4})/, "$1-$2")
+    .replace(/(\d)([A-Z])/g, "$1 $2")
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2");
+
+/** AdvantageScope's "Set FOV…": any whole number of degrees from 10 to 160, with the usual ones to pick from. */
+function FovInput({ value, set }: { value: number; set: (fov: number) => void }) {
+  const [draft, setDraft] = useState(String(value));
+  useEffect(() => setDraft(String(value)), [value]);
+  const valid = (text: string) => {
+    const v = Number(text);
+    return text.trim() !== "" && Number.isInteger(v) && v >= FOV_MIN && v <= FOV_MAX ? v : undefined;
+  };
+  const commit = (text: string) => {
+    const v = valid(text);
+    if (v === undefined) setDraft(String(value));
+    else set(v);
+  };
+  return (
+    <label className="st-three-robot st-three-fov" title={`The camera's vertical field of view, ${FOV_MIN}° to ${FOV_MAX}°`}>
+      <input
+        type="number"
+        aria-label="Field of view"
+        min={FOV_MIN}
+        max={FOV_MAX}
+        step={1}
+        list="st-three-fovs"
+        value={draft}
+        aria-invalid={valid(draft) === undefined || undefined}
+        onChange={(e) => {
+          setDraft(e.target.value);
+          const v = valid(e.target.value);
+          if (v !== undefined) set(v);
+        }}
+        onBlur={(e) => commit(e.target.value)}
+        onKeyDown={(e) => e.key === "Enter" && commit(e.currentTarget.value)}
+      />
+      <span aria-hidden>° view</span>
+      <datalist id="st-three-fovs">
+        {FOV_CHOICES.map((f) => (
+          <option key={f} value={f} />
+        ))}
+      </datalist>
+    </label>
+  );
+}
 
 const isDark = (theme: Theme) => {
   const hsl = { h: 0, s: 0, l: 0 };
@@ -288,8 +345,10 @@ interface Info {
   loading: boolean;
   /** The real field model is shown (its name), or the simple one (undefined). */
   field?: string;
-  /** The season's field can be downloaded. */
+  /** The pane's field (the season's, or the one picked) can be downloaded. */
   offer?: Downloadable;
+  /** 3D field models on this computer: what the field picker offers besides downloads. */
+  fields: Asset[];
   /** Why the download is not offered (offline, web build). */
   why?: string;
   /** The app's own field model coming over the network (the web Studio): bytes so far and in all. */
@@ -402,12 +461,16 @@ export default function Field3D({ pane }: { pane: Pane }) {
   const station = stationOf(pane);
   const fixedIndex = fixedOf(pane);
   const robotChoice = pane.options?.robot as string | undefined;
+  const fieldChoice = fieldChoiceOf(pane);
+  // AdvantageScope's rendering preferences: a new mode or antialiasing builds the renderer again.
+  const { mode: renderMode } = useRenderMode();
+  const antialias = usePrefs((p) => p.antialias);
   const log = useStudio((s) => s.log);
   const themeKey = useThemeKey();
   const [version, setVersion] = useState(0);
   /** Kept across rebuilds of the view (a finished field download redraws it): pointer over it, its focus, keys held down. */
   const flyKeys = useRef({ hovering: false, focused: false, held: new Set<string>() });
-  const [info, setInfo] = useState<Info>({ loading: true, robots: [], cameras: [], pieces: [] });
+  const [info, setInfo] = useState<Info>({ loading: true, robots: [], cameras: [], pieces: [], fields: [] });
   const [progress, setProgress] = useState<{ received?: number; total?: number; error?: string } | undefined>();
   const [setup, setSetup] = useState(false);
   const [hideNote, setHideNote] = useState(false);
@@ -419,12 +482,19 @@ export default function Field3D({ pane }: { pane: Pane }) {
 
   useEffect(() => {
     let disposed = false;
-    setInfo({ loading: true, robots: [], cameras: [], pieces: [] });
+    setInfo({ loading: true, robots: [], cameras: [], pieces: [], fields: [] });
     const el = host.current!;
     let theme = readTheme(el);
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-    renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+    const cinematic = renderMode === "cinematic";
+    const lowPower = renderMode === "low-power";
+    const renderer = new THREE.WebGLRenderer({ antialias, alpha: true, powerPreference: cinematic ? "high-performance" : lowPower ? "low-power" : "default" });
+    // Low power: three quarters of the resolution (AdvantageScope's), and at most 30 frames a second (schedule()).
+    renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1) * (lowPower ? 0.75 : 1));
     renderer.toneMapping = THREE.NeutralToneMapping;
+    renderer.shadowMap.enabled = cinematic;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.domElement.dataset.render = renderMode;
+    renderer.domElement.dataset.antialias = String(antialias);
     renderer.domElement.setAttribute("aria-label", "3D field view. Drag to turn, right-drag to move, scroll to zoom, W A S D to fly, Q and E down and up, I J K L to look around, Shift to go faster.");
     renderer.domElement.setAttribute("role", "img");
     // Focusable, so the keys fly the camera while the view has focus (a click gives it focus).
@@ -435,12 +505,39 @@ export default function Field3D({ pane }: { pane: Pane }) {
     const pmrem = new THREE.PMREMGenerator(renderer);
     scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     scene.environmentIntensity = 0.35;
-    scene.add(new THREE.HemisphereLight(0xffffff, 0x3c3f4a, 1.9));
-    const sun = new THREE.DirectionalLight(0xffffff, 1.35);
-    sun.position.set(3, -5, 12);
-    const fill = new THREE.DirectionalLight(0xdfe6ff, 0.45);
-    fill.position.set(-6, 5, 8);
-    scene.add(sun, fill);
+    // Cinematic: AdvantageScope's dim sky, three shadow-casting spot lights over the field and a red and a
+    // blue glow over each alliance's half. The others: an even sky with a sun and a fill light.
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x3c3f4a, cinematic ? 0.5 : 1.9));
+    // The rig sits at the field centre in AdvantageScope's frame (x toward the blue wall), as its lights are given.
+    const rig = new THREE.Group();
+    rig.rotation.z = Math.PI;
+    scene.add(rig);
+    if (cinematic) {
+      for (const [x, y, z, tx, ty, tz] of [
+        [0, 1, 8, 0, -2, 0],
+        [6, -3, 8, 6, 2, 0],
+        [-6, -3, 8, -6, 2, 0],
+      ]) {
+        const spot = new THREE.SpotLight(0xffffff, 150, 0, (50 * Math.PI) / 180, 0.2, 2);
+        spot.position.set(x, y, z);
+        spot.target.position.set(tx, ty, tz);
+        spot.castShadow = true;
+        spot.shadow.mapSize.set(2048, 2048);
+        spot.shadow.bias = -0.0001;
+        rig.add(spot, spot.target);
+      }
+      const redGlow = new THREE.PointLight(0xff0000, 60);
+      redGlow.position.set(-4.5, 0, 5);
+      const blueGlow = new THREE.PointLight(0x0000ff, 60);
+      blueGlow.position.set(4.5, 0, 5);
+      rig.add(redGlow, blueGlow);
+    } else {
+      const sun = new THREE.DirectionalLight(0xffffff, 1.35);
+      sun.position.set(3, -5, 12);
+      const fill = new THREE.DirectionalLight(0xdfe6ff, 0.45);
+      fill.position.set(-6, 5, 8);
+      scene.add(sun, fill);
+    }
 
     const camera = new THREE.PerspectiveCamera(fovOf(pane), 1, 0.05, 250);
     camera.up.set(0, 0, 1);
@@ -453,6 +550,9 @@ export default function Field3D({ pane }: { pane: Pane }) {
     controls.minDistance = 0.2;
 
     let size = { length: season.field.length, width: season.field.width };
+    rig.position.set(size.length / 2, size.width / 2, 0);
+    // The convention the field's own poses use (AdvantageScope's "automatic"): the season's until a model says.
+    let fieldSystem: CoordinateSystem = fieldSystemOf({}, String(season.year));
     // Until the person moves the camera, the field view keeps the whole field framed whatever the pane's shape.
     let framed = modeRef.current === "orbit";
     // The person has turned or moved the camera since the last preset.
@@ -463,8 +563,17 @@ export default function Field3D({ pane }: { pane: Pane }) {
     let wantFollow = modeRef.current === "follow";
     let shownStation = -2;
     let frame = 0;
+    let wait = 0;
+    let lastFrame = 0;
     const schedule = () => {
-      if (!frame && !disposed) frame = requestAnimationFrame(render);
+      if (frame || wait || disposed) return;
+      const early = lowPower ? lastFrame + 1000 / 30 - performance.now() : 0;
+      if (early > 0)
+        wait = window.setTimeout(() => {
+          wait = 0;
+          schedule();
+        }, early);
+      else frame = requestAnimationFrame(render);
     };
     const go = (p: THREE.Vector3, t: THREE.Vector3, animate: boolean) => {
       if (!animate) {
@@ -733,6 +842,45 @@ export default function Field3D({ pane }: { pane: Pane }) {
       simple = simpleField(season, theme);
       fieldHolder.add(simple);
     };
+    // AdvantageScope's built-in fields, standard FRC size, its "center-red" convention. The Axes field shows
+    // the axes of the coordinate system in use, so it is built again when that changes.
+    let builtin: BuiltinField | undefined;
+    let axesSystem: CoordinateSystem | undefined;
+    let builtinField: THREE.Group | undefined;
+    const showBuiltin = (id: BuiltinField, system: CoordinateSystem) => {
+      if (simple) {
+        fieldHolder.remove(simple);
+        disposeOwned(simple);
+        simple = undefined;
+      }
+      if (builtinField) {
+        fieldHolder.remove(builtinField);
+        disposeOwned(builtinField);
+      }
+      const first = !builtin;
+      builtin = id;
+      axesSystem = system;
+      size = { length: STANDARD_LENGTH, width: STANDARD_WIDTH };
+      fieldSystem = "center-red";
+      rig.position.set(size.length / 2, size.width / 2, 0);
+      stations = DEFAULT_STATIONS.map(([x, y]) => [size.length / 2 - x, size.width / 2 - y]);
+      builtinField = new THREE.Group();
+      builtinField.position.set(size.length / 2, size.width / 2, 0);
+      builtinField.rotation.z = Math.PI;
+      builtinField.add(id === "axes" ? axesField(cinematic, system) : evergreenField(cinematic));
+      fieldHolder.add(builtinField);
+      if (first && !moved) setCamera(modeRef.current, false);
+      schedule();
+    };
+    // Cinematic: everything solid casts shadows and everything takes them (lines and see-through parts cast none).
+    const shade = (o: THREE.Object3D) => {
+      if (!(o instanceof THREE.Mesh) || o.userData.shaded) return;
+      o.userData.shaded = true;
+      if (o instanceof LineSegments2) return;
+      const clear = [o.material].flat().some((m: THREE.Material) => m.transparent);
+      o.castShadow = !clear && o.name !== "carpet";
+      o.receiveShadow = true;
+    };
 
     // Robots: the chosen CAD model, cloned per pose, or the box.
     let robotAssets: Asset[] = [];
@@ -877,6 +1025,7 @@ export default function Field3D({ pane }: { pane: Pane }) {
 
     const render = () => {
       frame = 0;
+      lastFrame = performance.now();
       const s = useStudio.getState();
       const p = paneRef.current;
       const robotBox = robotSizeFor(p.options).size.join("x");
@@ -900,7 +1049,14 @@ export default function Field3D({ pane }: { pane: Pane }) {
       const typed = p.signals.filter((sig) => !sig.hidden).map((sig) => ({ sig, type: typeFn(sig), opts: objectOptions(p, sig) }));
       const parentOf = parents(p, typeFn);
       const kidsOf = (sig: PaneSignal, type: FieldType) => typed.filter((c) => c.type === type && parentOf.get(c.sig) === sig);
-      const posesOf = (sig: PaneSignal) => (log ? poses3(log.valueAt(sig.id, time)) : []);
+      // Field-relative poses are read in the coordinate system (AdvantageScope's preference, the pane's own
+      // origin, or the field's convention) and drawn in the blue-wall frame; robot-relative ones (components) as logged.
+      const system = systemFor(p, usePrefs.getState().coordinateSystem, fieldSystem);
+      const frameAt = (t: number) => frameOf(system, !!log && redAt(log, t), size.length, size.width);
+      const here = frameAt(time);
+      if (builtin === "axes" && system !== axesSystem) showBuiltin("axes", system);
+      const loggedPoses = (sig: PaneSignal) => (log ? poses3(log.valueAt(sig.id, time)) : []);
+      const posesOf = (sig: PaneSignal) => loggedPoses(sig).map((q) => toBlue3(q, here));
       const colorOf = (sig: PaneSignal) => sig.color ?? theme.accent;
       let lead: Pose3 | undefined;
       let leadTemplate: Template | undefined;
@@ -916,12 +1072,13 @@ export default function Field3D({ pane }: { pane: Pane }) {
             // A new model (or the CAD arriving) builds the source's robots again.
             const robotKey = `${key}|${template ? asset!.name : BOX}`;
             seen.add(robotKey);
-            let poses = posesOf(sig);
-            // Rotation overrides: the heading (or whole rotation) of every pose.
+            let poses = loggedPoses(sig);
+            // Rotation overrides: the heading (or whole rotation) of every pose, in the log's frame.
             for (const c of kidsOf(sig, "rotation")) {
               const q = overrideRotation(log.valueAt(c.sig.id, time), !!c.opts.degrees);
               if (q) poses = poses.map((x) => ({ ...x, q }));
             }
+            poses = poses.map((x) => toBlue3(x, here));
             let fade = 1;
             if (type === "ghost" && opts.fade) {
               const times = log.times(sig.id.split("#")[0]);
@@ -938,7 +1095,7 @@ export default function Field3D({ pane }: { pane: Pane }) {
               scene.add(r.obj);
               list.push(r);
             }
-            const parts = kidsOf(sig, "component").flatMap((c) => posesOf(c.sig));
+            const parts = kidsOf(sig, "component").flatMap((c) => loggedPoses(c.sig));
             list.forEach((r, i) => {
               r.obj.visible = i < poses.length;
               if (i >= poses.length) return;
@@ -1075,7 +1232,7 @@ export default function Field3D({ pane }: { pane: Pane }) {
             seen.add(key);
             const range = opts.range ?? "enabled";
             if (!logIds.has(log)) logIds.set(log, nextLogId++);
-            const heatKey = `${logIds.get(log)}|${range}|${range === "visible" ? s.range.join(",") : ""}|${size.length}|${size.width}`;
+            const heatKey = `${logIds.get(log)}|${range}|${range === "visible" ? s.range.join(",") : ""}|${size.length}|${size.width}|${system}`;
             const old = heat.get(key);
             if (old?.key === heatKey) continue;
             if (old) dropHeat(old);
@@ -1083,7 +1240,11 @@ export default function Field3D({ pane }: { pane: Pane }) {
             const periods = keysOf(log).periods;
             for (const t of timesBetween(log, sig.id.split("#")[0], -Infinity, Infinity, 20000)) {
               if (!inRange(range, periods, t, s.range)) continue;
-              for (const q of poses3(log.valueAt(sig.id, t))) if (Number.isFinite(q.x) && Number.isFinite(q.y)) pts.push(q.x, q.y);
+              const at = system === "wall-alliance" ? frameAt(t) : here;
+              for (const q of poses3(log.valueAt(sig.id, t))) {
+                const b = toBlue({ ...q, rot: 0 }, at);
+                if (Number.isFinite(b.x) && Number.isFinite(b.y)) pts.push(b.x, b.y);
+              }
             }
             const texture = new THREE.CanvasTexture(heatmapCanvas(pts, size.length, size.width));
             // Canvas row 0 is the field's y = 0 edge.
@@ -1196,6 +1357,7 @@ export default function Field3D({ pane }: { pane: Pane }) {
           ghostMaterials.delete(key);
         }
 
+      if (cinematic) scene.traverse(shade);
       // The robot camera looks out of the lead robot's model (else the pane's).
       const cameraTemplate = leadTemplate ?? templateOf(pickRobot(p.options?.robot?.toString()));
       report(cameraTemplate);
@@ -1305,7 +1467,9 @@ export default function Field3D({ pane }: { pane: Pane }) {
     const unsubscribe = useStudio.subscribe((s, prev) => {
       if (viewTime(s) !== viewTime(prev) || s.log !== prev.log || s.workspace !== prev.workspace || s.range !== prev.range) schedule();
     });
-    showSimple();
+    const unsubscribePrefs = usePrefs.subscribe((s, prev) => s.coordinateSystem !== prev.coordinateSystem && schedule());
+    if (isBuiltinField(fieldChoice)) showBuiltin(fieldChoice, systemFor(pane, usePrefs.getState().coordinateSystem, "center-red"));
+    else showSimple();
     resize();
     setCamera(modeRef.current, false);
     // Back where the person left it, if they moved the field camera before.
@@ -1331,10 +1495,16 @@ export default function Field3D({ pane }: { pane: Pane }) {
       }
       if (disposed) return;
       robotAssets = list.filter((a) => a.kind === "robot").sort((a, b) => Number(!!b.user) - Number(!!a.user));
-      setInfo((i) => ({ ...i, robots: robotAssets }));
+      const fields = list.filter((a) => a.kind === "field");
+      setInfo((i) => ({ ...i, robots: robotAssets, fields }));
       schedule();
-      const field = seasonField(list, season);
       let failed: string | undefined;
+      if (builtin) {
+        setInfo((i) => ({ ...i, loading: false, field: BUILTIN_FIELDS.find((f) => f.id === builtin)?.name }));
+        return;
+      }
+      // The picked field, else the season's.
+      const field = fieldChoice ? fields.find((a) => a.name === fieldChoice) : seasonField(list, season);
       if (field) {
         // The app's own field comes over the network on the web: say how far along it is.
         const stopFetching = onModelLoad((d) => {
@@ -1360,6 +1530,8 @@ export default function Field3D({ pane }: { pane: Pane }) {
           }
           fieldHolder.add(holder);
           size = real.size;
+          fieldSystem = fieldSystemOf(real.config, field.name);
+          rig.position.set(size.length / 2, size.width / 2, 0);
           stations = (real.config.driverStations ?? []).map(([x, y]) => [real.offset.x - x, real.offset.y - y]);
           staged = stagedPieces(real.root, real.config);
           if (!moved) setCamera(modeRef.current, false);
@@ -1381,7 +1553,8 @@ export default function Field3D({ pane }: { pane: Pane }) {
       }
       setInfo((i) => ({ ...i, fetching: undefined }));
       try {
-        const offered = (await downloadables()).filter((d) => season.advantageScopeField.test(d.name));
+        const all = await downloadables();
+        const offered = fieldChoice ? all.filter((d) => d.name === fieldChoice) : all.filter((d) => season.advantageScopeField.test(d.name));
         // 2025 had two field builds; the welded one is the common one.
         const offer = offered.find((d) => !/AndyMark/.test(d.name)) ?? offered[0];
         if (disposed) return;
@@ -1411,6 +1584,7 @@ export default function Field3D({ pane }: { pane: Pane }) {
       disposed = true;
       handle.current = undefined;
       cancelAnimationFrame(frame);
+      clearTimeout(wait);
       ro.disconnect();
       // A rebuild (or closing) must not lose where the camera was just left, nor the view's focus.
       if (saveTimer) {
@@ -1424,6 +1598,7 @@ export default function Field3D({ pane }: { pane: Pane }) {
       window.removeEventListener("keyup", keyUp, true);
       window.removeEventListener("blur", keyClear);
       unsubscribe();
+      unsubscribePrefs();
       controls.dispose();
       clearRobots();
       for (const inst of instances.values()) inst.drop();
@@ -1443,7 +1618,7 @@ export default function Field3D({ pane }: { pane: Pane }) {
       renderer.forceContextLoss();
       renderer.domElement.remove();
     };
-  }, [season.year, version, repo]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [season.year, version, repo, fieldChoice, renderMode, antialias]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (themeKey) handle.current?.retheme();
@@ -1472,6 +1647,18 @@ export default function Field3D({ pane }: { pane: Pane }) {
     });
   }, [offer]);
 
+  // AdvantageScope's field list: every 3D field on this computer and every one its asset release offers.
+  const [offers, setOffers] = useState<Downloadable[]>([]);
+  useEffect(() => {
+    if (desktop) downloadables().then(setOffers, () => undefined);
+  }, []);
+  const fieldList = [
+    ...info.fields.map((f) => ({ name: f.name, label: parseConfig(f).name ?? fieldLabel(f.name) })),
+    ...offers.filter((d) => /^Field3d_/.test(d.name) && !info.fields.some((f) => f.name === d.name)).map((d) => ({ name: d.name, label: `${fieldLabel(d.name)} (download ${MB(d.size)})` })),
+  ];
+  if (fieldChoice && !isBuiltinField(fieldChoice) && !fieldList.some((f) => f.name === fieldChoice)) fieldList.push({ name: fieldChoice, label: fieldLabel(fieldChoice) });
+  // The field being fetched: the season's, or the one picked from the asset release.
+  const fieldName = fieldChoice && !isBuiltinField(fieldChoice) ? fieldLabel(fieldChoice) : `the real ${season.year} field`;
   const setOption = (patch: Record<string, string | number | boolean>) => useStudio.getState().updatePane(pane.id, (p) => ({ ...p, options: { ...p.options, ...patch } }));
   const busy = !!progress && !progress.error;
   const pct = progress?.received && progress.total ? Math.min(99, Math.round((progress.received / progress.total) * 100)) : undefined;
@@ -1547,16 +1734,21 @@ export default function Field3D({ pane }: { pane: Pane }) {
             </select>
           )}
           {(mode === "orbit" || mode === "follow" || mode === "ds") && (
-            <select className="st-three-robot" aria-label="Field of view" title="The camera's vertical field of view" value={fovOf(pane)} onChange={(e) => setOption({ fov: Number(e.target.value) })}>
-              {[...new Set([...FOV_CHOICES, fovOf(pane)])]
-                .sort((x, y) => x - y)
-                .map((f) => (
-                  <option key={f} value={f}>
-                    {f}° view
-                  </option>
-                ))}
-            </select>
+            <FovInput value={fovOf(pane)} set={(fov) => setOption({ fov })} />
           )}
+          <select className="st-three-robot" aria-label="Field model" title="The field the robots are drawn on" value={fieldChoice} onChange={(e) => setOption({ field3d: e.target.value })}>
+            <option value="">{season.year} field</option>
+            {BUILTIN_FIELDS.map((f) => (
+              <option key={f.id} value={f.id}>
+                {f.name}
+              </option>
+            ))}
+            {fieldList.map((f) => (
+              <option key={f.name} value={f.name}>
+                {f.label}
+              </option>
+            ))}
+          </select>
           {info.robots.length > 0 && (
             <select className="st-three-robot" aria-label="Robot model" value={robotChoice ?? ""} onChange={(e) => setOption({ robot: e.target.value })}>
               <option value="">{teamModel ? "Team robot" : "Simple robot"}</option>
@@ -1579,7 +1771,7 @@ export default function Field3D({ pane }: { pane: Pane }) {
         )}
         {fetching && (
           <div className="st-three-note is-quiet" role="status" aria-label="3D field download">
-            {pct !== undefined ? `Downloading the ${season.year} field… ${pct}%` : `Downloading the ${season.year} field…`}
+            {pct !== undefined ? `Downloading ${fieldName}… ${pct}%` : `Downloading ${fieldName}…`}
             <span className="st-three-progress" style={{ "--p": `${pct ?? 0}%` } as CSSProperties} data-indeterminate={pct === undefined || undefined} aria-hidden />
           </div>
         )}
@@ -1597,7 +1789,7 @@ export default function Field3D({ pane }: { pane: Pane }) {
               <p>
                 <strong>Simple field.</strong>{" "}
                 {info.offer
-                  ? `The real ${season.year} field could not be downloaded.`
+                  ? `${fieldName[0].toUpperCase()}${fieldName.slice(1)} could not be downloaded.`
                   : info.why === "web"
                     ? "The real field model downloads in the Mayhem desktop app."
                     : info.why === "none"

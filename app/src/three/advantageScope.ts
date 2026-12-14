@@ -40,6 +40,8 @@ export interface AssetConfig {
   position?: [number, number, number];
   widthInches?: number;
   heightInches?: number;
+  /** Field: where its logs put (0, 0) (AdvantageScope's field config; "wall-blue" from 2023, "wall-alliance" in 2022). */
+  coordinateSystem?: string;
   /** Field: [x, y] of each driver station from the field centre, blue 1-3 then red 1-3 (or red first). */
   driverStations?: [number, number][];
   gamePieces?: { name?: string; rotations?: { axis: string; degrees: number }[]; position?: [number, number, number]; stagedObjects?: string[] }[];
@@ -261,6 +263,10 @@ export function matte(root: THREE.Object3D, field: boolean, hide?: RegExp) {
   root.traverse((o) => {
     if (hide && hide.test(o.name)) o.visible = false;
     if (!(o instanceof THREE.Mesh)) return;
+    // glTF lets a mesh leave out its normals (GLTFLoader then shades it flat), but shadows are sampled
+    // along the vertex normals: without them nothing shows a shadow in cinematic mode.
+    const geometry = o.geometry as THREE.BufferGeometry;
+    if (!geometry.attributes.normal && geometry.attributes.position) geometry.computeVertexNormals();
     for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
       if (matted.has(m) || !(m instanceof THREE.MeshStandardMaterial)) continue;
       matted.add(m);
@@ -340,11 +346,11 @@ export async function pieceModel(field: Asset | undefined, name: RegExp | string
     try {
       const scene = await model(`${field.dir}/${file}`);
       scene.updateMatrixWorld(true);
+      matte(scene, false);
       const parts: PieceShape["parts"] = [];
       scene.traverse((o) => {
         if (o instanceof THREE.Mesh) parts.push({ geometry: (o.geometry as THREE.BufferGeometry).clone().applyMatrix4(o.matrixWorld), material: o.material as THREE.Material });
       });
-      matte(scene, false);
       const base = new THREE.Matrix4().compose(new THREE.Vector3(...(piece.position ?? [0, 0, 0])), rotations(piece.rotations), new THREE.Vector3(1, 1, 1));
       if (parts.length) return { parts, base };
     } catch {

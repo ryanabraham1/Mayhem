@@ -6,7 +6,7 @@ import { addUrl } from "./actions";
 import { addLibraryLog } from "./LogTools";
 import { DEFAULT_EXPORT, type ExportFormat, type ExportOptions, type SamplingMode } from "./core/export.ts";
 import { exportName, openExportDialog, rangeFor, runExport, type RangeChoice } from "./ExportDialog";
-import { DISCARD_CHOICES, usePrefs, type LiveMode, type TimestampMode } from "./prefs";
+import { COORDINATE_CHOICES, DISCARD_CHOICES, RENDER_CHOICES, usePrefs, type LiveMode, type TimestampMode } from "./prefs";
 import { latestValue, sendTuned, tunable, tunedText, tuner, useTuning } from "./EntryExtras";
 import { setTimestampMode } from "./TimeReadout";
 
@@ -93,12 +93,16 @@ export function moreStudioCommands(host: StudioHost): Command[] {
     {
       name: "studio.preferences",
       description:
-        "Reads or sets Studio preferences. timestamps: zero (seconds from the start of the data; default) or original (the log's own clock). liveMode: logging (record every topic, default) or lowBandwidth (only fields shown in a view or the sidebar's tuning, as AdvantageScope's default). discardMinutes: minutes of live data kept (number, or null to keep all; default 20).",
+        "Reads or sets Studio preferences. timestamps: zero (seconds from the start of the data; default) or original (the log's own clock). liveMode: logging (record every topic, default) or lowBandwidth (only fields shown in a view or the sidebar's tuning, as AdvantageScope's default). discardMinutes: minutes of live data kept (number, or null to keep all; default 20). coordinateSystem: how every 2D and 3D field reads poses (automatic, wall-blue, wall-alliance, center-red, center-rotated; AdvantageScope's preference). render3d: the 3D field's rendering (cinematic, standard, low-power); render3dBattery: the same on battery (\"\" for the same as plugged in). antialias: 3D antialiasing.",
       params: {
         timestamps: { type: "string", description: "Timestamp display", enum: ["zero", "original"] },
         liveMode: { type: "string", description: "Live subscription", enum: ["logging", "lowBandwidth"] },
         discardMinutes: { type: "number", description: "Minutes of live data kept; omit with keepAll" },
         keepAll: { type: "boolean", description: "Keep all live data (no discarding)" },
+        coordinateSystem: { type: "string", description: "Field coordinate system", enum: COORDINATE_CHOICES.map((c) => c.id) },
+        render3d: { type: "string", description: "3D rendering mode", enum: RENDER_CHOICES.map((c) => c.id) },
+        render3dBattery: { type: "string", description: "3D rendering mode on battery", enum: ["", ...RENDER_CHOICES.map((c) => c.id)] },
+        antialias: { type: "boolean", description: "3D antialiasing" },
       },
       run: (a) => {
         const p = usePrefs.getState();
@@ -107,11 +111,21 @@ export function moreStudioCommands(host: StudioHost): Command[] {
         if (a.liveMode === "logging" || a.liveMode === "lowBandwidth") next.liveMode = a.liveMode as LiveMode;
         if (a.keepAll === true) next.discardMinutes = null;
         else if (typeof a.discardMinutes === "number" && a.discardMinutes > 0) next.discardMinutes = a.discardMinutes;
+        const coordinate = COORDINATE_CHOICES.find((c) => c.id === a.coordinateSystem);
+        if (coordinate) next.coordinateSystem = coordinate.id;
+        const render = RENDER_CHOICES.find((c) => c.id === a.render3d);
+        if (render) next.render3d = render.id;
+        if (a.render3dBattery === "") next.render3dBattery = "";
+        else {
+          const battery = RENDER_CHOICES.find((c) => c.id === a.render3dBattery);
+          if (battery) next.render3dBattery = battery.id;
+        }
+        if (typeof a.antialias === "boolean") next.antialias = a.antialias;
         if (next.timestamps) setTimestampMode(next.timestamps);
         delete next.timestamps;
         if (Object.keys(next).length) p.set(next);
-        const { timestamps, liveMode, discardMinutes } = usePrefs.getState();
-        return { timestamps, liveMode, discardMinutes, discardChoices: DISCARD_CHOICES };
+        const { timestamps, liveMode, discardMinutes, coordinateSystem, render3d, render3dBattery, antialias } = usePrefs.getState();
+        return { timestamps, liveMode, discardMinutes, discardChoices: DISCARD_CHOICES, coordinateSystem, render3d, render3dBattery, antialias };
       },
     },
     {
