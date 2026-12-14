@@ -1,3 +1,4 @@
+import { gzipSync } from "node:zlib";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -54,7 +55,8 @@ test.beforeAll(async () => {
       return json(200, { logs: [{ sha256: SHA, name: "qual-12.wpilog", size: LOG.length, created_at: "2026-03-14T18:00:00Z", device: { name: "Robot" } }], next: null });
     }
     if (url.pathname === `/api/robot-logs/${SHA}/file`) return signedIn ? json(200, { url: `/blob/${SHA}`, name: "qual-12.wpilog" }) : json(401, { error: "Sign in" });
-    if (url.pathname === `/blob/${SHA}` || url.pathname === "/files/match.wpilog") return res.writeHead(200, { "content-type": "application/octet-stream", "content-length": LOG.length }).end(LOG);
+    if (url.pathname === `/blob/${SHA}`) return res.writeHead(200, { "content-type": "application/octet-stream" }).end(gzipSync(LOG));
+    if (url.pathname === "/files/match.wpilog") return res.writeHead(200, { "content-type": "application/octet-stream", "content-length": LOG.length }).end(LOG);
     const shipped = url.pathname.match(/^\/(?:studio|plain)\/ascope\/(.+)$/);
     if (shipped) {
       fieldRequests.push(url.pathname);

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Command, Download, FilePlus2, FolderOpen, Keyboard, LayoutGrid, Lock, MoreHorizontal, PanelLeft, PanelRight, PictureInPicture2, Plus, Radio, Search, TriangleAlert, Unplug, X } from "lucide-react";
+import { Command, Download, FilePlus2, FolderOpen, Keyboard, LayoutGrid, Lock, MoreHorizontal, PanelLeft, PanelRight, PictureInPicture2, Plus, Radio, Search, Settings, TriangleAlert, Unplug, X } from "lucide-react";
 import { useStudio } from "./store";
 import { activeDashboard, PANE_KINDS, PANE_LABEL, PALETTE, parseWorkspace, type Dashboard } from "./core/layout.ts";
 import { EntryBrowser } from "./EntryBrowser";
@@ -216,6 +216,7 @@ function RobotSection({ defaultAddress, setRobot }: { defaultAddress?: string; s
   useEffect(() => {
     if (setRobot && defaultAddress !== undefined) setAddress(defaultAddress);
   }, [setRobot, defaultAddress]);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const insecure = typeof location !== "undefined" && location.protocol === "https:";
   const connect = () => {
     const a = address.trim() || defaultAddress || "sim";
@@ -242,6 +243,17 @@ function RobotSection({ defaultAddress, setRobot }: { defaultAddress?: string; s
       <div className="st-lib-head">
         <h2>Live robot</h2>
         {live && <span className={`st-live-dot is-${live.state}`} title={live.state} />}
+        {(!insecure || live) && (
+          <button
+            className={settingsOpen ? "st-icon-btn is-on" : "st-icon-btn"}
+            aria-label="Live data settings"
+            title="Live data settings"
+            aria-expanded={settingsOpen}
+            onClick={() => setSettingsOpen(!settingsOpen)}
+          >
+            <Settings size={15} />
+          </button>
+        )}
       </div>
       {live ? (
         <>
@@ -250,7 +262,6 @@ function RobotSection({ defaultAddress, setRobot }: { defaultAddress?: string; s
             {log && live.state === "connected" ? ` · ${log.entries.length.toLocaleString()} signals` : ""}
             {live.full ? ". The recording is full (1 GB), so new values aren't recorded: save it, then connect again to keep watching." : ""}
           </p>
-          <LiveOptions />
           <div className="st-lib-actions">
             <button className="st-btn st-btn-sm" onClick={() => useStudio.getState().disconnectLive()}>
               <Unplug size={13} /> Disconnect
@@ -271,14 +282,18 @@ function RobotSection({ defaultAddress, setRobot }: { defaultAddress?: string; s
           }}
         >
           <label className="st-search">
-            <input value={address} onChange={(e) => setAddress(e.target.value)} placeholder={defaultAddress ? defaultAddress : "Team number or address"} aria-label="Robot address" spellCheck={false} />
+            <input value={address} onChange={(e) => setAddress(e.target.value)} placeholder={defaultAddress ? defaultAddress : "Team number or address"} aria-label="Robot address" title="Enter a team number, an address, or sim for a local simulator" spellCheck={false} />
           </label>
           <button type="submit" className="st-btn st-btn-sm st-btn-primary">
             <Radio size={13} /> Connect
           </button>
-          <p className="st-lib-note">Team number, an address, or sim for a simulator on this computer.</p>
-          <LiveOptions />
         </form>
+      )}
+      {settingsOpen && (
+        <>
+          {!live && <p className="st-lib-note">Enter a team number, an address, or sim for a local simulator.</p>}
+          <LiveOptions />
+        </>
       )}
     </section>
   );

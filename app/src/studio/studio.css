@@ -124,7 +124,7 @@ kbd { font-family: var(--mx-mono); font-size: 10.5px; padding: 1px 5px; border-r
 /* Graph-like views */
 .st-graph { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .st-graph-plot { position: relative; flex: 1; min-height: 0; }
-.st-chips { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 8px 4px; flex: none; max-height: 78px; /* three whole rows of 22px chips; more scroll */ overflow-y: auto; }
+.st-chips { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 8px 4px; flex: none; max-height: min(78px, max(26px, 35%)); overflow-y: auto; }
 .st-chip { display: inline-flex; align-items: center; height: 22px; border-radius: 6px; background: var(--mx-surface-2); border: 1px solid var(--mx-line); font-size: 11.5px; max-width: 100%; }
 .st-chip.is-hidden { opacity: 0.5; }
 .st-chip.is-missing .st-chip-name { color: var(--mx-faint); text-decoration: line-through; text-decoration-color: var(--mx-faint); }
@@ -135,8 +135,8 @@ kbd { font-family: var(--mx-mono); font-size: 10.5px; padding: 1px 5px; border-r
 .st-chip-value { font-family: var(--mx-mono); font-size: 11px; color: var(--mx-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 180px; }
 .st-chip-eye { opacity: 0; color: var(--mx-faint); }
 .st-chip:hover .st-chip-eye { opacity: 1; }
-.st-chip-tag { font-size: 10.5px; color: var(--mx-faint); padding-right: 2px; }
-.st-chip-x { display: grid; place-items: center; width: 18px; height: 100%; border: 0; background: transparent; color: var(--mx-faint); border-radius: 0 6px 6px 0; }
+.st-chip-tag { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 10.5px; color: var(--mx-faint); padding-right: 2px; }
+.st-chip-x { flex: none; display: grid; place-items: center; width: 18px; height: 100%; border: 0; background: transparent; color: var(--mx-faint); border-radius: 0 6px 6px 0; }
 .st-chip-x:hover { color: var(--mx-bad); }
 .st-chips.is-compact .st-chip-name { max-width: 160px; }
 .st-selection-card { position: absolute; top: 8px; right: 60px; display: flex; flex-direction: column; gap: 3px; padding: 8px 10px; border-radius: 8px; background: var(--mx-surface); border: 1px solid var(--mx-line-strong); box-shadow: var(--mx-shadow-float); font-size: 11.5px; font-family: var(--mx-mono); pointer-events: none; max-width: 70%; }
@@ -255,7 +255,7 @@ kbd { font-family: var(--mx-mono); font-size: 10.5px; padding: 1px 5px; border-r
 .st-stats-table tbody tr:not(.st-stats-group):hover td { background: var(--mx-surface-2); }
 .st-stats-table td:first-child { color: var(--mx-muted); }
 .st-stats-scroll { flex: 0 1 auto; max-height: 58%; min-height: 90px; overflow: auto; border-top: 1px solid var(--mx-line); }
-.st-stats-options { flex-wrap: wrap; row-gap: 4px; }
+.st-table-bar, .st-stats-options { flex-wrap: wrap; row-gap: 4px; }
 .st-stats-hist { display: inline-flex; align-items: center; gap: 5px; }
 .st-app.st-app.st-app .st-stats-options .st-stats-hist input[type="number"] { width: 64px; font-family: var(--mx-mono); }
 .st-link-btn { border: 0; background: transparent; color: var(--mx-accent-ink); font-size: 12px; padding: 0 2px; cursor: pointer; }
@@ -390,40 +390,45 @@ kbd { font-family: var(--mx-mono); font-size: 10.5px; padding: 1px 5px; border-r
 .st-three-progress::after { content: ""; position: absolute; inset: 0 auto 0 0; width: var(--p); border-radius: inherit; background: var(--mx-accent); transition: width 0.2s; }
 .st-three-progress[data-indeterminate]::after { width: 35%; animation: st-three-busy 1.1s ease-in-out infinite; }
 @keyframes st-three-busy { from { left: -35%; } to { left: 100%; } }
-@media (max-width: 560px) { .st-three-seg button { padding: 0 6px; } }
+.st-three { container-type: inline-size; }
+@container (max-width: 560px) {
+  .st-three-seg { max-width: 100%; overflow-x: auto; }
+  .st-three-seg button { padding: 0 6px; }
+}
 
-/* 2D field: field picker, rotate, follow and reset beside the signal chips. */
-.st-field-bar { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0 6px; padding-right: 8px; flex: none; }
-.st-field-bar .st-chips { flex: 1 1 180px; min-width: 0; }
-.st-field-tools { display: flex; align-items: center; gap: 2px; flex: none; margin: -2px 0 4px auto; padding-left: 8px; }
-.st-field-tools .st-icon-btn { width: 26px; height: 26px; }
+/* Field controls follow the pane width, including in split dashboards and popouts. */
+.st-field2d { container-type: inline-size; }
+.st-field2d .st-graph-plot { background: var(--mx-surface-2); border-top: 1px solid var(--mx-line); }
+.st-field-bar { display: flex; align-items: flex-start; gap: 4px 6px; padding: 0 8px 4px; flex: none; max-height: clamp(30px, 40%, 90px); overflow: auto; }
+.st-field-bar:has(> .st-src-list:only-child:empty), .st-src-list:empty { display: none; }
+.st-field-tools { display: flex; align-items: center; gap: 2px; min-width: 0; flex: none; max-width: 100%; }
+.st-field-tools .st-icon-btn { width: 24px; height: 26px; }
 .st-field-tools .st-icon-btn.is-on { color: var(--mx-accent); background: var(--mx-accent-soft); }
-.st-app.st-app.st-app .st-field-tools select { height: 26px; width: auto; max-width: 160px; padding: 0 6px; border-radius: 6px; font-size: 12px; }
-.st-field-tools .st-field-reset { height: 26px; padding: 0 8px; font-size: 12px; }
+.st-app.st-app.st-app .st-field-tools select { field-sizing: content; min-width: 0; max-width: 160px; width: auto; height: 26px; padding: 0 4px; border-radius: 6px; font-size: 11.5px; text-overflow: ellipsis; }
 
 /* Joysticks: one card per controller, side by side when there is room. */
-.st-joys { position: relative; flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); grid-auto-rows: minmax(160px, 1fr); gap: 8px; padding: 0 8px 8px; overflow: auto; }
+.st-joys { position: relative; flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); grid-auto-rows: minmax(160px, 1fr); gap: 8px; padding: 0 8px 8px; overflow: auto; }
 .st-joy { position: relative; display: flex; flex-direction: column; min-height: 0; border: 1px solid var(--mx-line); border-radius: 10px; background: var(--mx-surface-2); overflow: hidden; }
 .st-joy-head { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 6px 0 10px; flex: none; font-size: 12px; }
 .st-joy-head strong { font-weight: 600; color: var(--mx-ink); }
 .st-app.st-app.st-app .st-joy-head select { margin-left: auto; height: 24px; width: auto; max-width: 180px; padding: 0 6px; border-radius: 6px; font-size: 12px; }
 .st-joy-plot { position: relative; flex: 1; min-height: 0; }
-/* 2D field sources: one compact row per source (color, name, "show as" picker, options), wrapping, children marked ↳. */
-.st-src-list { display: flex; flex-wrap: wrap; gap: 4px; flex: 1 1 260px; min-width: 0; max-height: 168px; overflow: auto; padding: 0 0 4px 2px; }
-.st-src { display: inline-flex; align-items: center; gap: 3px; height: 26px; padding: 0 2px 0 6px; border: 1px solid var(--mx-line); border-radius: 7px; background: var(--mx-surface); font-size: 12px; max-width: 100%; }
+/* 2D and 3D field sources: one compact row per source (color, name, "show as" picker, options), wrapping, children marked ↳. */
+.st-src-list { display: flex; flex-wrap: wrap; gap: 4px; flex: 1; min-width: 0; }
+.st-src { flex: none; display: inline-flex; align-items: center; gap: 2px; height: 26px; padding: 0 2px 0 5px; border: 1px solid var(--mx-line); border-radius: 7px; background: var(--mx-surface); font-size: 12px; max-width: 100%; }
 .st-src.is-hidden { opacity: 0.55; }
 .st-src.is-missing .st-src-name { text-decoration: line-through; color: var(--mx-faint); }
 .st-src-link { color: var(--mx-faint); font-size: 11px; margin-right: -1px; }
 .st-src-color { width: 12px; height: 12px; border-radius: 3px; border: 1px solid rgb(0 0 0 / 0.25); padding: 0; flex: none; cursor: pointer; }
-.st-src-name { max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--mx-ink); padding: 0 2px; }
-.st-app.st-app.st-app .st-src select { height: 20px; width: auto; padding: 0 2px 0 4px; border-radius: 5px; font-size: 11.5px; color: var(--mx-muted); background: var(--mx-surface-2); border: 0; }
+.st-src-name { font-size: 11.5px; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--mx-ink); padding: 0 1px; }
+.st-app.st-app.st-app .st-src select { flex: none; field-sizing: content; min-width: 0; max-width: 50%; text-overflow: ellipsis; height: 20px; width: auto; padding: 0 2px 0 4px; border-radius: 5px; font-size: 11.5px; color: var(--mx-muted); background: var(--mx-surface-2); border: 0; }
 .st-src .st-icon-btn { width: 20px; height: 20px; border-radius: 5px; }
-/* A narrow 2D field pane: tools on top, sources in one row that scrolls sideways, so the field keeps its room. */
-.st-field2d { container-type: inline-size; }
-.st-field2d .st-field-bar { max-height: 40%; overflow-y: auto; }
-@container (max-width: 640px) {
-  .st-field2d .st-field-bar { flex-direction: column; flex-wrap: nowrap; align-items: stretch; padding-right: 4px; }
-  .st-field2d .st-field-tools { order: -1; margin: 0 0 4px auto; }
-  .st-field2d .st-src-list { flex: none; flex-wrap: nowrap; overflow-x: auto; max-height: none; padding-bottom: 6px; }
-  .st-field2d .st-src { flex: none; }
+@container (max-width: 520px) {
+  .st-field2d .st-src-list { flex-wrap: nowrap; overflow-x: auto; }
+  .st-field2d .st-field-tools { max-width: 48%; }
+}
+@container (max-width: 379px) {
+  .st-field2d .st-field-bar { flex-direction: column; align-items: stretch; }
+  .st-field2d .st-field-tools { max-width: 100%; }
+  .st-field2d .st-src-list { flex: none; }
 }

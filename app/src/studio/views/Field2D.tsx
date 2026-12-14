@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import { Crosshair, Eye, EyeOff, MoreHorizontal, RotateCw } from "lucide-react";
+import { Crosshair, Eye, EyeOff, Maximize, MoreHorizontal, RotateCw } from "lucide-react";
 import { PALETTE, type Pane, type PaneSignal } from "../core/layout.ts";
 import type { LogData } from "../core/source.ts";
 import { matchPeriods, type Period } from "../core/match.ts";
@@ -496,9 +496,8 @@ export function Field2D({ pane }: { pane: Pane }) {
   return (
     <div className="st-graph st-field2d">
       <div className="st-field-bar">
-        <FieldSources pane={pane} />
         <div className="st-field-tools">
-          <select aria-label="Field image" title="Field" value={field.id} onChange={(e) => set(fieldChoice(e.target.value))}>
+          <select aria-label="Field image" title={field.name} value={field.id} onChange={(e) => set(fieldChoice(e.target.value))}>
             {FIELD_IMAGES.map((f) => (
               <option key={f.id} value={f.id}>
                 {f.name}
@@ -528,11 +527,12 @@ export function Field2D({ pane }: { pane: Pane }) {
             </button>
           )}
           {zoomed && !follow && (
-            <button className="st-btn st-field-reset" onClick={resetView}>
-              Reset view
+            <button className="st-icon-btn" aria-label="Reset view" title="Reset view" onClick={resetView}>
+              <Maximize size={14} />
             </button>
           )}
         </div>
+        <FieldSources pane={pane} />
       </div>
       <div className="st-graph-plot">
         <canvas
@@ -646,7 +646,7 @@ export function FieldSources({ pane, dim = "2d" }: { pane: Pane; dim?: FieldDim 
               onClick={(e) => openMenu(e.clientX, e.clientY, swatches)}
             />
             <span className="st-src-name">{name}</span>
-            <select aria-label={`Show ${name} as`} value={type} onChange={(e) => update((p) => withType(p, find(p), e.target.value as FieldType, dim === "3d"))}>
+            <select aria-label={`Show ${name} as`} title={typeLabel(type, dim)} value={type} onChange={(e) => update((p) => withType(p, find(p), e.target.value as FieldType, dim === "3d"))}>
               {choices.map((t) => (
                 <option key={t} value={t}>
                   {typeLabel(t, dim)}

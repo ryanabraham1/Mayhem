@@ -17,7 +17,7 @@ import {
 import { desktop } from "../native";
 import { robotAddresses, useLive, useRobot } from "../robot";
 import { useLogLibrary } from "../logLibrary";
-import { teamSite, type UploadDetail } from "../logSync";
+import { syncDefaults, teamSite, type UploadDetail } from "../logSync";
 import { SignalsEditor } from "../SignalsEditor";
 import { RobotNow } from "./RobotNow";
 import { RobotValues } from "./RobotValues";
@@ -375,7 +375,7 @@ function UploadPanel() {
       <Field label="Team website">
         <input
           aria-label="Team website"
-          placeholder="https://www.warriorb.org"
+          placeholder={syncDefaults.site}
           value={c.site}
           onChange={(e) => sync.update({ site: e.target.value })}
           onBlur={() => sync.update({ site: teamSite(c.site) })}
