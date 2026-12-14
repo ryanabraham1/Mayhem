@@ -4,7 +4,10 @@ import { WebStudio } from "./WebStudio";
 import { studioStatus } from "../commands";
 import { version } from "../../../package.json";
 import { popoutTarget } from "../popout";
+import { watchPalette } from "../../palette";
 import "./web.css";
+
+watchPalette();
 
 // A pane popped out into its own window (../popout.ts) shows only that pane.
 const popout = popoutTarget();

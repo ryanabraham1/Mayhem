@@ -1,4 +1,4 @@
-import { Activity as Paused, Suspense, use, useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { Activity as Paused, Suspense, use, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import {
   Activity,
   ArrowUpCircle,
@@ -26,6 +26,7 @@ import { seasonOf } from "./core/seasons.ts";
 import { setRobotTab } from "./robot/robotTab";
 import { ReviewProvider, useReviews } from "./changes/reviewList";
 import { accents, type Accent, type ThemeChoice } from "./settings/theme";
+import { ACCENT_KEY, CUSTOM_KEY, DEFAULT_CUSTOM, formatCustom, parseCustom } from "../palette";
 import { desktop } from "./native";
 import { ContextMenuHost } from "./ContextMenu";
 import { installUpdate, startUpdateChecks, useUpdater } from "../updater";
@@ -133,7 +134,6 @@ const navigation = [
   { id: "robot", name: "Robot", icon: Cpu },
 ] as const;
 const PAGE_KEY = "mayhem.page.v1";
-const ACCENT_KEY = "mayhem.accent";
 const THEME_KEY = "mayhem.theme";
 
 function load<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
@@ -216,12 +216,21 @@ function Shell({
     load<Page>(PAGE_KEY, PAGES, "overview"),
   );
   const [accent, setAccent] = useState(() => load<Accent>(ACCENT_KEY, accents, "Purple"));
-  useEffect(() => {
+  const [customColor, setCustomColor] = useState(() => {
+    try {
+      return formatCustom(parseCustom(localStorage.getItem(CUSTOM_KEY)));
+    } catch {
+      return DEFAULT_CUSTOM;
+    }
+  });
+  useLayoutEffect(() => {
     document.documentElement.dataset.accent = accent;
+    document.documentElement.dataset.custom = customColor;
     try {
       localStorage.setItem(ACCENT_KEY, accent);
+      localStorage.setItem(CUSTOM_KEY, customColor);
     } catch {}
-  }, [accent]);
+  }, [accent, customColor]);
   const [collapsed, setCollapsed] = useState(() => load("mayhem.navigation", ["expanded", "collapsed"], "expanded") === "collapsed");
   useEffect(() => {
     try {
@@ -270,7 +279,7 @@ function Shell({
   }, [logsRequest]);
   // Studio's open log, named beside the file status so it stays in view with Studio's library closed.
   const studioLog = useStudioLink((x) => x.openLog);
-  useAppControl({ page, setPage, theme, setTheme, accent, setAccent, s });
+  useAppControl({ page, setPage, theme, setTheme, accent, setAccent, customColor, setCustomColor, s });
 
   return (
     <div className="mx-app" data-page={page} data-compact={collapsed}>
@@ -408,6 +417,8 @@ function Shell({
             <SettingsPage
               accent={accent}
               setAccent={setAccent}
+              customColor={customColor}
+              setCustomColor={setCustomColor}
               theme={theme}
               setTheme={setTheme}
               notify={s.notify}

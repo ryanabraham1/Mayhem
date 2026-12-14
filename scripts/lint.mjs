@@ -6,7 +6,7 @@
 //   node scripts/lint.mjs --json     the same as JSON
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { dirname, join, normalize } from "node:path";
+import { dirname, join, normalize } from "node:path/posix";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const CORE = "app/src/suite/core/";
