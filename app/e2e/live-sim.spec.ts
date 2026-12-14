@@ -14,6 +14,8 @@ test("drives the robot code live: 3D by default, keyboard driving, robot modes, 
     const robot = { time: 0, mode: "disabled", x: 3, y: 4, heading: 0, a: false, estop: false, axes: {} as Record<string, number>, stopped: false };
     const sent: Step[][] = [];
     const fetched: string[] = [];
+    const assetRepos: unknown[] = [];
+    (window as any).__liveAssetRepos = assetRepos;
     (window as any).__liveSent = sent;
     (window as any).__liveFetched = fetched;
     (window as any).__liveRobot = robot;
@@ -41,7 +43,10 @@ test("drives the robot code live: 3D by default, keyboard driving, robot modes, 
     const invoke = internals.invoke;
     internals.invoke = async (cmd: string, args: any) => {
       if (cmd === "review_sim_prepare") return { dir: "/sim", cached: true };
-      if (cmd === "ascope_assets") return [];
+      if (cmd === "ascope_assets") {
+        assetRepos.push(args.repo);
+        return [];
+      }
       if (cmd === "ascope_fetch_field") {
         fetched.push(args.name);
         throw new Error("Could not download the field model (offline).");
@@ -85,6 +90,8 @@ test("drives the robot code live: 3D by default, keyboard driving, robot modes, 
   await expect(page.getByRole("group", { name: "View" }).getByRole("button", { name: "3D" })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("region", { name: "Field in 3D" })).toContainText("Could not download the field model (offline).");
   expect(await page.evaluate(() => (window as any).__liveFetched)).toContain("Field3d_2026FRCFieldV2");
+  // The team's robot model is looked for in the robot code itself (tools/sim/advantagescope).
+  expect(await page.evaluate(() => (window as any).__liveAssetRepos)).toContain(repo);
   await page.getByRole("group", { name: "View" }).getByRole("button", { name: "2D" }).click();
   await expect(page.getByRole("img", { name: "Robot on the field" })).toBeVisible();
   const activity = page.getByRole("list", { name: "Activity" });
