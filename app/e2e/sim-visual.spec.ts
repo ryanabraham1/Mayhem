@@ -165,9 +165,17 @@ async function showFrame(page: Page, frames: Frame[], i: number) {
   return report(page);
 }
 async function look(page: Page, eye: V3, at: V3) {
-  const before = (await report(page)).frames;
-  await page.evaluate(([eye, at]) => (document.querySelector(".mx-live-3d canvas") as any).mayhem3d.look(eye, at), [eye, at]);
+  // Read and aim in one browser task. An unrelated draw between the two would
+  // make the previous camera pass this check. A still scene may draw only once.
+  const before = await page.evaluate(([eye, at]) => {
+    const view = (document.querySelector(".mx-live-3d canvas") as any).mayhem3d;
+    const frames = view.report().frames;
+    view.look(eye, at);
+    return frames;
+  }, [eye, at]);
   await expect.poll(async () => (await report(page)).frames, { timeout: 10_000 }).toBeGreaterThan(before);
+  // WebGL submits work before the browser presents the canvas to screenshots.
+  await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
 }
 async function shot(page: Page, name: string) {
   mkdirSync(SHOTS, { recursive: true });
