@@ -7,15 +7,21 @@ import { checkForUpdate, installUpdate, useUpdater } from "../../updater";
 import { AgentsPage } from "../agents/AgentsPage";
 import type { SuiteState } from "../useSuiteProject";
 
+export const accents = ["Purple", "Blue", "Teal", "Rose"] as const;
+export type Accent = (typeof accents)[number];
 export type ThemeChoice = "light" | "dark" | "system";
 
 export function SettingsPage({
   theme,
   setTheme,
+  accent,
+  setAccent,
   notify,
   version,
   s,
 }: {
+  accent: Accent;
+  setAccent: (color: Accent) => void;
   theme: ThemeChoice;
   setTheme: (t: ThemeChoice) => void;
   notify: (m: string) => void;
@@ -27,7 +33,7 @@ export function SettingsPage({
   const ready = u.version && (u.phase === "available" || u.phase === "error");
   return (
     <div className="mx-page-scroll">
-      <PageHeader title="Settings" subtitle={`Mayhem ${version}`} />
+      <PageHeader title="Settings" />
       <div className="mx-robot-grid">
         <div className="mx-col">
           <Panel title="Game" icon={CalendarDays}>
@@ -41,8 +47,7 @@ export function SettingsPage({
               options={SEASONS.map((g) => ({ value: String(g.year), label: g.name, title: `${g.autoSeconds} s auto period` }))}
             />
             <p className="mx-help">
-              Sets the field the autos are drawn and checked on, its size in the exported header, and the length of the
-              auto period ({s.season.autoSeconds} s in {s.season.year}). Autos keep their goals; undo switches back.
+              {s.season.autoSeconds} s autonomous period. Changing the field updates exported dimensions and preserves goals.
             </p>
           </Panel>
           <Panel title="Appearance" icon={Palette}>
@@ -56,6 +61,19 @@ export function SettingsPage({
                 { value: "system", label: "Match system", icon: Monitor },
               ]}
             />
+            <div className="mx-accents" role="group" aria-label="Accent color">
+              {accents.map((color) => (
+                <button
+                  key={color}
+                  type="button"
+                  aria-pressed={color === accent}
+                  onClick={() => setAccent(color)}
+                >
+                  <i data-swatch={color} aria-hidden="true" />
+                  {color}
+                </button>
+              ))}
+            </div>
           </Panel>
           <Panel title="Keyboard shortcuts" icon={Keyboard}>
             {shortcutGroups.map((group) => (
@@ -94,8 +112,7 @@ export function SettingsPage({
           </Panel>
           <Panel title="Recovery" icon={LifeBuoy}>
             <p className="mx-help">
-              Mayhem keeps the previous valid save. If a saved project is ever damaged, the original is set aside here
-              before anything replaces it.
+              Mayhem keeps the last valid save and sets aside damaged files before replacing them.
             </p>
             <Button
               icon={History}

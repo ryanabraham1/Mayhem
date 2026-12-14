@@ -7,7 +7,8 @@ import {
   GitBranch,
   LayoutDashboard,
   Moon,
-  Navigation,
+  Route,
+  PanelLeft,
   Settings,
   Sun,
   TriangleAlert,
@@ -29,7 +30,7 @@ import { SimulationPage } from "./robot/RobotSim";
 import { ReviewProvider, useReviews } from "./changes/reviewList";
 import { ChangesPage } from "./changes/ChangesPage";
 import { OverviewPage } from "./overview/OverviewPage";
-import { SettingsPage, type ThemeChoice } from "./settings/SettingsPage";
+import { accents, SettingsPage, type Accent, type ThemeChoice } from "./settings/SettingsPage";
 import { desktop, invoke } from "./native";
 import { ContextMenuHost } from "./ContextMenu";
 import { installUpdate, startUpdateChecks, useUpdater } from "../updater";
@@ -50,13 +51,14 @@ export type Page =
 const navigation = [
   { id: "overview", name: "Overview", icon: LayoutDashboard },
   { id: "changes", name: "Changes", icon: GitCompare },
-  { id: "autos", name: "Autonomous", icon: Navigation },
+  { id: "autos", name: "Autonomous", icon: Route },
   { id: "states", name: "State machines", icon: GitBranch },
   { id: "sim", name: "Simulation", icon: FlaskConical },
   { id: "logs", name: "Logs", icon: Activity },
   { id: "robot", name: "Robot", icon: Cpu },
 ] as const;
 const PAGE_KEY = "mayhem.page.v1";
+const ACCENT_KEY = "mayhem.accent";
 const THEME_KEY = "mayhem.theme";
 
 function load<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
@@ -110,7 +112,7 @@ function SidebarRobot({ go }: { go: () => void }) {
   const status = useLiveStatus();
   const tone = status === "connected" ? "good" : status === "disconnected" ? "neutral" : "warn";
   return (
-    <button className="mx-side-robot" onClick={go} title="Robot connection and log collection">
+    <button className="mx-side-robot" onClick={go} title={`Team ${robot.config.team} · ${status} · Robot connection and log collection`}>
       <i className={`mx-dot is-${tone}`} />
       <span>
         <strong>Team {robot.config.team}</strong>
@@ -138,6 +140,17 @@ function Shell({
   const [page, setPageState] = useState<Page>(() =>
     load<Page>(PAGE_KEY, ["overview", "changes", "autos", "states", "sim", "logs", "robot", "settings"], "overview"),
   );
+  const [accent, setAccent] = useState(() => load<Accent>(ACCENT_KEY, accents, "Purple"));
+  useEffect(() => {
+    document.documentElement.dataset.accent = accent;
+    try {
+      localStorage.setItem(ACCENT_KEY, accent);
+    } catch {}
+  }, [accent]);
+  const editor = page === "autos" || page === "states";
+  const [compact, setCompact] = useState(false);
+  const [editorExpanded, setEditorExpanded] = useState(false);
+  const collapsed = editor ? !editorExpanded : compact;
   const [projectPicker, setProjectPicker] = useState(false);
   // Picking the robot code folder shows that robot: its own project file (autos, state machines)
   // opens and stays linked. A folder already chosen at launch is left to the Overview's prompt.
@@ -182,7 +195,7 @@ function Shell({
   };
 
   return (
-    <div className="mx-app" data-page={page}>
+    <div className="mx-app" data-page={page} data-compact={collapsed}>
       <ContextMenuHost />
       {projectPicker && (
         <ProjectPicker
@@ -215,20 +228,23 @@ function Shell({
       />
       <header className="mx-top">
         <div className="mx-brand">
-          <span className="mx-brand-mark" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="18" height="18">
-              <path d="M4 18 L9 7 L12 13 L15 7 L20 18" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-          </span>
-          <span className="mx-brand-text">
-            <strong>Mayhem</strong>
-          </span>
+          <Route aria-hidden="true" className="mx-brand-mark" size={30} />
+          <strong>Mayhem</strong>
+          <button
+            className="mx-icon-btn"
+            aria-label="Toggle navigation"
+            aria-expanded={!collapsed}
+            title={collapsed ? "Expand navigation" : "Collapse navigation"}
+            onClick={() => editor ? setEditorExpanded(!editorExpanded) : setCompact(!compact)}
+          >
+            <PanelLeft size={17} />
+          </button>
         </div>
         <button
           className="mx-project-switch"
           aria-label="Switch project"
           aria-haspopup="dialog"
-          title="Switch or manage projects"
+          title={`Switch project · ${s.project.name}`}
           onClick={() => setProjectPicker(true)}
         >
           <span className="mx-project-text">
@@ -236,21 +252,6 @@ function Shell({
           </span>
           <ChevronsUpDown size={14} />
         </button>
-        {s.projectPath && (
-          <span
-            className={`mx-disk-status ${s.diskError || s.diskConflict ? "is-bad" : s.reloadedAt ? "is-news" : ""}`}
-            role="status"
-            title={`Watching ${s.projectPath}`}
-          >
-            {s.diskError
-              ? "File invalid · showing last good version"
-              : s.diskConflict
-                ? "File changed · see below"
-                : s.reloadedAt
-                  ? `Reloaded from disk · ${s.reloadedAt.toLocaleTimeString()}`
-                  : "Watching file"}
-          </span>
-        )}
         <nav className="mx-nav" aria-label="Suite tools">
           {navigation.map(({ id, name, icon: Icon }) => (
             <button
@@ -268,7 +269,6 @@ function Shell({
           ))}
         </nav>
         <div className="mx-top-right">
-          <UpdateNotice />
           <SidebarRobot go={() => setPage("robot")} />
           <button
             className={`mx-icon-btn ${page === "settings" ? "is-active" : ""}`}
@@ -277,7 +277,7 @@ function Shell({
             title="Settings"
             onClick={() => setPage("settings")}
           >
-            <Settings size={16} />
+            <Settings size={16} /><span>Settings</span>
           </button>
           <button
             className="mx-icon-btn"
@@ -285,11 +285,27 @@ function Shell({
             title={`Switch to ${dark ? "light" : "dark"} mode`}
             onClick={() => setTheme(dark ? "light" : "dark")}
           >
-            {dark ? <Sun size={16} /> : <Moon size={16} />}
+            {dark ? <Sun size={16} /> : <Moon size={16} />}<span>{dark ? "Light mode" : "Dark mode"}</span>
           </button>
         </div>
       </header>
       <main className="mx-main">
+        <UpdateNotice />
+        {s.projectPath && (
+          <span
+            className={`mx-disk-status ${s.diskError || s.diskConflict ? "is-bad" : s.reloadedAt ? "is-news" : ""}`}
+            role="status"
+            title={`Watching ${s.projectPath}`}
+          >
+            {s.diskError
+              ? "File invalid · showing last good version"
+              : s.diskConflict
+                ? "File changed · see below"
+                : s.reloadedAt
+                  ? `Reloaded from disk · ${s.reloadedAt.toLocaleTimeString()}`
+                  : "Watching file"}
+          </span>
+        )}
         {page === "overview" && <OverviewPage s={s} go={setPage} />}
         {page === "autos" && <AutosPage s={s} />}
         {page === "states" && <StatesPage key={s.project.id} s={s} openAutos={() => setPage("autos")} />}
@@ -299,6 +315,8 @@ function Shell({
         {page === "changes" && <ChangesPage notify={s.notify} go={setPage} />}
         {page === "settings" && (
           <SettingsPage
+            accent={accent}
+            setAccent={setAccent}
             theme={theme}
             setTheme={setTheme}
             notify={s.notify}

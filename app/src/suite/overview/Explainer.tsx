@@ -74,12 +74,7 @@ export function Explainer() {
     await load();
   };
 
-  if (!desktop)
-    return (
-      <Panel title="How the robot works" icon={BookOpen}>
-        <p className="mx-help">The robot explainer reads the robot code; open it in the desktop app.</p>
-      </Panel>
-    );
+  if (!desktop) return null;
   if (!repo)
     return (
       <Panel title="How the robot works" icon={BookOpen}>
@@ -93,7 +88,7 @@ export function Explainer() {
   return (
     <section className="mx-explainer" aria-label="How the robot works">
       <Panel title="How the robot works" icon={BookOpen}>
-        <p className="mx-help">Click a part of the robot to see what it does, how the driver controls it, what it's doing right now, and what changed in it recently.</p>
+        <p className="mx-help">Select a part for controls, live status and recent changes.</p>
         <div className="mx-explainer-grid">
           <RobotDiagram devices={data.devices} changes={new Map()} selected={picked || (part ? data.devices.filter((d) => d.subsystem === part.name).map(groupOf)[0] ?? "" : "")} select={setPicked} />
           {part && (

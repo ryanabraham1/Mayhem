@@ -532,12 +532,7 @@ export function AutoInspector({
                 step={0.05}
                 change={(handoffRadius) => setGoal({ handoffRadius })}
               />
-            ) : (
-              <p className="mx-help">The robot stops here before continuing.</p>
-            )}
-            <p className="mx-help">
-              Drag the pose or heading handle on the field.
-            </p>
+            ) : null}
           </Section>
         </>
       )}

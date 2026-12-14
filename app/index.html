@@ -6,6 +6,7 @@
     <title>Mayhem</title>
     <script>
       try {
+        document.documentElement.dataset.accent = localStorage.getItem("mayhem.accent") || "Purple";
         const t = localStorage.getItem("mayhem.theme");
         document.documentElement.dataset.theme =
           t === "dark" ||

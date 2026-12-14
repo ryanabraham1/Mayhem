@@ -1,6 +1,4 @@
-@import "@fontsource/outfit/400.css";
-@import "@fontsource/outfit/500.css";
-@import "@fontsource/outfit/600.css";
+@import "@fontsource-variable/inter/index.css";
 @import "@fontsource/jetbrains-mono/400.css";
 @import "@fontsource/jetbrains-mono/500.css";
 
@@ -33,7 +31,7 @@
   --structure: #e7e3f2;
   --structure-stroke: #a7a1bf;
   --float-shadow: 0 6px 24px rgba(30, 20, 70, 0.10), 0 1px 3px rgba(30, 20, 70, 0.06);
-  --font: "Outfit", system-ui, -apple-system, sans-serif;
+  --font: "Inter Variable", system-ui, -apple-system, sans-serif;
   --mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
   color-scheme: light;
 }

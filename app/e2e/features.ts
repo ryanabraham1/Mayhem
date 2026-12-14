@@ -22,6 +22,7 @@ export const FEATURES: Feature[] = [
   { page: "Everywhere", feature: "Opening a project file from outside the app switches to it and links it", reach: "open a .mayhem.json with Mayhem", proof: ["live-reload.spec.ts: opening a file from outside the app switches to it, links it and does not duplicate it"] },
 
   // Overview
+  { page: "Overview", feature: "Start playback from a routine card", reach: "go Overview, Preview", proof: ["suite.spec.ts: opens a preview from Overview and keeps navigation accessible in compact mode"] },
   { page: "Overview", feature: "How the robot works: a plain description of each part", reach: "go Overview", proof: ["explainer.spec.ts: explains each part of the robot"] },
 
   // Changes
@@ -32,6 +33,7 @@ export const FEATURES: Feature[] = [
   { page: "Changes", feature: "Merge a reviewed pull request from the app", reach: "go Changes; a branch with a PR; Merge…", gap: "Needs a faked PR in the bridge (state.prs) and a test that merges and checks bridge.merges." },
 
   // Autonomous
+  { page: "Autonomous", feature: "Edit with the inspector open on a laptop", reach: "go Autonomous, Draw", proof: ["suite.spec.ts: keeps editor controls clear of the inspector on a small laptop"] },
   { page: "Autonomous", feature: "Author an auto, preview it, export it and reopen it", reach: "go Autonomous", proof: ["suite.spec.ts: authors an auto, previews it, exports it and reopens it in a new browser"] },
   { page: "Autonomous", feature: "Draw a route freehand into pass-throughs and a pose", reach: "go Autonomous; draw", proof: ["draw-path.spec.ts: draws a route freehand and turns it into pass-throughs and a pose"] },
   { page: "Autonomous", feature: "Pose controls and generated visual constraints", reach: "go Autonomous; a step", proof: ["constraints.spec.ts: keeps pose controls compact and provides generated visual constraints"] },
@@ -54,6 +56,7 @@ export const FEATURES: Feature[] = [
   { page: "Simulation", feature: "Simulate a machine by setting its inputs", reach: "go Simulation", proof: ["suite.spec.ts: simulates state inputs and keeps offline setup across all pages and themes"] },
 
   // Logs
+  { page: "Logs", feature: "Collapse the recording library", reach: "go Logs, Hide library", proof: ["suite.spec.ts: opens a preview from Overview and keeps navigation accessible in compact mode"] },
   { page: "Logs", feature: "Import a WPILOG, keep it, replay it", reach: "go Logs; Import log", proof: ["suite.spec.ts: imports WPILOG through its worker, persists it and replays it", "suite.spec.ts: plays a recording: the clock, graph and robot move together, and it stops at the end"] },
   { page: "Logs", feature: "Pull logs off the robot, find problems, share with the team cloud, open in Finder/AdvantageScope", reach: "go Robot; Log collection; List robot logs", proof: ["logs-library.spec.ts: pulls a log off the robot into the library, finds its problems, shares it with the team and reveals it"] },
   { page: "Logs", feature: "Signal-mapping editor and estimated current labels (kept in sync with 3256-Tools)", reach: "go Logs; a log; Power / Signals", gap: "A test that edits a mapping, reloads and sees it kept under robot-log-mapping:<log id>, and checks the estimated labels." },
@@ -63,6 +66,7 @@ export const FEATURES: Feature[] = [
   { page: "Robot", feature: "Values: every value by kind and part, edited in place", reach: "go Robot; Values", proof: ["robot-now.spec.ts: Robot → Values lists every value by kind and part, and edits it in place"] },
 
   // Settings
+  { page: "Settings", feature: "Choose an accent color and brightness", reach: "go Settings, Appearance", proof: ["suite.spec.ts: persists accent color independently of brightness"] },
   { page: "Settings", feature: "Link the project file: reload on disk changes, keep mine, ask on conflicts", reach: "Settings; Open project file", proof: ["live-reload.spec.ts: the linked project reloads when the file changes on disk, keeping the selection", "live-reload.spec.ts: keep mine writes this copy over the changed file", "live-reload.spec.ts: a disk change while this copy has unsaved edits asks instead of overwriting either"] },
   { page: "Settings", feature: "Choose the robot code folder", reach: "Settings; robot code folder", proof: ["live-reload.spec.ts: choosing the robot code folder opens that robot's own project, linked to its file"] },
   { page: "Settings", feature: "Agents: MCP configuration to copy", reach: "Settings; Agents and the project file", proof: ["ui-properties.spec.ts: UI properties hold on a random walk (seed ${seed})"], gap: "Only the random walk clicks it; no test checks what is copied." },

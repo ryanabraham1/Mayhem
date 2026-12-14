@@ -16,9 +16,7 @@ export function SignalsEditor({
   return (
     <Panel title="Robot inputs" icon={ToggleLeft}>
       <p className="mx-help">
-        Sensor values and flags the robot reports, like “has game piece” or
-        “shooter at speed”. Autonomous branches and state machines decide on
-        these.
+        Signals used by autonomous routines and state machines.
       </p>
       <div className="mx-signal-table" role="table" aria-label="Robot inputs">
         {project.signals.map((s) => (
