@@ -15,7 +15,10 @@ export const cameraOf = (pane: Pane): CameraMode => {
 /** The orbit cameras' vertical field of view in degrees (AdvantageScope's "Set FOV"), 50 by default. */
 export const FOV_CHOICES = [30, 40, 50, 60, 75, 90, 110];
 export const DEFAULT_FOV = 50;
+/** AdvantageScope's "Set FOV…" accepts any whole-degree value in this range. */
+export const FOV_MIN = 10;
+export const FOV_MAX = 160;
 export const fovOf = (pane: Pane) => {
   const f = Number(pane.options?.fov);
-  return Number.isFinite(f) && f >= 10 && f <= 150 ? f : DEFAULT_FOV;
+  return Number.isFinite(f) && f >= FOV_MIN && f <= FOV_MAX ? f : DEFAULT_FOV;
 };

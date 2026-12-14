@@ -11,6 +11,7 @@ import { popOut } from "./popout";
 import { MOD } from "./shortcuts";
 import { LineGraph } from "./views/LineGraph";
 import { Field2D, addFieldSource, field2dMenu } from "./views/Field2D";
+import { coordinateMenuItem, renderMenuItems } from "./views/fieldMenus.ts";
 import { TableView } from "./views/TableView";
 import { ConsoleView } from "./views/ConsoleView";
 import { StatsView } from "./views/StatsView";
@@ -120,6 +121,8 @@ function paneMenu(pane: Pane, maximize: () => void, maximized: boolean, rename: 
     if (pane.kind === "field3d") {
       items.push({ separator: true });
       for (const c of CAMERAS) items.push({ label: `Camera: ${c.label.toLowerCase()}`, checked: cameraOf(pane) === c.id, run: () => s.updatePane(pane.id, (p) => ({ ...p, options: { ...p.options, camera: c.id } })) });
+      const sub = (list: MenuItem[]) => () => openMenu(at[0], at[1], list);
+      items.push({ separator: true }, coordinateMenuItem(pane, sub), ...renderMenuItems(sub));
     }
   }
   items.push({ separator: true });

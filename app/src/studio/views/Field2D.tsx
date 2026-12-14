@@ -10,7 +10,10 @@ import { openMenu, openMenuAt, type MenuItem } from "../Menu";
 import { AssignFooter, POSE_GROUPS } from "./AssignFooter";
 import { DEFAULT_SEASON, SEASONS, type Season } from "../../suite/core/seasons.ts";
 import { PROJECT_KEY } from "../../suite/storage.ts";
-import { FIELD_IMAGES, INCHES, fieldImageFor, useImage, type CoordinateSystem, type FieldImage } from "../fieldAssets";
+import { FIELD_IMAGES, INCHES, fieldImageFor, useImage, type FieldImage } from "../fieldAssets";
+import { usePrefs } from "../prefs";
+import { coordinateMenuItem } from "./fieldMenus.ts";
+import { frameOf, fromBlue, systemFor, toBlue as toBlueFrame, type CoordinateSystem } from "./coordinates";
 import {
   APRILTAG_VARIANTS,
   CHILD_TYPES,
@@ -39,9 +42,18 @@ export const seasonFor = (pane: Pane): Season => SEASONS.find((s) => String(s.ye
 
 /** Which way the field is turned on screen. "auto" lays it flat, or upright when the pane is tall. */
 export type Orientation = "auto" | "blue-left" | "red-bottom" | "red-left" | "blue-bottom";
-/** Where the log's (0, 0) is: the field's own convention, a wall, the robot's alliance wall, or the center. */
-export type Origin = "auto" | "wall-blue" | "wall-red" | "wall-alliance" | "center-red";
-type System = Exclude<Origin, "auto">;
+/**
+ * AdvantageScope's 2D camera: the whole field (pan and zoom freely), locked to the lead robot, or locked
+ * to it and turned with it. Kept in `pane.options.follow`: true (locked) or "rotate".
+ */
+export type FieldCamera = "unlocked" | "robot" | "rotate";
+export const FIELD_CAMERAS: { id: FieldCamera; label: string }[] = [
+  { id: "unlocked", label: "Unlocked" },
+  { id: "robot", label: "Locked to robot" },
+  { id: "rotate", label: "Locked to robot & rotation" },
+];
+export const fieldCameraOf = (pane: Pane): FieldCamera => (pane.options?.follow === "rotate" ? "rotate" : pane.options?.follow === true ? "robot" : "unlocked");
+const followValue = (c: FieldCamera) => (c === "rotate" ? "rotate" : c === "robot");
 
 export const ORIENTATIONS: { id: Orientation; label: string }[] = [
   { id: "auto", label: "Auto (fit the pane)" },
@@ -50,13 +62,7 @@ export const ORIENTATIONS: { id: Orientation; label: string }[] = [
   { id: "red-left", label: "Red alliance on the left" },
   { id: "blue-bottom", label: "Blue alliance at the bottom" },
 ];
-export const ORIGINS: { id: Origin; label: string }[] = [
-  { id: "auto", label: "Automatic (the field's convention)" },
-  { id: "wall-blue", label: "Blue alliance wall (WPILib)" },
-  { id: "wall-red", label: "Red alliance wall" },
-  { id: "wall-alliance", label: "Robot's alliance wall" },
-  { id: "center-red", label: "Field center (red's view)" },
-];
+/** A pane's own origin (chosen before the coordinate system was a Studio preference): only this pane. */
 const UNITS = { m: { label: "Meters", k: 1, unit: "m" }, in: { label: "Inches", k: 1 / INCHES, unit: "in" }, ft: { label: "Feet", k: 1 / (12 * INCHES), unit: "ft" } } as const;
 type Units = keyof typeof UNITS;
 
@@ -108,11 +114,9 @@ export function redAllianceAt(log: LogData, time: number): boolean {
   return false;
 }
 
-/** A pose from the log's frame into the blue-wall frame the field is drawn in (each of these is its own inverse). */
-export function toBlueWall(p: Pose2, system: CoordinateSystem | System, red: boolean, length: number, width: number): Pose2 {
-  if (system === "center-red") return { x: length / 2 - p.x, y: width / 2 - p.y, rot: p.rot + Math.PI };
-  if (system === "wall-red" || (system === "wall-alliance" && red)) return { x: length - p.x, y: width - p.y, rot: p.rot + Math.PI };
-  return p;
+/** A pose from the log's frame into the blue-wall frame the field is drawn in. */
+export function toBlueWall(p: Pose2, system: CoordinateSystem, red: boolean, length: number, width: number): Pose2 {
+  return toBlueFrame(p, frameOf(system, red, length, width));
 }
 
 /** The robot's bumper size from the open Mayhem project, meters (length along its heading, width), if there is one. */
@@ -243,11 +247,14 @@ export function Field2D({ pane }: { pane: Pane }) {
   const image = useImage(field.image);
   const { length, width, margin } = framing(field);
   const orientation = (pane.options?.orientation as Orientation | undefined) ?? "auto";
-  const originChoice = (pane.options?.origin as Origin | undefined) ?? "auto";
-  const system: System = originChoice === "auto" ? field.coordinateSystem : originChoice;
+  const coordinatePref = usePrefs((p) => p.coordinateSystem);
+  const system = systemFor(pane, coordinatePref, field.coordinateSystem);
   const [robotLength, robotWidth] = robotSizeFor(pane).size;
   const trail = Number(pane.options?.trail ?? 3);
-  const follow = pane.options?.follow === true;
+  const camera = fieldCameraOf(pane);
+  const follow = camera !== "unlocked";
+  // Locked to robot & rotation: the turn about the lead robot that points it the way AdvantageScope does.
+  const spin = useRef(0);
   const units: Units = (pane.options?.units as Units | undefined) ?? "m";
   const set = (options: Record<string, string | number | boolean>) => useStudio.getState().updatePane(pane.id, (p) => ({ ...p, options: { ...p.options, ...options } }));
   const periods = useMemo(() => (log ? matchPeriods(log) : []), [log]);
@@ -318,7 +325,9 @@ export function Field2D({ pane }: { pane: Pane }) {
     const fit = Math.min(w / ((upright ? width : length) + 2 * margin), h / ((upright ? length : width) + 2 * margin));
     const v = view.current ?? { zoom: 1, cx: length / 2, cy: width / 2 };
     const s = fit * v.zoom;
-    const m = new DOMMatrix([s * a, s * b, s * c, s * d, w / 2 - s * (a * v.cx + c * v.cy), h / 2 - s * (b * v.cx + d * v.cy)]);
+    let m = new DOMMatrix([s * a, s * b, s * c, s * d, w / 2 - s * (a * v.cx + c * v.cy), h / 2 - s * (b * v.cx + d * v.cy)]);
+    // Turned with the robot: the field turns about the robot (the view's centre).
+    if (camera === "rotate" && spin.current) m = m.multiply(new DOMMatrix().translate(v.cx, v.cy).rotate((spin.current * 180) / Math.PI).translate(-v.cx, -v.cy));
     const inverse = m.inverse();
     const px = (x: number, y: number): [number, number] => [m.a * x + m.c * y + m.e, m.b * x + m.d * y + m.f];
     const inv = (sx: number, sy: number): [number, number] => [inverse.a * sx + inverse.c * sy + inverse.e, inverse.b * sx + inverse.d * sy + inverse.f];
@@ -330,7 +339,9 @@ export function Field2D({ pane }: { pane: Pane }) {
       const st = useStudio.getState();
       const time = st.time;
       const red = st.log ? redAllianceAt(st.log, time) : false;
-      const toBlue = (p: Pose2) => toBlueWall(p, system, red, length, width);
+      const frame = frameOf(system, red, length, width);
+      const toBlue = (p: Pose2) => toBlueFrame(p, frame);
+      const toLog = (p: Pose2) => fromBlue(p, frame);
       const lg = st.log;
       const posesAt = (sig: PaneSignal, t: number) => (lg ? poses2(lg.valueAt(sig.id, t), lg.signal(sig.id)?.type).filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y)) : []);
       const visible = pane.signals.filter((x) => !x.hidden);
@@ -345,10 +356,14 @@ export function Field2D({ pane }: { pane: Pane }) {
       if (leadPose) {
         const p = toBlue(leadPose);
         view.current = { zoom: view.current?.zoom ?? 2, cx: p.x, cy: p.y };
+        // AdvantageScope adds the robot's heading to the canvas turn, so the robot always faces the way
+        // its own frame's +x (toward the blue wall) is drawn: the field's -x here.
+        spin.current = camera === "rotate" ? Math.PI - p.rot : 0;
         followed.current = true;
       } else if (!follow && followed.current) {
         // Following stopped (here or from the pane menu): back to the whole field.
         view.current = null;
+        spin.current = 0;
         followed.current = false;
       }
       const { m, s: ppm, px, inv } = transform(w, h);
@@ -483,7 +498,7 @@ export function Field2D({ pane }: { pane: Pane }) {
       }
       canvas.current?.setAttribute(
         "aria-description",
-        drawn.length ? drawn.map((d) => `${shortName(d.sig.id)} (${d.type}) at ${poseText(toBlue(d.pose), units)}`).join("; ") : "No robots at this time",
+        drawn.length ? drawn.map((d) => `${shortName(d.sig.id)} (${d.type}) at ${poseText(toLog(d.pose), units)}`).join("; ") : "No robots at this time",
       );
       // Hover: where the pointer is in the log's frame, and the robot under it.
       const at = hover.current;
@@ -491,15 +506,15 @@ export function Field2D({ pane }: { pane: Pane }) {
         const [fx, fy] = inv(at[0], at[1]);
         const hit = drawn.find((r) => Math.hypot(r.pose.x - fx, r.pose.y - fy) <= Math.max(robotLength, robotWidth) * 0.6);
         const u = UNITS[units];
-        const local = toBlue({ x: fx, y: fy, rot: 0 });
+        const local = toLog({ x: fx, y: fy, rot: 0 });
         const lines = hit
-          ? [`${shortName(hit.sig.id)} · ${FIELD_TYPES.find((t) => t.id === hit.type)?.label}`, poseText(toBlue(hit.pose), units)]
+          ? [`${shortName(hit.sig.id)} · ${FIELD_TYPES.find((t) => t.id === hit.type)?.label}`, poseText(toLog(hit.pose), units)]
           : [`x ${(local.x * u.k).toFixed(2)} ${u.unit}  y ${(local.y * u.k).toFixed(2)} ${u.unit}`];
         drawTip(ctx, theme, at[0], at[1], lines, w, h);
       }
     },
     (s) => [s.log, s.time],
-    [pane, paths, heatmaps, histories, field, image, robotLength, robotWidth, trail, orientation, system, follow, units],
+    [pane, paths, heatmaps, histories, field, image, robotLength, robotWidth, trail, orientation, system, camera, units],
   );
 
   const turnNow = () => {
@@ -537,10 +552,10 @@ export function Field2D({ pane }: { pane: Pane }) {
               className={`st-icon-btn st-tool-secondary ${follow ? "is-on" : ""}`}
               aria-label="Follow robot"
               aria-pressed={follow}
-              title="Follow robot"
+              title={follow ? `Camera: ${FIELD_CAMERAS.find((c) => c.id === camera)?.label.toLowerCase()} (click to unlock)` : "Follow robot"}
               onClick={() => {
                 setZoomed(false);
-                set({ follow: !follow });
+                set({ follow: follow ? false : true });
               }}
             >
               <Crosshair size={15} />
@@ -904,7 +919,7 @@ export function field2dMenu(pane: Pane, at: [number, number]): MenuItem[] {
   const update = (options: Record<string, string | number | boolean>) => useStudio.getState().updatePane(pane.id, (p) => ({ ...p, options: { ...p.options, ...options } }));
   const field = fieldImageFor(pane.options);
   const orientation = (pane.options?.orientation as Orientation | undefined) ?? "auto";
-  const origin = (pane.options?.origin as Origin | undefined) ?? "auto";
+  const camera = fieldCameraOf(pane);
   const trail = Number(pane.options?.trail ?? 3);
   const units: Units = (pane.options?.units as Units | undefined) ?? "m";
   const size = robotSizeFor(pane);
@@ -916,7 +931,7 @@ export function field2dMenu(pane: Pane, at: [number, number]): MenuItem[] {
       hint: "›",
       run: sub(ORIENTATIONS.map((o) => ({ label: o.label, checked: o.id === orientation, run: () => update({ orientation: o.id }) }))),
     },
-    { label: `Origin: ${ORIGINS.find((o) => o.id === origin)?.label}`, hint: "›", run: sub(ORIGINS.map((o) => ({ label: o.label, checked: o.id === origin, run: () => update({ origin: o.id }) }))) },
+    coordinateMenuItem(pane, sub),
     { label: `Robot size: ${size.label}`, hint: "›", run: sub(robotSizes().map((s) => ({ label: s.label, checked: s.id === size.id, run: () => update({ robotSize: s.id }) }))) },
     {
       label: `Trail: ${trail ? `${trail} s` : "off"}`,
@@ -924,7 +939,11 @@ export function field2dMenu(pane: Pane, at: [number, number]): MenuItem[] {
       run: sub([0, 1, 3, 10, 30].map((t) => ({ label: t ? `${t} s` : "No trail", checked: t === trail, run: () => update({ trail: t }) }))),
     },
     { label: `Units: ${UNITS[units].label}`, hint: "›", run: sub((Object.keys(UNITS) as Units[]).map((u) => ({ label: UNITS[u].label, checked: u === units, run: () => update({ units: u }) }))) },
-    { label: "Follow robot", checked: pane.options?.follow === true, run: () => update({ follow: pane.options?.follow !== true }) },
+    {
+      label: `Camera: ${FIELD_CAMERAS.find((c) => c.id === camera)?.label}`,
+      hint: "›",
+      run: sub(FIELD_CAMERAS.map((c) => ({ label: c.label, checked: c.id === camera, run: () => update({ follow: followValue(c.id) }) }))),
+    },
   ];
 }
 

@@ -525,3 +525,6 @@ kbd { font-family: var(--mx-mono); font-size: 10.5px; padding: 1px 5px; border-r
   .st-field2d .st-field-tools { order: -1; margin-left: 0; padding-left: 0; }
   .st-field2d .st-src-list { flex: none; }
 }
+.st-app.st-app.st-app .st-three-fov { display: inline-flex; align-items: center; gap: 2px; color: var(--mx-ink-2); }
+.st-app.st-app.st-app .st-three-fov input { width: 4.4em; height: 26px; padding: 0; border: 0; background: transparent; box-shadow: none; font: inherit; color: var(--mx-ink); text-align: right; }
+.st-app.st-app.st-app .st-three-fov input[aria-invalid] { color: var(--mx-bad); }

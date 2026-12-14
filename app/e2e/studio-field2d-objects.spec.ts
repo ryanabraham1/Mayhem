@@ -156,15 +156,15 @@ test("draws every AdvantageScope 2D field object, each source with a one-click t
   const partner = () => painted(page, field, canvas, "Partner/Pose");
   expect(await partner()).toBeGreaterThan(80);
   await field.getByRole("button", { name: "2D field options" }).click();
-  await page.getByRole("menuitem", { name: /^Origin: Automatic/ }).click();
-  await page.getByRole("menuitemcheckbox", { name: "Red alliance wall" }).click();
+  await page.getByRole("menuitem", { name: /^Coordinate system: Automatic/ }).click();
+  await page.getByRole("menuitemcheckbox", { name: "This pane only: red alliance wall" }).click();
   await expect(canvas).toHaveAttribute("aria-description", /Partner\/Pose \(robot\) at x 13\.00 m {2}y 6\.00 m/);
   await field.getByRole("button", { name: "2D field options" }).click();
   await page.getByRole("menuitem", { name: /^Rotation: Auto/ }).click();
   await page.getByRole("menuitemcheckbox", { name: "Blue alliance at the bottom" }).click();
   await field.getByRole("button", { name: "2D field options" }).click();
   await expect(page.getByRole("menuitem", { name: /^Rotation: Blue alliance at the bottom/ })).toBeVisible();
-  await expect(page.getByRole("menuitem", { name: /^Origin: Red alliance wall/ })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Coordinate system: Red alliance wall (this pane)" })).toBeVisible();
   await page.getByRole("menuitem", { name: /^Units: Meters/ }).click();
   await page.getByRole("menuitemcheckbox", { name: "Inches" }).click();
   await expect(canvas).toHaveAttribute("aria-description", /Partner\/Pose \(robot\) at x 511\.81 in/);
