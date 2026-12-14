@@ -108,7 +108,8 @@ fn unzip(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
         if name.ends_with('/') {
             continue;
         }
-        if name.contains(['/', '\\']) || name.starts_with('.') || name.is_empty() {
+        // Plain file names only: no folders, drive letters (`C:x`) or hidden files.
+        if name.is_empty() || name.starts_with('.') || !name.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)) {
             return Err(format!("The downloaded asset has an unexpected file: {name}"));
         }
         if u32_at(local)? != 0x0403_4b50 {
@@ -250,6 +251,7 @@ mod tests {
     #[test]
     fn unzip_refuses_paths_and_junk() {
         assert!(unzip(&zip(&[("config.json", b"{}"), ("../evil.glb", b"x")])).unwrap_err().contains("unexpected file"));
+        assert!(unzip(&zip(&[("config.json", b"{}"), ("C:evil.glb", b"x")])).unwrap_err().contains("unexpected file"));
         assert!(unzip(b"not a zip at all, just some bytes").is_err());
     }
 

@@ -138,6 +138,8 @@ export function useLiveSim(repo: string, driving = true) {
         if (run.current !== token) return;
         run.current++;
         session.current = undefined;
+        // The program may still be running (a reply it could not read): end it.
+        invoke("sim_session_stop", { id }).catch(() => undefined);
         setError(String(e));
         setStatus("error");
         return;

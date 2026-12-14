@@ -50,11 +50,19 @@ export function fieldModel(path: string, hide?: RegExp) {
         if (hide?.test(o.name)) return;
         if (o instanceof THREE.Mesh && !Array.isArray(o.material)) {
           const pos = (o.geometry as THREE.BufferGeometry).getAttribute("position");
-          const positions = new Float32Array(pos.count * 3);
-          for (let i = 0; i < pos.count; i++) v.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld).toArray(positions, 3 * i);
           const index = (o.geometry as THREE.BufferGeometry).index?.array;
           const parts = groups.get(o.material) ?? [];
-          parts.push({ positions, index: index ? Uint32Array.from(index) : undefined });
+          // An instanced part (EXT_mesh_gpu_instancing) is welded once per copy.
+          const copies = o instanceof THREE.InstancedMesh ? o.count : 1;
+          const place = new THREE.Matrix4();
+          for (let c = 0; c < copies; c++) {
+            place.identity();
+            if (o instanceof THREE.InstancedMesh) o.getMatrixAt(c, place);
+            place.premultiply(o.matrixWorld);
+            const positions = new Float32Array(pos.count * 3);
+            for (let i = 0; i < pos.count; i++) v.fromBufferAttribute(pos, i).applyMatrix4(place).toArray(positions, 3 * i);
+            parts.push({ positions, index: index ? Uint32Array.from(index) : undefined });
+          }
           groups.set(o.material, parts);
         }
         o.children.forEach(walk);

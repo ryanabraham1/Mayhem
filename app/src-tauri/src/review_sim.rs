@@ -367,6 +367,11 @@ pub struct Run {
     output: String,
 }
 
+/// A build folder `review_sim_prepare` made: inside ~/.mayhem/review-sim, with no `..` to climb out.
+fn is_sim_dir(dir: &Path) -> bool {
+    dir.starts_with(home().join(".mayhem/review-sim")) && !dir.components().any(|c| matches!(c, std::path::Component::ParentDir))
+}
+
 #[tauri::command]
 pub async fn review_sim_run(dir: String, id: String, scenario: String) -> Result<Run, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -374,7 +379,7 @@ pub async fn review_sim_run(dir: String, id: String, scenario: String) -> Result
             return Err(format!("Bad scenario id {id}"));
         }
         let dir = PathBuf::from(dir);
-        if !dir.starts_with(home().join(".mayhem/review-sim")) {
+        if !is_sim_dir(&dir) {
             return Err("Not a sim proof folder".into());
         }
         let src = dir.join("src");
@@ -484,7 +489,7 @@ pub struct Started {
 pub async fn sim_session_start(dir: String, alliance: String, field: bool) -> Result<Started, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let dir = PathBuf::from(dir);
-        if !dir.starts_with(home().join(".mayhem/review-sim")) {
+        if !is_sim_dir(&dir) {
             return Err("Not a sim folder".into());
         }
         let src = dir.join("src");
@@ -686,6 +691,14 @@ mod tests {
         assert!(sync_files(&from, &["a.cpp"], &to, &manifest).unwrap());
         assert_eq!(fs::read_to_string(to.join("a.cpp")).unwrap(), "a2");
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn sim_dirs_stay_inside_the_sim_folder() {
+        let root = home().join(".mayhem/review-sim");
+        assert!(is_sim_dir(&root.join("abc123")));
+        assert!(!is_sim_dir(&root.join("../../.ssh")));
+        assert!(!is_sim_dir(Path::new("/tmp/abc123")));
     }
 
     #[test]
