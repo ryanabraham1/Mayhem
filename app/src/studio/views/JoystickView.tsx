@@ -5,6 +5,7 @@ import { useStudio } from "../store";
 import { useCanvas, type Theme } from "./canvas";
 import { drawTip } from "./Field2D";
 import { JOYSTICK_LAYOUTS, guessLayout, useImage, type JoystickLayout, type JoystickPart } from "../fieldAssets";
+import { viewTime } from "../timeSelection";
 
 const PORTS = [0, 1, 2, 3, 4, 5];
 
@@ -113,11 +114,11 @@ function JoystickCard({ pane, port, src, guess, onLayout }: { pane: Pane; port: 
     (ctx, w, h, theme) => {
       const s = useStudio.getState();
       if (!s.log) return;
-      const state = joystickState(s.log, src, s.time);
+      const state = joystickState(s.log, src, viewTime(s));
       const tip = layout.image && layout.size ? drawController(ctx, w, h, theme, layout, image, state, hover.current) : drawGeneric(ctx, w, h, theme, state, hover.current);
       if (tip) drawTip(ctx, theme, hover.current![0], hover.current![1], tip, w, h);
     },
-    (s) => [s.log, s.time],
+    (s) => [s.log, viewTime(s)],
     [layout, image, src],
   );
   return (

@@ -7,6 +7,7 @@ import { SignalChips } from "./SignalChips";
 import type { MenuItem } from "../Menu";
 import { setSignalOptions } from "../signalOptions";
 import "../studio-nav.css";
+import { viewTime } from "../timeSelection";
 
 /** Common camera resolutions, for the area's size. */
 const RESOLUTIONS: [number, number][] = [
@@ -54,7 +55,7 @@ export function PointsView({ pane }: { pane: Pane }) {
     (ctx, w, h, theme) => {
       const s = useStudio.getState();
       if (!s.log) return;
-      const sets = pointSets(s.log, pane.signals, s.time).map((set) => ({
+      const sets = pointSets(s.log, pane.signals, viewTime(s)).map((set) => ({
         ...set,
         placed: set.points.map((p) => placePoint(p, orientation, fixed ? origin : "ul", width, height)),
       }));
@@ -131,7 +132,7 @@ export function PointsView({ pane }: { pane: Pane }) {
         });
       }
     },
-    (s) => [s.log, s.time],
+    (s) => [s.log, viewTime(s)],
     [pane, width, height, orientation, origin],
   );
   const log = useStudio((s) => s.log);
