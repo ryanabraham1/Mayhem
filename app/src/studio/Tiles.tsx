@@ -107,6 +107,12 @@ function paneMenu(pane: Pane, maximize: () => void, maximized: boolean, rename: 
       },
     },
   ];
+  if (pane.kind === "swerve") {
+    // The tools row's rotate buttons, for panes too narrow to show them.
+    const orientation = Number(pane.options?.orientation ?? 90);
+    const rotate = (o: number) => s.updatePane(pane.id, (p) => ({ ...p, options: { ...p.options, orientation: o } }));
+    items.push({ separator: true }, { label: "Rotate view counterclockwise", run: () => rotate((orientation + 90) % 360) }, { label: "Rotate view clockwise", run: () => rotate((orientation + 270) % 360) });
+  }
   if (pane.kind === "field2d" || pane.kind === "field3d") {
     items.push({ separator: true });
     if (pane.kind === "field2d") items.push(...field2dMenu(pane, at));
@@ -173,7 +179,7 @@ function PaneFrame({ pane, maximized, setMaximized, locked }: { pane: Pane; maxi
         }}
         onDoubleClick={toggleMax}
       >
-        <Icon size={14} />
+        <Icon size={15} aria-hidden />
         {renaming ? (
           <input
             className="st-pane-rename"
@@ -195,15 +201,15 @@ function PaneFrame({ pane, maximized, setMaximized, locked }: { pane: Pane; maxi
           <h3>{pane.title ?? PANE_LABEL[pane.kind]}</h3>
         )}
         <span className="st-pane-actions">
-          <button className="st-icon-btn" aria-label={maximized ? "Restore pane" : "Maximize pane"} title={maximized ? "Restore" : "Maximize"} onClick={toggleMax}>
-            {maximized ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+          <button className="st-icon-btn" aria-label={maximized ? "Restore pane" : "Maximize pane"} title={maximized ? "Restore (F)" : "Maximize (F)"} onClick={toggleMax}>
+            {maximized ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
           </button>
-          <button className="st-icon-btn" aria-label={`${pane.title ?? PANE_LABEL[pane.kind]} options`} onClick={(e) => openMenu(e.clientX, e.clientY, paneMenu(pane, toggleMax, maximized, () => setRenaming(true), [e.clientX, e.clientY]))}>
-            <MoreHorizontal size={14} />
+          <button className="st-icon-btn" aria-label={`${pane.title ?? PANE_LABEL[pane.kind]} options`} title="Options" aria-haspopup="menu" onClick={(e) => openMenu(e.clientX, e.clientY, paneMenu(pane, toggleMax, maximized, () => setRenaming(true), [e.clientX, e.clientY]))}>
+            <MoreHorizontal size={15} />
           </button>
           {!locked && (
             <button className="st-icon-btn" aria-label={`Close ${pane.title ?? PANE_LABEL[pane.kind]}`} title="Close" onClick={() => useStudio.getState().removePane(pane.id)}>
-              <X size={13} />
+              <X size={15} />
             </button>
           )}
         </span>

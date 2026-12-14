@@ -19,6 +19,8 @@ export interface StudioHost {
   readLibraryLog?: (id: string) => Promise<{ name: string; buffer: ArrayBuffer }>;
   readPath?: (path: string) => Promise<{ name: string; buffer: ArrayBuffer }[]>;
   library?: () => { id: string; name: string; duration?: number; importedAt?: string }[];
+  /** Shows the app's Logs page, where logs are imported into the library; without it the library note has no link. */
+  openLogs?: () => void;
   /** The robot address the app is set up for, as the live connection's default. */
   robot?: string;
   /** Makes an address the app's robot address (the host keeps one for every page); without it Studio remembers its own. */

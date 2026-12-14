@@ -22,6 +22,8 @@ import { moduleStates, poses3, type Pose3 } from "../core/geometry.ts";
 import { useStudio } from "../store";
 import { readTheme, type Theme } from "./canvas";
 import { FieldSources, heatmapCanvas, inRange, seasonFor, timesBetween } from "./Field2D";
+import { AssignFooter, POSE_GROUPS } from "./AssignFooter";
+import { bestKind } from "../actions";
 import { mechanismOf } from "./MechanismView";
 import { APRILTAG_VARIANTS, SWERVE_ORDERS, objectOptions, parents, rotationOf, type3d, type FieldType } from "./fieldObjects";
 import type { Season } from "../../suite/core/seasons.ts";
@@ -1259,7 +1261,6 @@ export default function Field3D({ pane }: { pane: Pane }) {
         <FieldSources pane={pane} dim="3d" />
       </div>
       <div className="st-graph-plot st-three" ref={host}>
-        {!pane.signals.length && <div className="st-empty-hint">Drag Pose2d or Pose3d signals here</div>}
         <div className="st-three-bar">
           <div className="st-three-seg" role="group" aria-label="Camera">
             {cameraModes.map((c) => (
@@ -1310,6 +1311,9 @@ export default function Field3D({ pane }: { pane: Pane }) {
             </select>
           )}
         </div>
+      </div>
+      {/* Notes sit under the drawing, never over it; the drawing takes the room left. */}
+      <div className="st-three-notes">
         {info.loading && <div className="st-three-note is-quiet">Loading the 3D field…</div>}
         {fetching && (
           <div className="st-three-note is-quiet" role="status" aria-label="3D field download">
@@ -1368,6 +1372,7 @@ export default function Field3D({ pane }: { pane: Pane }) {
           </div>
         )}
       </div>
+      {!pane.signals.length && <AssignFooter text="Drop a pose here or choose a signal" groups={POSE_GROUPS} pick={(id) => useStudio.getState().addSignal(pane.id, { id, role: (log && bestKind(log, id).role) || "robot" })} />}
     </div>
   );
 }

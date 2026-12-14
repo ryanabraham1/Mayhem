@@ -59,7 +59,8 @@ test("opens a log, builds a dashboard from it, and is driven by mouse and keyboa
   await expect(pane(page, "Line graph")).toContainText("Flywheel/Velocity");
 
   // A new view goes next to the largest pane, and the palette adds a signal to it.
-  await page.getByRole("button", { name: "Add table" }).click();
+  await page.getByRole("button", { name: "Add view" }).click();
+  await page.getByRole("menuitem", { name: "Table" }).click();
   await expect(pane(page, "Table")).toBeVisible();
   await page.keyboard.press("Control+k");
   await page.getByRole("dialog", { name: "Command palette" }).getByLabel("Command").fill("Flywheel");
@@ -143,6 +144,8 @@ test("connects the Robot page to a simulator on this computer, and Studio watche
     // Studio offers the same robot and connects in one click; the Robot page stays connected.
     await page.getByRole("button", { name: "Studio", exact: true }).click();
     const live = page.getByLabel("Live robot");
+    // With a log open the Live robot section is one row; it opens to the address.
+    await live.getByRole("button", { name: "Live robot" }).click();
     await expect(live.getByLabel("Robot address")).toHaveValue(`localhost:${robot.port}`);
     await live.getByRole("button", { name: "Connect" }).click();
     await expect(live).toContainText(`Streaming from 127.0.0.1:${robot.port}`);

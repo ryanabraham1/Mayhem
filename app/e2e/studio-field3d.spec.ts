@@ -120,7 +120,7 @@ test("downloads the season's real field, draws the team's robot CAD with its mov
   await page.screenshot({ path: test.info().outputPath("simple-field.png") });
   await note.getByRole("button", { name: "Try again (4.9 MB)" }).click();
   await expect(note).toBeHidden();
-  expect(state.ascope.downloads).toEqual(["Field3d_2026FRCFieldV2"]);
+  await expect.poll(() => state.ascope.downloads).toEqual(["Field3d_2026FRCFieldV2"]);
 
   // The real field, blue alliance on the left as seen from the scoring table, red on the right.
   await expect.poll(async () => (await colours(page, view)).red.n).toBeGreaterThan(300);

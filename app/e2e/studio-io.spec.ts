@@ -54,7 +54,7 @@ test("adds a second log lined up by enabled time, and exports the merged data", 
   await expect(page.getByRole("treeitem", { name: "/Log1/Drive/Speed" })).toBeVisible();
 
   // Export: CSV (list) of just the added log's speed, downloaded in the browser build.
-  await page.getByRole("button", { name: "Export…" }).click();
+  await page.getByRole("button", { name: "Export log…" }).click();
   const dialog = page.getByRole("dialog", { name: "Export data" });
   await dialog.getByRole("radio", { name: "CSV (list)" }).check();
   await dialog.getByLabel("Prefixes").fill("Log1/Drive/Speed");
@@ -112,7 +112,8 @@ test("picks several signals, drags them together, shows their details, and resiz
   await mode.click({ modifiers: ["ControlOrMeta"] });
   await expect(speed).toHaveAttribute("aria-selected", "true");
   await expect(mode).toHaveAttribute("aria-selected", "true");
-  await page.getByRole("button", { name: "Table" }).first().click();
+  await page.getByRole("button", { name: "Add view" }).click();
+  await page.getByRole("menuitem", { name: "Table" }).click();
   const table = pane(page, "Table");
   await expect(table).toBeVisible();
   await speed.dragTo(table);
@@ -138,8 +139,13 @@ test("live: low bandwidth receives only fields in use, and tuning sends values t
   try {
     await openStudio(page);
     const section = page.getByLabel("Live robot");
+    const options = section.getByRole("button", { name: /^Options/ });
+    await options.click();
     await section.getByRole("radio", { name: "Fields in use" }).check();
     await section.getByLabel("Keep live data").selectOption({ label: "Last 5 min" });
+    // What isn't the default is named on the closed disclosure.
+    await options.click();
+    await expect(options).toHaveText(/Options.*Fields in use · Keep 5 min/);
     await page.getByLabel("Robot address").fill(`localhost:${robot.port}`);
     await section.getByRole("button", { name: "Connect" }).click();
     await expect(section).toContainText("Streaming from 127.0.0.1");
@@ -201,6 +207,7 @@ test("live: reads a robot's Phoenix Diagnostics server", async ({ page }) => {
   try {
     await openStudio(page);
     const section = page.getByLabel("Live robot");
+    await section.getByRole("button", { name: /^Options/ }).click();
     await section.getByRole("radio", { name: "Phoenix" }).check();
     await section.getByRole("radio", { name: "Everything" }).check();
     await page.getByLabel("Robot address").fill(`localhost:${server.port}`);

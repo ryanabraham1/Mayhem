@@ -121,13 +121,14 @@ test("draws the robot on AdvantageScope's field image, turned and re-origined fr
   // As a heatmap the robot becomes a warm patch where it spent the log.
   const hot = () => warm(canvas);
   const coldBefore = await hot();
-  await field.getByLabel("Show Odometry/Robot as").selectOption("heatmap");
+  await field.getByRole("button", { name: "Odometry/Robot options", exact: true }).click();
+  await page.getByRole("menu").getByRole("group", { name: "Show as" }).getByRole("menuitemradio", { name: "Heatmap" }).click();
   await expect.poll(hot).toBeGreaterThan(coldBefore + 50);
   expect((await robot()).n).toBeLessThan(20);
   await page.screenshot({ path: test.info().outputPath("heatmap.png") });
 
   // Joysticks: each controller with data gets a card; six axes and ten buttons read as an Xbox controller.
-  await page.getByRole("button", { name: "More views" }).click();
+  await page.getByRole("button", { name: "Add view" }).click();
   await page.getByRole("menuitem", { name: "Joysticks" }).click();
   const joys = pane(page, "Joysticks");
   await expect(joys.getByRole("region", { name: "Joystick 0" })).toBeVisible();
