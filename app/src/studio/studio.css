@@ -86,6 +86,7 @@ kbd { font-family: var(--mx-mono); font-size: 10.5px; padding: 1px 5px; border-r
 .st-banner.is-warn { background: var(--mx-warn-soft); color: var(--mx-warn); }
 .st-banner.is-info { background: var(--mx-accent-soft); color: var(--mx-ink); }
 .st-banner span { flex: 1; }
+.st-notice { position: fixed; left: 50%; bottom: 64px; transform: translateX(-50%); z-index: 60; display: flex; align-items: center; gap: 8px; max-width: calc(100vw - 32px); padding: 8px 14px; border: 1px solid var(--mx-line); border-radius: 8px; background: var(--mx-surface); box-shadow: var(--mx-shadow-float); font-size: 12.5px; color: var(--mx-ink); pointer-events: none; }
 
 /* Tiles */
 .st-tiles { flex: 1; min-width: 0; min-height: 0; display: flex; padding: var(--st-gap); }
@@ -120,6 +121,8 @@ kbd { font-family: var(--mx-mono); font-size: 10.5px; padding: 1px 5px; border-r
 .st-empty-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 12px; }
 .st-empty-hint { position: absolute; inset: 0; display: grid; place-items: center; padding: 20px; text-align: center; color: var(--mx-faint); font-size: 12.5px; pointer-events: none; }
 .st-empty-hint.is-static { position: static; padding: 24px 12px; }
+.st-pane-error { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 16px; text-align: center; color: var(--mx-bad); font-size: 12.5px; }
+.st-pane-error code { max-width: 100%; overflow-wrap: anywhere; color: var(--mx-muted); font-size: 11.5px; }
 
 /* Graph-like views */
 .st-graph { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; }

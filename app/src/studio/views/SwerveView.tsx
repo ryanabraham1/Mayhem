@@ -87,6 +87,18 @@ export function SwerveView({ pane }: { pane: Pane }) {
         for (const a of arrows) {
           const m = a.modules[i];
           if (!m) continue;
+          if (m.angleOnly) {
+            // A module position: the wheel's direction across its circle, no speed arrow.
+            const [ux, uy] = [-Math.sin(m.angle) * radius, -Math.cos(m.angle) * radius];
+            ctx.strokeStyle = a.color;
+            ctx.lineWidth = 3 * k;
+            ctx.lineCap = "round";
+            ctx.beginPath();
+            ctx.moveTo(mx - ux, my - uy);
+            ctx.lineTo(mx + ux, my + uy);
+            ctx.stroke();
+            continue;
+          }
           const len = Math.abs(normalizedSpeed(m.speed, maxSpeed)) * size * 0.4;
           const dir = m.angle + (m.speed < 0 ? Math.PI : 0);
           // Robot frame: +x forward (screen up), +y left (screen left).

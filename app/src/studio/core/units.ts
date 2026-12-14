@@ -11,7 +11,7 @@ export interface UnitConfig {
 }
 
 const per = (a: string[], b: string[]) => a.flatMap((x) => b.map((y) => `${x} per ${y}`));
-const squared = (a: string[], b: string[]) => a.flatMap((x) => b.flatMap((y) => [`${x} per ${y} 2`, `${x} per ${y}2`, `${x} per ${y}²`, `${x} per ${y} squared`, `${x} per ${y} per ${y}`]));
+const squared = (a: string[], b: string[]) => a.flatMap((x) => b.flatMap((y) => [`${x} per ${y} 2`, `${x} per ${y}2`, `${x} per ${y}²`, `${x} per ${y}^2`, `${x} per ${y} squared`, `${x} per ${y} per ${y}`]));
 const SEC = ["sec", "second"];
 const METER = ["meter", "meters", "metre", "metres"];
 const INCH = ["inch", "inches", "in"];
@@ -50,13 +50,13 @@ export const UNIT_GROUPS: Record<string, Record<string, UnitConfig>> = {
     rotationsPerMinute: { value: 60 / (Math.PI * 2), symbol: "rpm", names: ["rpm", ...per(ROT, ["min", "minute"])] },
   },
   acceleration: {
-    metersPerSecondSquared: { value: 1, symbol: "m/s²", names: ["mps 2", "mps2", "mps²", ...squared(METER, SEC), "m/s/s"] },
+    metersPerSecondSquared: { value: 1, symbol: "m/s²", names: ["mps 2", "mps2", "mps²", "mps^2", ...squared(METER, SEC), "m/s/s", "m/s^2", "m/s2", "m/s²"] },
     inchesPerSecondSquared: { value: 1 / 0.0254, symbol: "in/s²", names: ["ips 2", "ips2", "ips²", ...squared(INCH, SEC)] },
     feetPerSecondSquared: { value: 1 / (0.0254 * 12), symbol: "ft/s²", names: ["fps 2", "fps2", "fps²", ...squared(FOOT, SEC)] },
     standardGravity: { value: 1 / 9.80665, symbol: "g", names: ["g", "gravity", "gs"] },
   },
   angularAcceleration: {
-    radiansPerSecondSquared: { value: 1, symbol: "rad/s²", names: [...squared(RAD, SEC), "rad/s/s"] },
+    radiansPerSecondSquared: { value: 1, symbol: "rad/s²", names: [...squared(RAD, SEC), "rad/s/s", "rad/s^2", "rad/s2", "rad/s²"] },
     degreesPerSecondSquared: { value: 180 / Math.PI, symbol: "°/s²", names: ["dps 2", "dps2", "dps²", ...squared(DEG, SEC)] },
     rotationsPerSecondSquared: { value: 1 / (Math.PI * 2), symbol: "rot/s²", names: ["rps 2", "rps2", "rps²", ...squared(ROT, SEC)] },
   },
@@ -116,6 +116,22 @@ export const UNIT_GROUPS: Record<string, Record<string, UnitConfig>> = {
     kilowatts: { value: 0.001, symbol: "kW", names: ["kw", "kilowatt", "kilowatts"] },
     horsepower: { value: 1 / 745.6998715822702, symbol: "hp", names: ["hp", "horsepower"] },
   },
+  mass: {
+    kilograms: { value: 1, symbol: "kg", names: ["kg", "kgs", "kilogram", "kilograms", "kilogramme", "kilogrammes"] },
+    grams: { value: 1000, symbol: "g", names: ["gram", "grams", "gramme", "grammes"] },
+    pounds: { value: 1 / 0.45359237, symbol: "lb", names: ["lb", "lbs", "pound", "pounds"] },
+  },
+  force: {
+    newtons: { value: 1, symbol: "N", names: ["n", "newton", "newtons"] },
+    poundsForce: { value: 1 / 4.4482216152605, symbol: "lbf", names: ["lbf", "pound force", "pounds force"] },
+  },
+  torque: {
+    newtonMeters: { value: 1, symbol: "N·m", names: ["nm", "n*m", "n m", "n·m", "n-m", "newton meter", "newton meters", "newton metre", "newton metres", "newtonmeter", "newtonmeters"] },
+    poundFeet: { value: 1 / 1.3558179483314, symbol: "lb·ft", names: ["lb*ft", "lbft", "lb·ft", "ft*lb", "ft·lb", "foot pound", "foot pounds", "pound foot", "pound feet"] },
+  },
+  momentOfInertia: {
+    kilogramSquareMeters: { value: 1, symbol: "kg·m²", names: ["kg*m^2", "kg m^2", "kgm^2", "kg·m²", "kgm2", "kg m2", "kilogram square meter", "kilogram square meters", "kilogram meters squared"] },
+  },
   energy: {
     joules: { value: 1, symbol: "J", names: ["j", "joule", "joules"] },
     wattHours: { value: 1 / 3600, symbol: "Wh", names: ["wh", "watt hour", "watt hours"] },
@@ -140,6 +156,10 @@ export const GROUP_LABEL: Record<string, string> = {
   voltage: "Voltage",
   current: "Current",
   power: "Power",
+  mass: "Mass",
+  force: "Force",
+  torque: "Torque",
+  momentOfInertia: "Moment of inertia",
   energy: "Energy",
 };
 
@@ -207,8 +227,18 @@ const charIsCapital = (text: string, i: number) => {
   return c === c.toUpperCase();
 };
 
+/**
+ * Unit names that are also ordinary words or single letters, so they are read as units only after a
+ * separator (velocity_m, "time s", Elevator_In), never as the last word of a camelCase name: kA is a
+ * feedforward gain, not amps, ElevatorMin a limit, not minutes, IntakeIn a direction, not inches.
+ */
+const WORD_UNITS = new Set(["a", "c", "f", "g", "j", "k", "n", "s", "v", "w", "in", "min", "mins", "pot", "cal", "mi", "ma"]);
+/** Feedforward and PID gains (kS, kV, kA, kG, kP, kI, kD, kFF): numbers without a unit of their own. */
+const GAIN = /(^|[/_\s.])k(S|V|A|G|P|I|D|F|FF|Cos)$/;
+
 /** The unit a name ends with (PositionMeters, velocity_rad_per_sec, "timestamp s"), or null. */
 export function unitForName(name: string): string | null {
+  if (GAIN.test(name)) return null;
   const lower = name.toLowerCase();
   let best: string | null = null;
   let bestLength = 0,
@@ -217,7 +247,8 @@ export function unitForName(name: string): string | null {
     const suffix = SUFFIX_LIST[i];
     const s = SUFFIX_LOWER[i];
     if (name.length <= s.length || !lower.endsWith(s) || lower.endsWith("/" + s)) continue;
-    if (!(suffix.startsWith("_") || suffix.startsWith(" ") || charIsCapital(name, name.length - suffix.length))) continue;
+    const separated = suffix.startsWith("_") || suffix.startsWith(" ");
+    if (!separated && (WORD_UNITS.has(s) || !charIsCapital(name, name.length - suffix.length))) continue;
     if (suffix.length < bestLength) continue;
     // Longest suffix wins; among equally long ones, the one whose case matches best.
     let matched = 0;
