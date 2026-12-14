@@ -32,7 +32,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const APP = join(ROOT, "app");
-const HOME = join(homedir(), ".mayhem", "app-driver");
+// MAYHEM_APP_HOME gives a second checkout (another worktree or agent) its own driver.
+const HOME = process.env.MAYHEM_APP_HOME ? resolve(process.env.MAYHEM_APP_HOME) : join(homedir(), ".mayhem", "app-driver");
 const STATE = join(HOME, "state.json");
 const PAGES = ["Overview", "Changes", "Autonomous", "State machines", "Simulation", "Logs", "Robot", "Settings"];
 

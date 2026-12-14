@@ -417,7 +417,83 @@ const tools = [
       "Chronological list of value changes for boolean/string/state channels (all meaningful non-numeric channels by default: dashboard plumbing, guard flags and NetworkTables copies of logged channels are skipped unless `all`; or the named `channels`), merged across channels. Shows state-machine transitions, mode changes and alerts in order.",
     inputSchema: { type: "object", properties: { path: { type: "string" }, mapping: { type: "object", description: "Optional signal mapping, as for analyze_log (adds the estimated total current channel)." }, channels: { type: "array", items: { type: "string" } }, from: { type: "number" }, to: { type: "number" }, limit: { type: "integer" }, all: { type: "boolean" } }, required: ["path"] },
   },
+  // Control of the running app (scripts/agent-bridge.mjs). Everything a person can do on screen.
+  {
+    name: "app_status",
+    description:
+      "The running Mayhem app as it is now: which page is open, the theme, the open project and, on the Studio page, the open log, cursor time, dashboards and panes. Also lists every connected app window. Start here before driving the app.",
+    inputSchema: { type: "object", properties: { app: { type: "integer", description: "Which connected app (index from apps); default the most recent." } } },
+  },
+  {
+    name: "app_commands",
+    description:
+      "Every command the running app offers right now, with its parameters. Pages add their own while open (open the Studio page to get studio.* commands). Run them with app_do.",
+    inputSchema: { type: "object", properties: { prefix: { type: "string", description: "Only commands starting with this, e.g. \"studio.\" or \"app.\"." }, app: { type: "integer" } } },
+  },
+  {
+    name: "app_do",
+    description:
+      "Runs one app command by name (see app_commands): app.navigate {page}, app.theme {preset}, studio.open_log {url|libraryId}, studio.add_pane {kind, signals}, studio.add_signal, studio.seek {time}, studio.play, studio.select {from,to}, studio.values {signals,time}, studio.stats, studio.capture {pane} (returns a PNG path to read), and more. A result with an image is saved to a PNG file and its path returned.",
+    inputSchema: { type: "object", properties: { command: { type: "string" }, args: { type: "object" }, app: { type: "integer" } }, required: ["command"] },
+  },
+  {
+    name: "ui_snapshot",
+    description:
+      "What is on the app's screen: page headings, alerts, open dialogs and menus, and every button, tab, field, checkbox and link with its accessible name, value, state and a ref. Use it to reach anything that has no app_do command, then ui_act.",
+    inputSchema: { type: "object", properties: { within: { type: "string", description: "CSS selector to limit it to part of the page." }, app: { type: "integer" } } },
+  },
+  {
+    name: "ui_act",
+    description:
+      "Operates one element the way a person would: click, fill (type text), select (an option), check, uncheck, press (a key such as Enter, Escape, ArrowRight, Control+k; target optional), focus, hover, scroll. target is the element's name as ui_snapshot shows it, or its ref.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: { type: "string", enum: ["click", "fill", "select", "check", "uncheck", "press", "focus", "hover", "scroll"] },
+        target: { type: "string" },
+        value: { type: "string" },
+        role: { type: "string", description: "Only elements with this role (button, tab, textbox, combobox, …), when a name is ambiguous." },
+        app: { type: "integer" },
+      },
+      required: ["action"],
+    },
+  },
 ];
+let agentBridge = null;
+/** Saves PNG data URLs in an app result to files, so the agent can read the image. */
+async function savePictures(value) {
+  if (typeof value === "string" && value.startsWith("data:image/png;base64,")) {
+    const file = join(tmpdir(), `mayhem-capture-${Date.now()}-${Math.random().toString(36).slice(2, 7)}.png`);
+    await writeFile(file, Buffer.from(value.slice("data:image/png;base64,".length), "base64"));
+    return file;
+  }
+  if (Array.isArray(value)) return Promise.all(value.map(savePictures));
+  if (value && typeof value === "object") {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) out[k] = await savePictures(v);
+    return out;
+  }
+  return value;
+}
+async function appTool(name, args) {
+  if (!agentBridge) {
+    const { AgentBridge } = await import("./agent-bridge.mjs");
+    agentBridge = new AgentBridge();
+  }
+  const app = args.app;
+  if (name === "app_status") {
+    const status = await agentBridge.call("status", { app });
+    return { ...status, apps: await agentBridge.call("_apps") };
+  }
+  if (name === "app_commands") {
+    const list = await agentBridge.call("commands", { app });
+    return args.prefix ? list.filter((c) => c.name.startsWith(args.prefix)) : list;
+  }
+  if (name === "app_do") return savePictures(await agentBridge.call("run", { name: args.command, args: args.args ?? {}, app }, 60000));
+  if (name === "ui_snapshot") return agentBridge.call("snapshot", { within: args.within, app });
+  if (name === "ui_act") return agentBridge.call("act", { action: args.action, target: args.target, value: args.value, role: args.role, app });
+  throw new Error(`Unknown tool ${name}`);
+}
 function pathFor(path) {
   if (typeof path !== "string" || !path.trim())
     throw new Error("A file path is required.");
@@ -1010,6 +1086,7 @@ export async function execute(name, args) {
       }, duration);
     });
   }
+  if (name.startsWith("app_") || name.startsWith("ui_")) return appTool(name, args);
   if (name === "open_in_app") return openInApp(args.path, args.app);
   if (name === "vendor_cpp")
     return vendorCpp(args.robotDir, { dest: args.dest, snapshot: args.snapshot, check: args.check === true });
@@ -1251,6 +1328,13 @@ export async function execute(name, args) {
 async function main() {
   const [command, path, json] = process.argv.slice(2);
   if (command === "mcp") {
+    // Be the agent bridge hub from the start, so the app finds it before the first app_* call.
+    import("./agent-bridge.mjs")
+      .then(({ AgentBridge }) => {
+        agentBridge ??= new AgentBridge();
+        return agentBridge.ensure();
+      })
+      .catch(() => undefined);
     for await (const line of createInterface({
       input: process.stdin,
       crlfDelay: Infinity,
@@ -1530,6 +1614,21 @@ async function main() {
     // tool <MCP tool name> '<JSON arguments>': any MCP tool from the shell (e.g. list_changes).
     if (!tools.some((t) => t.name === path)) throw new Error(`Unknown tool ${path}. Tools: ${tools.map((t) => t.name).join(", ")}`);
     console.log(JSON.stringify(await execute(path, json ? JSON.parse(json) : {}), null, 2));
+    return;
+  }
+  if (command === "app") {
+    // app status | commands [prefix] | do <command> '<args JSON>' | snapshot | act <action> <target> [value]
+    const rest = process.argv.slice(4);
+    const run = {
+      status: () => execute("app_status", {}),
+      commands: () => execute("app_commands", { prefix: path === "commands" ? json : undefined }),
+      do: () => execute("app_do", { command: json, args: rest[0] ? JSON.parse(rest[0]) : {} }),
+      snapshot: () => execute("ui_snapshot", {}),
+      act: () => execute("ui_act", { action: json, target: rest[0], value: rest[1] }),
+    }[path];
+    if (!run) throw new Error("Usage: node scripts/mayhem.mjs app status | commands [prefix] | do <command> '<args JSON>' | snapshot | act <action> [target] [value]");
+    console.log(JSON.stringify(await run(), null, 2));
+    agentBridge?.close();
     return;
   }
   if (command === "example") {
