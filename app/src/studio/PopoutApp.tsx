@@ -5,6 +5,7 @@ import { PANE_LABEL } from "./core/layout.ts";
 import { DashboardView } from "./Tiles";
 import { Timeline } from "./Timeline";
 import { MenuHost } from "./Menu";
+import { Notice } from "./Notice";
 import { usePopoutSync, type PopoutTarget } from "./popout";
 import "./studio.css";
 import "./studio-nav.css";
@@ -47,6 +48,7 @@ export function PopoutApp({ target }: { target: PopoutTarget }) {
   return (
     <div className="st-app st-popout" data-popout={target.id}>
       <MenuHost />
+      <Notice />
       <div className="st-popout-bar">
         <AppWindow size={14} />
         <strong>{title}</strong>

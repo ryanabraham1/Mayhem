@@ -137,13 +137,15 @@ export function TuneInput({ name, ntType, current, tuned, label }: { name: strin
       value={draft ?? shown}
       onFocus={(e) => {
         setDraft(shown);
-        requestAnimationFrame(() => e.target.select());
+        const input = e.currentTarget;
+        requestAnimationFrame(() => { if (document.activeElement === input) input.select(); });
       }}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={commit}
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
       onKeyDown={(e) => {
+        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") return;
         e.stopPropagation();
         if (e.key === "Enter") (e.target as HTMLInputElement).blur();
         if (e.key === "Escape") {
@@ -186,12 +188,20 @@ export function TuneBool({ name, current, tuned, label }: { name: string; curren
 // ---- Hover card ----
 
 const KNOWN = new Set(["units", "unit", "description", "source"]);
+/** Shown on their own rows for computed entries. */
+const COMPUTED_KEYS = new Set(["doglog.formula", "formula", "problem"]);
 
 /** What the hover card shows for a signal: its full name, type, record count and metadata. */
 export function EntryTipBody({ log, id, label, type }: { log: LogData; id: string; label: string; type: string }) {
   const e = log.entry(id);
   const rows: [string, ReactNode][] = [];
   rows.push(["Type", <code key="t">{type || e?.type || "folder"}</code>]);
+  const computed = e && e.key === id ? log.computed.get(e.key) : undefined;
+  if (computed) {
+    rows.push(["Formula", <code key="f" className="st-tip-formula">{computed.formula}</code>]);
+    rows.push(["Computed", computed.defined ? "Defined in this dashboard" : "Logged formula (DogLog)"]);
+    if (computed.problem) rows.push(["Problem", <span key="p" className="st-tip-problem">{computed.problem}</span>]);
+  }
   if (e && e.key === id) rows.push(["Records", e.count.toLocaleString()]);
   let meta: Record<string, unknown> | null = null;
   let rawMeta = "";
@@ -208,7 +218,7 @@ export function EntryTipBody({ log, id, label, type }: { log: LogData; id: strin
     const units = meta.units ?? meta.unit;
     if (units !== undefined && units !== "") rows.push(["Units", String(units)]);
     if (meta.description) rows.push(["About", String(meta.description)]);
-    for (const [k, v] of Object.entries(meta)) if (!KNOWN.has(k)) rows.push([k, typeof v === "string" ? v : JSON.stringify(v)]);
+    for (const [k, v] of Object.entries(meta)) if (!KNOWN.has(k) && !(computed && COMPUTED_KEYS.has(k))) rows.push([k, typeof v === "string" ? v : JSON.stringify(v)]);
   } else if (rawMeta) rows.push(["Metadata", rawMeta]);
   return (
     <>
@@ -259,14 +269,14 @@ export function ResizeHandle() {
       role="separator"
       aria-orientation="vertical"
       aria-label="Resize signal list"
-      aria-valuenow={width}
+      aria-valuenow={width ?? undefined}
       aria-valuemin={200}
       aria-valuemax={640}
       tabIndex={0}
       onPointerDown={(e) => {
         e.preventDefault();
         const startX = e.clientX;
-        const start = width;
+        const start = width ?? e.currentTarget.parentElement?.getBoundingClientRect().width ?? 256;
         setActive(true);
         const el = e.currentTarget;
         el.setPointerCapture(e.pointerId);
@@ -281,11 +291,12 @@ export function ResizeHandle() {
         el.addEventListener("pointerup", up);
         el.addEventListener("pointercancel", up);
       }}
-      onDoubleClick={() => usePrefs.getState().set({ sidebarWidth: 280 })}
+      onDoubleClick={() => usePrefs.getState().set({ sidebarWidth: null })}
       onKeyDown={(e) => {
         const step = e.shiftKey ? 40 : 10;
-        if (e.key === "ArrowLeft") usePrefs.getState().set({ sidebarWidth: clampWidth(width + step) });
-        else if (e.key === "ArrowRight") usePrefs.getState().set({ sidebarWidth: clampWidth(width - step) });
+        const now = width ?? e.currentTarget.parentElement?.getBoundingClientRect().width ?? 256;
+        if (e.key === "ArrowLeft") usePrefs.getState().set({ sidebarWidth: clampWidth(now + step) });
+        else if (e.key === "ArrowRight") usePrefs.getState().set({ sidebarWidth: clampWidth(now - step) });
         else return;
         e.preventDefault();
       }}

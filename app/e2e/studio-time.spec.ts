@@ -47,7 +47,7 @@ async function listRow(page: Page, name: string) {
 }
 
 /** The number shown beside a signal in the list. */
-const shownValue = async (row: ReturnType<Page["getByRole"]>) => Number((await row.innerText()).match(/(-?[\d.]+)\s*$/)![1]);
+const shownValue = async (row: ReturnType<Page["getByRole"]>) => parseFloat(await row.locator("[data-value]").innerText());
 /** studioMatchLog's battery voltage at a time: 12.4 − (t mod 10)·0.08 V, logged every 20 ms. */
 const voltsAt = (t: number) => 12.4 - ((Math.floor(t * 50 + 1e-6) / 50) % 10) * 0.08;
 /** The hovered or selected time the graph reports. */
@@ -148,14 +148,14 @@ test("←/→ step by AdvantageKit cycle, else 20 ms; the console previews and d
   await page.keyboard.press("ArrowLeft");
   await expect(readout(page)).toHaveAccessibleName(/^Time 1\.50s/);
   const angle = await listRow(page, "Arm/Angle");
-  await expect(angle).toContainText(/30$/);
+  await expect(angle.locator("[data-value]")).toHaveText(/^30\b/);
 
   // The console (on the dashboard built for this log): hovering a line previews its time (the arm's angle
   // then); right-click deselects.
   const line = page.getByRole("log", { name: "Console messages" }).getByRole("button", { name: /Arm homing/ });
   await page.getByLabel("Search signals").fill("Arm/Angle");
   await line.hover();
-  await expect(angle).toContainText(/10$/);
+  await expect(angle.locator("[data-value]")).toHaveText(/^10\b/);
   await line.click({ button: "right" });
   await expect(page.getByRole("log", { name: "Console messages" }).locator(".is-cursor")).toHaveCount(0);
 

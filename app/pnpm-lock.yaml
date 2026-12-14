@@ -36,6 +36,9 @@ importers:
       '@tauri-apps/plugin-updater':
         specifier: ~2.11.0
         version: 2.11.0
+      '@team581/log-formula':
+        specifier: 1.3.0
+        version: 1.3.0
       lucide-react:
         specifier: ^1.48.0
         version: 1.48.0(react@19.3.0)
@@ -181,6 +184,12 @@ packages:
 
   '@jridgewell/trace-mapping@0.3.31':
     resolution: {integrity: sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw==}
+
+  '@lezer/common@1.5.7':
+    resolution: {integrity: sha512-3+3PN+M/3xSjrlQz8/wBPOl+JYGJ+G37ZszHfnhphFwj41qPUPxsz4WEic3ZyVpL23rX1qefaGqz0lA7jGUqwg==}
+
+  '@lezer/lr@1.4.13':
+    resolution: {integrity: sha512-Ez6qF9rXdnR/7hTcA6kHq1uTcPV+17hyUFjiHBVYNi0a81TgbkC0SwiNvxcuUMkvX7phuhTHo+QAXh9L2kjGdg==}
 
   '@oxc-project/types@0.151.0':
     resolution: {integrity: sha512-J1yXrIlNDZVzE3ada310xeAw7nH8yCAyLPuUIsjKatFPmfn5bS1oW+cM+QsGOtVWd5nhSpbwZWx/rue+r5Z+PA==}
@@ -379,6 +388,9 @@ packages:
 
   '@tauri-apps/plugin-updater@2.11.0':
     resolution: {integrity: sha512-AE36XkOoSna24G40jZMY15nzAnkXEPL/73tGoseGrtGOHuI/cZwWzHpZFLjKXDPgzYZ435z1gHu28LgrsBwIxQ==}
+
+  '@team581/log-formula@1.3.0':
+    resolution: {integrity: sha512-GMisc2qCSxDBYxutcYO5frGVByRFCnWhbmtVWuGPG3Gftih7ssfW+esPWkxLvHvwdRUoXl/ooHdWDE4HcY+0jg==}
 
   '@testing-library/dom@10.4.2':
     resolution: {integrity: sha512-yzr2S9HyAIdhz2/6qHgbs665Q7PKVcDF05vsOlHPxG1mo36gKVesdYVeDLnXgfjJ03CrKRk08knc6+E/9m8v2Q==}
@@ -605,6 +617,9 @@ packages:
   chai@6.2.2:
     resolution: {integrity: sha512-NUPRluOfOiTKBKvWPtSD4PhFvWCqOi0BGStNWs57X9js7XGTprSmFoz5F0tWhR4WPjNeR9jXqdC7/UpSJTnlRg==}
     engines: {node: '>=18'}
+
+  convert@8.2.1:
+    resolution: {integrity: sha512-3crshRmSB+TVs0B66s7ud9CJnDoi4ks9sBwdnjrRkYgFvUo+cByW5TFQlTGq11cGOO5TWdJra6zcch69h9I5dA==}
 
   css-tree@3.2.1:
     resolution: {integrity: sha512-X7sjQzceUhu1u7Y/ylrRZFU2FS6LRiFVp6rKLPg23y3x3c3DOKAwuXGDp+PAGjh6CSnCjYeAul8pcT8bAl+lSA==}
@@ -1106,6 +1121,12 @@ snapshots:
       '@jridgewell/resolve-uri': 3.1.2
       '@jridgewell/sourcemap-codec': 1.6.0
 
+  '@lezer/common@1.5.7': {}
+
+  '@lezer/lr@1.4.13':
+    dependencies:
+      '@lezer/common': 1.5.7
+
   '@oxc-project/types@0.151.0': {}
 
   '@playwright/test@1.65.0':
@@ -1223,6 +1244,12 @@ snapshots:
   '@tauri-apps/plugin-updater@2.11.0':
     dependencies:
       '@tauri-apps/api': 2.11.1
+
+  '@team581/log-formula@1.3.0':
+    dependencies:
+      '@lezer/common': 1.5.7
+      '@lezer/lr': 1.4.13
+      convert: 8.2.1
 
   '@testing-library/dom@10.4.2':
     dependencies:
@@ -1372,6 +1399,8 @@ snapshots:
       require-from-string: 2.0.2
 
   chai@6.2.2: {}
+
+  convert@8.2.1: {}
 
   css-tree@3.2.1:
     dependencies:

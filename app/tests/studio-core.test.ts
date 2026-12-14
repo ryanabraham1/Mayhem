@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { LiveLog, encodeValue } from "../src/studio/core/live.ts";
 import { formatValue } from "../src/studio/core/source.ts";
-import { autoDashboard, emptyWorkspace, fitWorkspace, type Workspace } from "../src/studio/core/layout.ts";
+import { autoDashboard, emptyWorkspace, fitWorkspace, migrateStarter, type Workspace } from "../src/studio/core/layout.ts";
 import { robotAddress } from "../src/studio/core/nt4.ts";
 
 const us = (s: number) => Math.round(s * 1e6);
@@ -74,32 +74,38 @@ describe("fitting dashboards to a log", () => {
   const other = () => autoDashboard([{ id: "/Other/BatteryVoltage", name: "/Other/BatteryVoltage", type: "double" }], "Other robot");
   const ws = (...dashboards: ReturnType<typeof other>[]): Workspace => ({ version: 1, dashboards, active: dashboards[0].id });
 
-  it("fills an empty dashboard in place", () => {
+  it("keeps a new dashboard empty even when the log has recognizable signals", () => {
     const w = emptyWorkspace();
-    const next = fitWorkspace(w, entries, has);
-    expect(next.dashboards).toHaveLength(1);
-    expect(next.dashboards[0].name).toBe("Main");
-    expect(Object.values(next.dashboards[0].panes).flatMap((p) => p.signals.map((s) => s.id))).toContain("/Odometry/Robot");
+    expect(fitWorkspace(w, has)).toBe(w);
+  });
+
+  it("keeps the old four-pane Main available behind a blank dashboard", () => {
+    const main = autoDashboard([...entries,
+      { id: "modules", name: "ModuleStates", type: "double[]" },
+      { id: "messages", name: "messages", type: "string" },
+    ], "Main");
+    const next = migrateStarter(ws(main));
+    expect(next.dashboards[1]).toBe(main);
+    expect(next.dashboards[0].root).toBeNull();
+    expect(next.active).toBe(next.dashboards[0].id);
+    expect(migrateStarter(next)).toBe(next);
   });
 
   it("leaves a dashboard alone when it shows some of the log", () => {
     const mine = autoDashboard(entries, "Mine");
     const w = ws(mine, other());
-    expect(fitWorkspace(w, entries, has)).toBe(w);
+    expect(fitWorkspace(w, has)).toBe(w);
   });
 
   it("switches to the dashboard that shows the log when the open one shows none of it", () => {
     const mine = autoDashboard(entries, "Mine");
     const w = ws(other(), mine);
-    expect(fitWorkspace(w, entries, has).active).toBe(mine.id);
+    expect(fitWorkspace(w, has).active).toBe(mine.id);
   });
 
-  it("builds a new dashboard when none show the log, keeping the others", () => {
+  it("does not generate panes when no dashboard matches", () => {
     const w = ws(other());
-    const next = fitWorkspace(w, entries, has, "Live");
-    expect(next.dashboards.map((d) => d.name)).toEqual(["Other robot", "Live"]);
-    expect(next.active).toBe(next.dashboards[1].id);
-    expect(fitWorkspace({ ...next, active: w.active }, entries, has, "Live").active).toBe(next.dashboards[1].id);
+    expect(fitWorkspace(w, has)).toBe(w);
   });
 });
 

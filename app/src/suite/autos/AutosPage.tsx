@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   CircleCheck,
   CircleDot,
@@ -95,7 +95,8 @@ export function AutosPage({ s }: { s: SuiteState }) {
   }, [s.selected]); // eslint-disable-line react-hooks/exhaustive-deps
   const shortcuts = useRef({ s, legs, focusLeg, inspect });
   shortcuts.current = { s, legs, focusLeg, inspect };
-  useEffect(() => {
+  // Listen before the page is painted: a key pressed as soon as the field shows must not be lost.
+  useLayoutEffect(() => {
     const handler = (event: KeyboardEvent) => {
       if (
         (event.target as HTMLElement)?.closest(

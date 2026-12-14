@@ -18,6 +18,7 @@ async function openLog(page: Page) {
   await page.getByRole("button", { name: "Studio", exact: true }).click();
   await page.getByLabel("Open log file").setInputFiles({ name: "analysis.wpilog", mimeType: "application/octet-stream", buffer: Buffer.from(analysisLog()) });
   await expect(page.getByLabel("Library").getByText("analysis.wpilog")).toBeVisible();
+  await page.getByRole("button", { name: "Build from this log" }).click();
   await expect(pane(page, "Line graph")).toBeVisible();
   return errors;
 }
@@ -176,7 +177,8 @@ test("line graph: units on chips and axes, unit switching, conversions, axis loc
 
 test("statistics: time ranges, measures, reference and error, histogram range and step", async ({ page }) => {
   const errors = await openLog(page);
-  await page.getByRole("button", { name: "Add statistics" }).click();
+  await page.getByRole("button", { name: "Add view" }).click();
+  await page.getByRole("menuitem", { name: "Statistics" }).click();
   const stats = pane(page, "Statistics");
   await addSignal(page, stats, "Setpoint", "Setpoint");
   await addSignal(page, stats, "Measured", "Measured");
@@ -221,7 +223,8 @@ test("statistics: time ranges, measures, reference and error, histogram range an
 
 test("table: only changes, jump to a time and to the cursor, columns reorder by dragging", async ({ page }) => {
   const errors = await openLog(page);
-  await page.getByRole("button", { name: "Add table" }).click();
+  await page.getByRole("button", { name: "Add view" }).click();
+  await page.getByRole("menuitem", { name: "Table" }).click();
   const table = pane(page, "Table");
   await addSignal(page, table, "Setpoint", "Setpoint");
   await addSignal(page, table, "State", "State");

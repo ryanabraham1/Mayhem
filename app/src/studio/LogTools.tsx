@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Download, FilePlus2, FolderOpen } from "lucide-react";
+import { FolderOpen, Plus } from "lucide-react";
 import { useStudio } from "./store";
 import { addFiles } from "./actions";
 import { LOG_FILE_ACCEPT } from "./core/convert.ts";
@@ -60,19 +60,19 @@ export function OpenLogTools({ openFilePicker }: { openFilePicker: () => void })
       />
       <div className="st-lib-buttons">
         <button className="st-btn st-btn-sm" onClick={openFilePicker}>
-          <FolderOpen size={13} /> Open file…
+          <FolderOpen size={14} /> Open file…
         </button>
         {log && !live && (
           <button className="st-btn st-btn-sm" disabled={adding || status === "loading"} onClick={() => input.current?.click()} title="Add another log to this one, lined up in time (its fields go under /Log1, /Log2…)">
-            <FilePlus2 size={13} /> {adding ? "Adding…" : "Add log…"}
-          </button>
-        )}
-        {log && (
-          <button className="st-btn st-btn-sm" onClick={openExportDialog} title="Save this log, or part of it, as CSV, WPILOG or MCAP">
-            <Download size={13} /> Export…
+            <Plus size={14} /> {adding ? "Adding…" : "Add log…"}
           </button>
         )}
       </div>
+      {log && (
+        <button type="button" className="st-link-btn st-lib-link" onClick={openExportDialog} title="Save this log, or part of it, as CSV, WPILOG or MCAP">
+          Export log…
+        </button>
+      )}
     </>
   );
 }

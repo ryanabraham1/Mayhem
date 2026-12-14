@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import { registerCommands } from "../control/registry";
 import { activeDashboard, PANE_LABEL, type PaneKind } from "./core/layout.ts";
 import { useStudio } from "./store";
+import { redoDashboard, reopenDashboard, undoDashboard } from "./DashboardHistory";
 
 export const MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 /** The primary modifier's name: ⌘ on a Mac, Ctrl elsewhere. */
@@ -35,6 +36,8 @@ export interface ShortcutHost {
 
 const mod = (e: KeyboardEvent) => (MAC ? e.metaKey : e.ctrlKey);
 const plain = (e: KeyboardEvent) => !e.metaKey && !e.ctrlKey && !e.altKey;
+/** Text fields keep their own undo and redo. */
+const inField = (e: KeyboardEvent) => !!(e.target as HTMLElement | null)?.closest?.("input, textarea, select, [contenteditable=true]");
 
 /** AdvantageScope's Option+letter shortcuts for new tabs; here they add a pane to the dashboard. */
 export const NEW_VIEW_KEYS: [string, PaneKind, string][] = [
@@ -97,7 +100,17 @@ export function shortcutList(host: ShortcutHost): Shortcut[] {
     { id: "prevTab", keys: `${MOD}+←`, label: "Previous dashboard", group: "Dashboards", match: (e) => mod(e) && !e.shiftKey && e.key === "ArrowLeft", run: () => switchDashboard(-1) },
     { id: "moveRight", keys: `${MOD}+]`, label: "Move dashboard right", group: "Dashboards", match: (e) => mod(e) && e.code === "BracketRight", run: () => moveActiveDashboard(1) },
     { id: "moveLeft", keys: `${MOD}+[`, label: "Move dashboard left", group: "Dashboards", match: (e) => mod(e) && e.code === "BracketLeft", run: () => moveActiveDashboard(-1) },
-    { id: "addView", keys: `${MOD}+T`, label: "Add a view…", group: "Views", match: (e) => mod(e) && !e.shiftKey && e.code === "KeyT", run: host.addViewMenu },
+    { id: "undo", keys: `${MOD}+Z`, label: "Undo the last change to this dashboard", group: "Dashboards", match: (e) => mod(e) && !e.shiftKey && !e.altKey && e.code === "KeyZ" && !inField(e), run: undoDashboard },
+    {
+      id: "redo",
+      keys: MAC ? `Shift+${MOD}+Z` : `Shift+${MOD}+Z or ${MOD}+Y`,
+      label: "Redo the change undone last",
+      group: "Dashboards",
+      match: (e) => mod(e) && !e.altKey && !inField(e) && ((e.shiftKey && e.code === "KeyZ") || (!MAC && !e.shiftKey && e.code === "KeyY")),
+      run: redoDashboard,
+    },
+    { id: "reopen", keys: `${MOD}+${ALT}+T`, label: "Reopen the dashboard closed last", group: "Dashboards", match: (e) => mod(e) && e.altKey && !e.shiftKey && e.code === "KeyT", run: reopenDashboard },
+    { id: "addView", keys: `${MOD}+T`, label: "Add a view…", group: "Views", match: (e) => mod(e) && !e.shiftKey && !e.altKey && e.code === "KeyT", run: host.addViewMenu },
     {
       id: "closePane",
       keys: `${MOD}+W`,

@@ -79,8 +79,10 @@ async function colours(page: Page, canvas: Locator) {
 
 async function openLog(page: Page) {
   await page.goto("/");
+  await page.getByRole("button", { name: "Toggle navigation" }).click();
   await page.getByRole("button", { name: "Studio", exact: true }).click();
   await page.getByLabel("Open log file").setInputFiles({ name: "drive.wpilog", mimeType: "application/octet-stream", buffer: robotLog() });
+  await page.getByRole("button", { name: "Build from this log" }).click();
   await expect(page.getByRole("region", { name: "2D field", exact: true })).toBeVisible();
 }
 
@@ -133,12 +135,18 @@ test("downloads the season's real field, draws the team's robot CAD with its mov
   expect(field.blue.x).toBeLessThan(0.4);
   await page.screenshot({ path: test.info().outputPath("real-field.png") });
 
-  // The robot's arm (orange) is a component: dropping the component poses on the pane swings it up.
+  // Setup picks the matching position and component array without dragging.
+  await pane.getByRole("button", { name: "Set up robot" }).click();
+  const setup = page.getByRole("dialog", { name: "Set up 3D robot" });
+  await expect(setup.getByLabel("Moving parts")).toHaveValue("/RealOutputs/Robot/Components");
+  await expect(setup.getByRole("status")).toContainText("Matched 1 component pose");
+  await setup.getByRole("button", { name: "Apply setup" }).click();
   await pane.getByRole("button", { name: "Robot", exact: true }).click();
   await expect(pane.getByRole("button", { name: "Robot", exact: true })).toHaveAttribute("aria-pressed", "true");
-  await dropOn(page, "/RealOutputs/Robot/Components", pane);
   await expect(pane.getByRole("listitem").filter({ hasText: "Components" })).toBeVisible();
   // At the start it points straight ahead, end-on to this camera; five seconds later it stands up.
+  // Wait for the 420 ms camera move before comparing the arm at two times.
+  await page.waitForTimeout(500);
   const endOn = (await colours(page, view)).orange.n;
   await page.getByRole("button", { name: "Forward 5 seconds" }).click();
   await expect.poll(async () => (await colours(page, view)).orange.n).toBeGreaterThan(Math.max(60, endOn * 3));
@@ -216,4 +224,74 @@ test("without the desktop app or a shipped field the 3D field is the simple one,
   await page.getByRole("menuitemcheckbox", { name: "Camera: robot", exact: true }).click();
   await expect(pane.getByRole("button", { name: "Robot", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(pane.getByLabel("Field of view")).toHaveValue("90");
+});
+
+test("moves freely around the 3D field: W A S D fly, Q and E go down and up, and scrolling flies through", async ({ page }) => {
+  page.on("pageerror", (error) => {
+    throw error;
+  });
+  // The simple field: software WebGL draws the real one at seconds a frame, and this is about the camera.
+  await routeBundled(page);
+  await openLog(page);
+  const pane = await newField3d(page, "/RealOutputs/Odometry/Robot");
+  const view = pane.getByLabel(/^3D field view/);
+  await expect(view).toBeVisible();
+  await pane.getByRole("status", { name: "3D field notes" }).getByRole("button", { name: "Hide note" }).click();
+  await page.waitForTimeout(500);
+  // Where the camera is (x,y,z in metres, two decimals), as the view reports it each frame.
+  const at = async () => (await view.getAttribute("data-camera"))!.split(",").map(Number);
+  const aim = async () => (await view.getAttribute("data-target"))!;
+  const fly = async (key: string, ms: number) => {
+    const from = await at();
+    await page.keyboard.down(key);
+    await page.waitForTimeout(ms);
+    await page.keyboard.up(key);
+    await expect.poll(async () => Math.hypot(...(await at()).map((v, i) => v - from[i])), { message: `fly key ${key}` }).toBeGreaterThan(0.3);
+    return [from, await at()];
+  };
+
+  // Fly forward, across the field, and the picture changes with it.
+  const start = (await view.screenshot()).toString("base64");
+  await view.click();
+  await fly("w", 900);
+  await expect.poll(async () => (await view.screenshot()).toString("base64")).not.toBe(start);
+  // The keys are the view's: playback and the other shortcuts did not see them.
+  await expect(page.getByRole("button", { name: "Play", exact: true })).toBeVisible();
+
+  // Sideways, up and down, back.
+  for (const key of ["d", "a", "s"]) await fly(key, 500);
+  const [belowUp, aboveUp] = await fly("e", 500);
+  expect(aboveUp[2]).toBeGreaterThan(belowUp[2]);
+  const [aboveDown, belowDown] = await fly("q", 500);
+  expect(belowDown[2]).toBeLessThan(aboveDown[2]);
+
+  // I/J/K/L look around from where the camera is: the picture changes, the camera stays put.
+  for (const key of ["j", "i", "l", "k"]) {
+    const [before, from] = [await aim(), await at()];
+    await page.keyboard.down(key);
+    await page.waitForTimeout(400);
+    await page.keyboard.up(key);
+    await expect.poll(aim, { message: `look key ${key}` }).not.toBe(before);
+    expect(await at()).toEqual(from);
+  }
+
+  // Scrolling in never stops at a point: it keeps carrying the camera forward.
+  const box = (await view.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  for (let i = 0; i < 40; i++) await page.mouse.wheel(0, -400);
+  await page.waitForTimeout(400);
+  const deep = await at();
+  for (let i = 0; i < 20; i++) await page.mouse.wheel(0, -400);
+  await expect.poll(async () => Math.hypot(...(await at()).map((v, i) => v - deep[i]))).toBeGreaterThan(0.5);
+  await page.screenshot({ path: test.info().outputPath("free-camera.png") });
+
+  // The camera stays where it was left: switching dashboards and back keeps the view.
+  await page.waitForTimeout(600);
+  const left = await at();
+  await page.getByRole("button", { name: "New dashboard" }).click();
+  await page.getByRole("tab", { name: /^Main/ }).click();
+  await expect.poll(async () => (await pane.getByLabel(/^3D field view/).getAttribute("data-camera")) ?? "").toBe(left.map((v) => v.toFixed(2)).join(","));
+  // Choosing the Field preset goes back to the framed field.
+  await pane.getByRole("button", { name: "Field", exact: true }).click();
+  await expect.poll(async () => (await pane.getByLabel(/^3D field view/).getAttribute("data-camera")) ?? "").not.toBe(left.map((v) => v.toFixed(2)).join(","));
 });
