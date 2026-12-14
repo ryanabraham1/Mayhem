@@ -41,6 +41,29 @@ function standIn(red: boolean) {
 
 /** Where the inset's camera sits, in the robot's own frame (x forward, y left, z up). */
 const INSET: Record<InsetView, [number, number, number]> = { quarter: [1.5, 1.2, 1.0], side: [0, 1.9, 0.45], top: [0.01, 0, 2.3] };
+/** The point on the robot the inset's camera looks at, in the robot's frame. */
+const INSET_TARGET = new THREE.Vector3(0, 0, 0.3);
+/** The inset's camera turned by hand: around the robot (turning with it), up from its floor, and how far. */
+export interface InsetOrbit {
+  around: number;
+  up: number;
+  distance: number;
+}
+/** A preset inset camera as an orbit, to turn from. */
+export function insetOrbitOf(view: InsetView): InsetOrbit {
+  const v = new THREE.Vector3(...INSET[view]).sub(INSET_TARGET);
+  return { around: Math.atan2(v.y, v.x), up: Math.asin(v.z / v.length()), distance: v.length() };
+}
+/** Turns the inset's camera by a drag of dx, dy pixels; zooms by a wheel of `zoom` (pixels, + is out). */
+export function turnInset(o: InsetOrbit, dx: number, dy: number, zoom = 0): InsetOrbit {
+  return {
+    around: o.around - dx * 0.01,
+    up: Math.max(-0.15, Math.min(Math.PI / 2 - 0.01, o.up + dy * 0.01)),
+    distance: Math.max(0.5, Math.min(6, o.distance * Math.exp(zoom * 0.001))),
+  };
+}
+const insetEye = (o: InsetOrbit) =>
+  new THREE.Vector3(Math.cos(o.up) * Math.cos(o.around), Math.cos(o.up) * Math.sin(o.around), Math.sin(o.up)).multiplyScalar(o.distance).add(INSET_TARGET);
 
 /**
  * The live sim in 3D: the whole field with the robot on it (drag to orbit, scroll to zoom; the
@@ -75,6 +98,13 @@ export function Live3D({
   const [inset, setInset] = useState<InsetView>("quarter");
   const insetRef = useRef(inset);
   insetRef.current = inset;
+  /** The inset's camera turned by hand (drag in the close-up; scroll zooms); a preset button puts it back. */
+  const insetOrbit = useRef<InsetOrbit | undefined>(undefined);
+  const dragging = useRef<{ x: number; y: number } | undefined>(undefined);
+  const pickInset = (v: InsetView) => {
+    insetOrbit.current = undefined;
+    setInset(v);
+  };
   const poseRef = useRef(pose);
   poseRef.current = pose;
   const speedRef = useRef(speed);
@@ -114,6 +144,10 @@ export function Live3D({
         dirty = true;
       },
       pick: (x, y) => pickAt(world, camera, renderer.domElement, offset, x, y),
+      cameras: () => ({
+        main: [camera.position.x + offset.x, camera.position.y + offset.y, camera.position.z],
+        inset: insetDrawn ? [insetDrawn.x + offset.x, insetDrawn.y + offset.y, insetDrawn.z] : undefined,
+      }),
       get scene() {
         return world;
       },
@@ -175,6 +209,8 @@ export function Live3D({
     const eye = new THREE.Vector3();
     let followed: THREE.Vector3 | undefined;
     let drawn: unknown[] = [];
+    /** Where the inset's camera was last drawn from. */
+    let insetDrawn: THREE.Vector3 | undefined;
     controls.addEventListener("change", () => (dirty = true));
     const render = () => {
       raf = requestAnimationFrame(render);
@@ -206,7 +242,7 @@ export function Live3D({
       const s = live.current;
       const p2 = poseRef.current;
       const frameBox = frame.current?.getBoundingClientRect();
-      const inputs = [s, p2, robot, insetRef.current, frameBox?.width, frameBox?.height, frameBox?.left, frameBox?.top];
+      const inputs = [s, p2, robot, insetRef.current, insetOrbit.current, frameBox?.width, frameBox?.height, frameBox?.left, frameBox?.top];
       if (!dirty && inputs.every((v, i) => v === drawn[i])) return;
       dirty = false;
       lastDraw = t;
@@ -254,9 +290,10 @@ export function Live3D({
       world.background = studio;
       world.fog = null;
       yaw.setFromAxisAngle(new THREE.Vector3(0, 0, 1), new THREE.Euler().setFromQuaternion(robot.root.quaternion, "ZYX").z);
-      eye.set(...INSET[insetRef.current]).applyQuaternion(yaw).add(robot.root.position);
+      eye.copy(insetOrbit.current ? insetEye(insetOrbit.current) : new THREE.Vector3(...INSET[insetRef.current])).applyQuaternion(yaw).add(robot.root.position);
       close.position.copy(eye);
-      close.lookAt(robot.root.position.x, robot.root.position.y, robot.root.position.z + 0.3);
+      insetDrawn = eye.clone();
+      close.lookAt(robot.root.position.x, robot.root.position.y, robot.root.position.z + INSET_TARGET.z);
       close.aspect = bw / bh;
       close.updateProjectionMatrix();
       renderer.setViewport(x, y, bw, bh);
@@ -282,12 +319,35 @@ export function Live3D({
   return (
     <div className="mx-live-3d" ref={host} role="region" aria-label="Field in 3D" title="Drag to orbit, scroll to zoom">
       {status && <p className="mx-live-3d-status">{status}</p>}
-      <div className="mx-live-inset" ref={frame} role="group" aria-label="Robot close-up">
+      <div
+        className="mx-live-inset"
+        ref={frame}
+        role="group"
+        aria-label="Robot close-up"
+        title="Drag to turn around the robot, scroll to zoom"
+        onPointerDown={(e) => {
+          if (e.target !== e.currentTarget) return;
+          e.currentTarget.setPointerCapture(e.pointerId);
+          dragging.current = { x: e.clientX, y: e.clientY };
+        }}
+        onPointerMove={(e) => {
+          const from = dragging.current;
+          if (!from) return;
+          insetOrbit.current = turnInset(insetOrbit.current ?? insetOrbitOf(insetRef.current), e.clientX - from.x, e.clientY - from.y);
+          dragging.current = { x: e.clientX, y: e.clientY };
+        }}
+        onPointerUp={() => (dragging.current = undefined)}
+        onPointerCancel={() => (dragging.current = undefined)}
+        onWheel={(e) => {
+          e.stopPropagation();
+          insetOrbit.current = turnInset(insetOrbit.current ?? insetOrbitOf(insetRef.current), 0, 0, e.deltaY);
+        }}
+      >
         <span className="mx-live-inset-label">Robot</span>
         <Segmented
           label="Robot camera"
           value={inset}
-          onChange={setInset}
+          onChange={pickInset}
           options={[
             { value: "quarter", label: "3/4" },
             { value: "side", label: "Side" },

@@ -110,6 +110,8 @@ export interface Inspectable {
   look: (eye: V3, target: V3) => void;
   /** Everything along the line of sight through a pixel of the canvas (CSS pixels from its top left), nearest first. */
   pick?: (x: number, y: number) => Picked[];
+  /** Where the view's cameras are (field metres): the main one and the robot close-up's. */
+  cameras?: () => { main: V3; inset?: V3 };
   /** The scene itself, for a check to look into (hide a part and see what changes). */
   scene?: THREE.Scene;
 }

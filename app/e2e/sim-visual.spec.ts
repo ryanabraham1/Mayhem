@@ -426,3 +426,37 @@ test("2026 REBUILT: the live sim draws every Fuel where the robot code's sim has
   const tag = r.tags.find((t) => t.id === 26)!;
   await tagPicture(page, "2026-apriltag-26", 26, tag.center, tag.normal);
 });
+
+test("the robot close-up turns around the robot when dragged and zooms when scrolled, leaving the field view where it was", async ({ page }) => {
+  const frames = fixture("offseason-2026.json");
+  const repo = projectRepo({ name: "2026 REBUILT", width: 16.541, height: 8.0692 }, { x: frames[0].RobotPose[0], y: frames[0].RobotPose[1] });
+  await openLive(page, repo, frames, "Competition");
+  await showFrame(page, frames, 0);
+  const cameras = () => page.evaluate(() => (document.querySelector(".mx-live-3d canvas") as any).mayhem3d.cameras()) as Promise<{ main: V3; inset: V3 }>;
+  const before = await cameras();
+  const robot = frames[0].RobotPose.slice(0, 3) as V3;
+  const inset = page.getByRole("group", { name: "Robot close-up" });
+  await shot(page, "inset-3-4");
+  // Drag across the close-up: its camera goes round the robot, at the same distance; the field view stays.
+  const box = (await inset.boundingBox())!;
+  await page.mouse.move(box.x + box.width * 0.3, box.y + box.height * 0.4);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.7, box.y + box.height * 0.5, { steps: 6 });
+  await page.mouse.up();
+  await expect.poll(async () => len(sub((await cameras()).inset, before.inset))).toBeGreaterThan(0.5);
+  const turned = await cameras();
+  const flat = (v: V3) => Math.hypot(v[0] - robot[0], v[1] - robot[1]);
+  expect(flat(turned.inset)).toBeCloseTo(flat(before.inset), 0);
+  expect(turned.main).toEqual(before.main);
+  await shot(page, "inset-turned");
+  // Scrolling over it zooms it in; the field view still stays.
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height * 0.4);
+  await page.mouse.wheel(0, -400);
+  await expect.poll(async () => len(sub((await cameras()).inset, robot))).toBeLessThan(len(sub(turned.inset, robot)) - 0.2);
+  expect((await cameras()).main).toEqual(before.main);
+  await shot(page, "inset-zoomed");
+  // A preset puts it back.
+  await inset.getByRole("button", { name: "3/4" }).click();
+  await page.evaluate(() => ((window as any).__visualFrame = 1));
+  await expect.poll(async () => len(sub((await cameras()).inset, before.inset))).toBeLessThan(0.05);
+});

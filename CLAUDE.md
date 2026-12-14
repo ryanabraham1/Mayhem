@@ -15,3 +15,7 @@ The user tests what you hand over; find the problems first. For any change to th
 3. Run `pnpm check` in `app/` (lint, typecheck, unit tests, build, every browser test). It must pass. If you touched `app/src-tauri`, also run `cargo test` there; a new desktop command needs a fake in `scripts/desktop-bridge.mjs`.
 
 When the user corrects how you write code here, add a rule to `scripts/lint.mjs` (with a message that names the root fix) and fix existing violations, instead of adding a line to this file.
+
+# 3D and simulation changes need the visual check
+
+A change to anything drawn in 3D or to the simulation (field and piece models, robot models, the live Simulation view, Changes' 3D replay, Studio's 3D field, AprilTags, cameras) is not done until `app/e2e/sim-visual.spec.ts` passes (`pnpm build`, then `pnpm exec playwright test e2e/sim-visual.spec.ts --workers=1` in `app/`) and you have opened and looked at every screenshot it saved in `app/test-results/sim-visual/`. Say in your report which screenshots you looked at and what you checked in each. When a new kind of scene bug turns up, add a geometry assertion for it there (`canvas.mayhem3d.report()` and `pick()` say what is drawn where), not just a screenshot.

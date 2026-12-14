@@ -321,7 +321,7 @@ export interface PieceShape {
  */
 export async function pieceModel(field: Asset | undefined, name: RegExp): Promise<PieceShape> {
   const config = parseConfig(field);
-  const index = Math.max(0, (config.gamePieces ?? []).findIndex((g) => name.test(g.name ?? "")));
+  const index = (config.gamePieces ?? []).findIndex((g) => name.test(g.name ?? ""));
   const piece = config.gamePieces?.[index];
   const file = `model_${index}.glb`;
   if (field && piece && field.models.includes(file)) {
