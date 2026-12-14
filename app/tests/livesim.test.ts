@@ -130,8 +130,23 @@ describe("live 3D scene", () => {
       { p: [0, 0, 0.3], q: [0, 0.7, 0, 0.7] },
       { p: [0.1, 0, 0.2], q: [0, 0, 0, 1] },
     ]);
-    expect([...scene.pieces]).toEqual([5, 5, 0.125, 6, 6, 0.125, 3, 3, 2]);
-    expect(liveScene(undefined)).toEqual({ robot: undefined, components: [], pieces: new Float32Array() });
+    expect([...scene.points!]).toEqual([5, 5, 0.125, 6, 6, 0.125, 3, 3, 2]);
+    expect(scene.coral).toBeUndefined();
+    expect(liveScene(undefined)).toEqual({ robot: undefined, components: [], points: undefined });
+  });
+
+  it("reads 2025's coral poses and algae, so held and scored coral are drawn turned as the sim has them", () => {
+    const scene = liveScene({
+      "/AdvantageKit/RealOutputs/Sim/Coral": { doubles: [1.2, 5.85, 0.15, 0.7071, 0, -0.7071, 0, 4, 4, 1.2, 1, 0, 0, 0, 9] },
+      "/AdvantageKit/RealOutputs/Sim/Algae": { doubles: [1.2, 5.85, 0.51] },
+      "/AdvantageKit/RealOutputs/Sim/Fuel": { doubles: [1.2, 5.85, 0.15, 4, 4, 1.2] },
+    });
+    // Whole poses only (x, y, z, qw, qx, qy, qz), in WPILib's order.
+    expect([...scene.coral!].map((v) => +v.toFixed(4))).toEqual([1.2, 5.85, 0.15, 0.7071, 0, -0.7071, 0, 4, 4, 1.2, 1, 0, 0, 0]);
+    expect([...scene.algae!].map((v) => +v.toFixed(2))).toEqual([1.2, 5.85, 0.51]);
+    // A robot that logs no algae has none, rather than an empty list that would hide the field's own.
+    expect(liveScene({ "/AdvantageKit/RealOutputs/Sim/Coral": { doubles: [] } }).algae).toBeUndefined();
+    expect(liveScene({ "/AdvantageKit/RealOutputs/Sim/Coral": { doubles: [] } }).coral).toEqual(new Float32Array());
   });
 });
 

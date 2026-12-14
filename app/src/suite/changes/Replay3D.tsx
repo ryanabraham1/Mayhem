@@ -8,7 +8,9 @@ import { invoke, nativeRead } from "../native";
 import { DEFAULT_SEASON, type Season } from "../core/seasons.ts";
 import { useRobotRepo } from "../robotRepo";
 import type { Shaded, WeldPart } from "../core/weld.ts";
-import { bundledAssets, modelBytes } from "../../three/advantageScope.ts";
+import { bundledAssets, modelBytes, type AssetConfig } from "../../three/advantageScope.ts";
+import { tagMesh } from "../../three/aprilTags.ts";
+import { aim, exposeScene, sceneReport } from "../../three/inspect.ts";
 
 /** Robot and field models: the robot repo's own (tools/sim/advantagescope) and AdvantageScope's asset folders. */
 export interface Asset {
@@ -46,40 +48,111 @@ export function model(path: string) {
 }
 /** Field models are welded on this grid (metres): every part bigger than this keeps its shape. */
 const FIELD_GRID = 0.005;
+/**
+ * Field parts drawn exactly as modelled, never welded: the AprilTags (FE-00083, on their plates
+ * FE-00082). Their cells are 2 cm and their printed "ID" text smaller: on a 5 mm grid they came
+ * out as jagged, overlapping blobs that z-fought with the white sheet as the camera moved.
+ */
+export const EXACT_PARTS = /APRILTAG|FE-0008[23]/i;
+/** The welded field's part holding the field model's staged pieces of one kind (its config `gamePieces` name). */
+export const stagedGroupName = (kind: string) => `staged:${kind.toLowerCase()}`;
+
+/** Meshes copied whole into one mesh per material: world-space positions and normals, nothing welded. */
+function bake(parts: Map<THREE.Material, { mesh: THREE.Mesh; place: THREE.Matrix4 }[]>) {
+  const group = new THREE.Group();
+  for (const [material, list] of parts) {
+    const positions: number[] = [];
+    const normals: number[] = [];
+    const index: number[] = [];
+    const v = new THREE.Vector3();
+    const normalMatrix = new THREE.Matrix3();
+    for (const { mesh, place } of list) {
+      const g = mesh.geometry as THREE.BufferGeometry;
+      const pos = g.getAttribute("position");
+      if (!g.getAttribute("normal")) g.computeVertexNormals();
+      const nrm = g.getAttribute("normal");
+      normalMatrix.getNormalMatrix(place);
+      const base = positions.length / 3;
+      for (let i = 0; i < pos.count; i++) {
+        v.fromBufferAttribute(pos, i).applyMatrix4(place);
+        positions.push(v.x, v.y, v.z);
+        v.fromBufferAttribute(nrm, i).applyMatrix3(normalMatrix).normalize();
+        normals.push(v.x, v.y, v.z);
+      }
+      if (g.index) for (let i = 0; i < g.index.count; i++) index.push(base + g.index.getX(i));
+      else for (let i = 0; i < pos.count; i++) index.push(base + i);
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
+    geometry.setIndex(index);
+    const mesh = new THREE.Mesh(geometry, material.clone());
+    mesh.name = material.name;
+    group.add(mesh);
+  }
+  return group;
+}
+
 const light = new Map<string, Promise<THREE.Group>>();
 /**
  * A season field model, light enough to draw at sim rate on any computer: welded on a 5 mm grid
  * in a worker (the 2026 field: 4.3M triangles in 2,967 meshes becomes 0.76M in one mesh per
- * material) with its sharp edges kept. Parts whose names match `hide` are left out. The full
- * model is not kept once this is made.
+ * material) with its sharp edges kept. Parts whose names match `hide` are left out. The AprilTags
+ * (EXACT_PARTS) are kept exact, and each kind of staged game piece (`staged`: node names by kind)
+ * is its own child (stagedGroupName), exact too, so a view can hide them once the sim logs its own
+ * pieces. In AdvantageScope's frame, before the config's rotations. The full model is not kept.
  */
-export function fieldModel(path: string, hide?: RegExp) {
-  const key = `${path}|${hide ?? ""}`;
+export function fieldModel(path: string, hide?: RegExp, staged: Record<string, string[]> = {}) {
+  const key = `${path}|${hide ?? ""}|${JSON.stringify(staged)}`;
   if (!light.has(key)) {
     const making = model(path).then(async (heavy) => {
       heavy.updateMatrixWorld(true);
+      const kindOf = new Map<string, string>();
+      for (const [kind, names] of Object.entries(staged)) for (const n of names) kindOf.set(THREE.PropertyBinding.sanitizeNodeName(n), kind);
       const groups = new Map<THREE.Material, WeldPart[]>();
+      const exact = new Map<THREE.Material, { mesh: THREE.Mesh; place: THREE.Matrix4 }[]>();
+      const pieces = new Map<string, Map<THREE.Material, { mesh: THREE.Mesh; place: THREE.Matrix4 }[]>>();
       const v = new THREE.Vector3();
-      const walk = (o: THREE.Object3D) => {
+      const spots: THREE.Object3D[] = [];
+      const walk = (o: THREE.Object3D, keep?: Map<THREE.Material, { mesh: THREE.Mesh; place: THREE.Matrix4 }[]>) => {
         if (hide?.test(o.name)) return;
+        const kind = kindOf.get(o.name);
+        if (kind) {
+          if (!pieces.has(kind)) pieces.set(kind, new Map());
+          keep = pieces.get(kind);
+        } else if (!keep && EXACT_PARTS.test(o.name)) keep = exact;
+        // Where each modelled AprilTag is (its pattern sheet, FE-00083_ID<n>), so a view can say which tag is where.
+        const tag = /FE-00083_ID(\d+)/.exec(o.name);
+        if (tag && o instanceof THREE.Mesh) {
+          (o.geometry as THREE.BufferGeometry).computeBoundingBox();
+          const spot = new THREE.Object3D();
+          spot.name = `tagspot:${tag[1]}`;
+          (o.geometry as THREE.BufferGeometry).boundingBox!.getCenter(spot.position).applyMatrix4(o.matrixWorld);
+          spots.push(spot);
+        }
         if (o instanceof THREE.Mesh && !Array.isArray(o.material)) {
-          const pos = (o.geometry as THREE.BufferGeometry).getAttribute("position");
-          const index = (o.geometry as THREE.BufferGeometry).index?.array;
-          const parts = groups.get(o.material) ?? [];
-          // An instanced part (EXT_mesh_gpu_instancing) is welded once per copy.
+          // An instanced part (EXT_mesh_gpu_instancing) is placed once per copy.
           const copies = o instanceof THREE.InstancedMesh ? o.count : 1;
-          const place = new THREE.Matrix4();
           for (let c = 0; c < copies; c++) {
-            place.identity();
+            const place = new THREE.Matrix4();
             if (o instanceof THREE.InstancedMesh) o.getMatrixAt(c, place);
             place.premultiply(o.matrixWorld);
+            if (keep) {
+              const list = keep.get(o.material) ?? [];
+              list.push({ mesh: o, place });
+              keep.set(o.material, list);
+              continue;
+            }
+            const pos = (o.geometry as THREE.BufferGeometry).getAttribute("position");
+            const index = (o.geometry as THREE.BufferGeometry).index?.array;
             const positions = new Float32Array(pos.count * 3);
             for (let i = 0; i < pos.count; i++) v.fromBufferAttribute(pos, i).applyMatrix4(place).toArray(positions, 3 * i);
+            const parts = groups.get(o.material) ?? [];
             parts.push({ positions, index: index ? Uint32Array.from(index) : undefined });
+            groups.set(o.material, parts);
           }
-          groups.set(o.material, parts);
         }
-        o.children.forEach(walk);
+        for (const child of o.children) walk(child, keep);
       };
       walk(heavy);
       const materials = [...groups.keys()];
@@ -103,6 +176,14 @@ export function fieldModel(path: string, hide?: RegExp) {
         mesh.name = materials[i].name;
         root.add(mesh);
       });
+      const tags = bake(exact);
+      tags.name = "apriltags";
+      root.add(tags, ...spots);
+      for (const [kind, list] of pieces) {
+        const group = bake(list);
+        group.name = stagedGroupName(kind);
+        root.add(group);
+      }
       matte(root, true);
       models.delete(path);
       return root;
@@ -113,11 +194,46 @@ export function fieldModel(path: string, hide?: RegExp) {
   return light.get(key)!;
 }
 
-/** The field model's parts to leave out: its game pieces when the sim logs every piece, and any staged by name. */
-export function hidden(season: Season, staged: string[] = []) {
-  const escape = (n: string) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const parts = [...(season.simLogsPieces ? [season.gamePiece.source] : []), ...(staged.length ? [`^(?:${staged.map(escape).join("|")})$`] : [])];
-  return parts.length ? new RegExp(parts.join("|"), "i") : undefined;
+/** A field in a 3D view: WPILib's axes, centred on the field centre (draw a WPILib pose at p - offset). */
+export interface FieldScene {
+  root: THREE.Group;
+  /** Half the field's length and width: WPILib's blue-corner origin is at -offset. */
+  offset: THREE.Vector2;
+  /** The field model's staged pieces by kind ("coral", "algae"): shown until the sim logs its own. */
+  staged: Map<string, THREE.Object3D>;
+}
+
+/**
+ * The season's field, ready to add to a scene: the light model (fieldModel) turned by its config,
+ * then half a turn about z, as AdvantageScope does for its "wall-blue" fields (their models have the
+ * blue wall at +x; WPILib's blue wall is at x = 0), with the config's AprilTags (the 2026 model has
+ * plates but no tags). The field's game pieces are left out when the sim logs every one
+ * (season.simLogsPieces); otherwise its staged ones are in `staged`.
+ */
+export async function fieldScene(field: Asset, season: Season): Promise<FieldScene> {
+  const config = JSON.parse(field.config) as AssetConfig;
+  const stagedNames = Object.fromEntries((config.gamePieces ?? []).filter((g) => g.name && g.stagedObjects?.length).map((g) => [g.name!.toLowerCase(), g.stagedObjects!]));
+  const model = (await fieldModel(`${field.dir}/model.glb`, season.simLogsPieces ? season.gamePiece : undefined, season.simLogsPieces ? {} : stagedNames)).clone();
+  model.applyQuaternion(rotations(config.rotations));
+  if (Array.isArray(config.position)) model.position.set(...(config.position as [number, number, number]));
+  const root = new THREE.Group();
+  root.name = "field";
+  root.rotation.z = Math.PI;
+  root.add(model);
+  for (const t of config.aprilTags ?? []) {
+    const mesh = tagMesh(t.variant, t.id);
+    mesh.position.set(...(t.position ?? [0, 0, 0]));
+    mesh.quaternion.copy(rotations(t.rotations));
+    root.add(mesh);
+  }
+  const staged = new Map<string, THREE.Object3D>();
+  for (const kind of Object.keys(stagedNames)) {
+    const group = model.getObjectByName(stagedGroupName(kind));
+    if (group) staged.set(kind, group);
+  }
+  const length = (config.widthInches ?? season.field.length / IN) * IN;
+  const width = (config.heightInches ?? season.field.width / IN) * IN;
+  return { root, offset: new THREE.Vector2(length / 2, width / 2), staged };
 }
 
 const assetLists = new Map<string, Promise<Asset[]>>();
@@ -193,32 +309,33 @@ export function matte(root: THREE.Object3D, field: boolean, hide?: RegExp) {
   });
 }
 
-/** One instanced mesh per part of the game piece model, so hundreds of pieces draw in a few calls. */
-interface PieceMesh {
-  meshes: THREE.InstancedMesh[];
-  /** The piece model's own transform (its config rotations and position). */
+/** A game piece model: its parts (geometry in the piece's own frame) and its config transform. */
+export interface PieceShape {
+  parts: { geometry: THREE.BufferGeometry; material: THREE.Material }[];
+  /** The piece model's own transform (its config rotations and position): coral's tube is moved to centre on the pose. */
   base: THREE.Matrix4;
 }
 
 /**
  * The season's game piece from the field asset (AdvantageScope's model_N.glb for each entry in
- * `gamePieces`; Fuel in 2026, Algae or Coral in 2025), or a plain ball when the field has none.
+ * `gamePieces`; Fuel in 2026, Coral and Algae in 2025), or a plain ball when the field has no piece
+ * by that name.
  */
-export async function pieceModel(field: Asset | undefined, name: RegExp): Promise<{ parts: { geometry: THREE.BufferGeometry; material: THREE.Material }[]; base: THREE.Matrix4 }> {
-  const config = field ? JSON.parse(field.config) : {};
-  const index = Math.max(0, (config.gamePieces ?? []).findIndex((g: { name?: string }) => name.test(g.name ?? "")));
+export async function pieceModel(field: Asset | undefined, name: RegExp): Promise<PieceShape> {
+  const config = (field ? JSON.parse(field.config) : {}) as AssetConfig;
+  const index = (config.gamePieces ?? []).findIndex((g) => name.test(g.name ?? ""));
   const piece = config.gamePieces?.[index];
   const file = `model_${index}.glb`;
   if (field && piece && field.models.includes(file)) {
     try {
       const scene = await model(`${field.dir}/${file}`);
       scene.updateMatrixWorld(true);
-      const parts: { geometry: THREE.BufferGeometry; material: THREE.Material }[] = [];
+      const parts: PieceShape["parts"] = [];
       scene.traverse((o) => {
         if (o instanceof THREE.Mesh) parts.push({ geometry: (o.geometry as THREE.BufferGeometry).clone().applyMatrix4(o.matrixWorld), material: o.material as THREE.Material });
       });
       matte(scene, false);
-      const base = new THREE.Matrix4().compose(new THREE.Vector3(...((piece.position as [number, number, number]) ?? [0, 0, 0])), rotations(piece.rotations), new THREE.Vector3(1, 1, 1));
+      const base = new THREE.Matrix4().compose(new THREE.Vector3(...(piece.position ?? [0, 0, 0])), rotations(piece.rotations), new THREE.Vector3(1, 1, 1));
       if (parts.length) return { parts, base };
     } catch {
       // fall through to a plain ball
@@ -227,30 +344,131 @@ export async function pieceModel(field: Asset | undefined, name: RegExp): Promis
   return { parts: [{ geometry: new THREE.SphereGeometry(0.075, 16, 12), material: new THREE.MeshStandardMaterial({ color: 0xf2a20e, roughness: 0.8 }) }], base: new THREE.Matrix4() };
 }
 
-export function pieceMesh(shape: Awaited<ReturnType<typeof pieceModel>>, capacity: number): PieceMesh {
-  const meshes = shape.parts.map((p) => {
-    const m = new THREE.InstancedMesh(p.geometry, p.material, Math.max(1, capacity));
-    m.count = 0;
-    m.frustumCulled = false;
-    return m;
-  });
-  return { meshes, base: shape.base };
+/** The pieces a sim logs at one moment. A kind it does not log is undefined (an empty list: it logs none now). */
+export interface PiecesFrame {
+  /** Sim/Coral (2025): x, y, z, qw, qx, qy, qz per coral, WPILib's Pose3d order; the tube's axis is the pose's x. */
+  coral?: Float32Array;
+  /** Sim/Algae (2025): x, y, z per algae. */
+  algae?: Float32Array;
+  /** Sim/Fuel and Sim/FlyingFuel: x, y, z per piece, drawn as the season's piece. Not drawn when coral poses are logged (they repeat them). */
+  points?: Float32Array;
+}
+
+/** One instanced mesh per part of a piece model, so hundreds of pieces draw in a few calls; grows as needed. */
+class PieceKind {
+  readonly group = new THREE.Group();
+  private meshes: THREE.InstancedMesh[] = [];
+  private capacity = 0;
+  constructor(private shape: PieceShape, name: string) {
+    this.group.name = name;
+  }
+  private fit(n: number) {
+    if (n <= this.capacity) return;
+    this.capacity = Math.max(64, 2 ** Math.ceil(Math.log2(n)));
+    for (const m of this.meshes) (this.group.remove(m), m.dispose());
+    this.meshes = this.shape.parts.map((p) => {
+      const m = new THREE.InstancedMesh(p.geometry, p.material, this.capacity);
+      m.count = 0;
+      m.frustumCulled = false;
+      this.group.add(m);
+      return m;
+    });
+  }
+  /** Draws `n` pieces, each at `at(i, matrix)` (WPILib field metres; the model's base transform is applied after). */
+  draw(n: number, at: (i: number, out: THREE.Matrix4) => void) {
+    this.fit(n);
+    for (let i = 0; i < n; i++) {
+      at(i, place);
+      place.multiply(this.shape.base);
+      for (const m of this.meshes) m.setMatrixAt(i, place);
+    }
+    for (const m of this.meshes) {
+      m.count = n;
+      m.instanceMatrix.needsUpdate = true;
+    }
+  }
+}
+
+const place = new THREE.Matrix4();
+const turn = new THREE.Quaternion();
+const spot = new THREE.Vector3();
+const ONE = new THREE.Vector3(1, 1, 1);
+
+/**
+ * The game pieces a sim logs, drawn where it has them every frame: coral at its full pose (so a held
+ * one turns with the end effector and a scored one sits along its branch), algae and Fuel at their
+ * points. While the sim logs a kind, the field model's own staged pieces of that kind are hidden
+ * (they are static: drawn on top they would read as pieces the robot drives through).
+ */
+export class Pieces {
+  readonly group = new THREE.Group();
+  private coral?: PieceKind;
+  private algae?: PieceKind;
+  private points: PieceKind;
+  private drawn?: PiecesFrame;
+  private pointsKind: string;
+  /** `points`: the season's piece (season.gamePiece) and the staged kind it stands for. */
+  constructor(
+    shapes: { points: PieceShape; pointsKind: string; coral?: PieceShape; algae?: PieceShape },
+    private staged: Map<string, THREE.Object3D> = new Map(),
+  ) {
+    this.group.name = "pieces";
+    this.points = new PieceKind(shapes.points, `pieces:${shapes.pointsKind}`);
+    this.pointsKind = shapes.pointsKind;
+    if (shapes.coral) this.coral = new PieceKind(shapes.coral, "pieces:coral");
+    if (shapes.algae) this.algae = new PieceKind(shapes.algae, "pieces:algae");
+    for (const k of [this.points, this.coral, this.algae]) if (k) this.group.add(k.group);
+  }
+
+  draw(frame: PiecesFrame, offset: THREE.Vector2) {
+    if (frame === this.drawn) return;
+    this.drawn = frame;
+    const posed = !!frame.coral && !!this.coral;
+    const coral = posed ? frame.coral! : new Float32Array();
+    this.coral?.draw(Math.floor(coral.length / 7), (i, out) => {
+      const v = coral;
+      const k = i * 7;
+      // WPILib's quaternion is w, x, y, z.
+      out.compose(spot.set(v[k] - offset.x, v[k + 1] - offset.y, v[k + 2]), turn.set(v[k + 4], v[k + 5], v[k + 6], v[k + 3]).normalize(), ONE);
+    });
+    const algae = this.algae && frame.algae ? frame.algae : new Float32Array();
+    this.algae?.draw(Math.floor(algae.length / 3), (i, out) => out.makeTranslation(algae[3 * i] - offset.x, algae[3 * i + 1] - offset.y, algae[3 * i + 2]));
+    const points = posed ? new Float32Array() : (frame.points ?? new Float32Array());
+    this.points.draw(Math.floor(points.length / 3), (i, out) => out.makeTranslation(points[3 * i] - offset.x, points[3 * i + 1] - offset.y, points[3 * i + 2]));
+    // The field's staged pieces stand in only for kinds the sim does not log.
+    const logged = new Set<string>();
+    if (posed) logged.add("coral");
+    if (this.algae && frame.algae) logged.add("algae");
+    if (frame.points && !posed) logged.add(this.pointsKind);
+    for (const [kind, group] of this.staged) group.visible = !logged.has(kind);
+  }
+
+  /** How many of each kind are drawn now (for tests and the visual check). */
+  counts() {
+    const n = (k?: PieceKind) => (k ? ((k.group.children[0] as THREE.InstancedMesh | undefined)?.count ?? 0) : 0);
+    return { coral: n(this.coral), algae: n(this.algae), points: n(this.points) };
+  }
+}
+
+/** The shapes a season's pieces are drawn with: coral and algae for 2025, the season's piece for the rest. */
+export async function pieceShapes(field: Asset | undefined, season: Season) {
+  const config = (field ? JSON.parse(field.config) : {}) as AssetConfig;
+  const pointsKind = (config.gamePieces ?? []).find((g) => season.gamePiece.test(g.name ?? ""))?.name?.toLowerCase() ?? "piece";
+  const [points, coral, algae] = await Promise.all([
+    pieceModel(field, season.gamePiece),
+    season.year === 2025 ? pieceModel(field, /^coral$/i) : undefined,
+    season.year === 2025 ? pieceModel(field, /^algae$/i) : undefined,
+  ]);
+  return { points, pointsKind, coral, algae };
 }
 
 interface Rig {
   root: THREE.Group;
   components: THREE.Group[];
-  /** Every game piece of this run, on the ground and in the air. */
-  pieces: PieceMesh;
-  /**
-   * 2025 runs that log Sim/Coral: coral drawn from its poses (rotation applied) and algae from
-   * Sim/Algae. Then Sim/Fuel and Sim/FlyingFuel are not drawn: they repeat these as points.
-   */
-  posed?: { coral: PieceMesh; algae: PieceMesh };
+  /** Every game piece of this run: coral at its poses, algae, Fuel; on the ground, held and in the air. */
+  pieces: Pieces;
   /** The robot code's pose estimate, a see-through copy of the robot (AdvantageScope's ghost). */
   estimate?: THREE.Group;
-  /** Which samples are drawn now, so pieces are only rewritten when they change. */
-  drawn: { fuel?: unknown; flying?: unknown; coral?: unknown; algae?: unknown };
 }
 
 type Place = { p: THREE.Vector3; q: THREE.Quaternion };
@@ -291,6 +509,7 @@ export function placeComponent(group: THREE.Object3D, pose: { p: [number, number
 export async function robotModel(asset: Asset) {
   const config = JSON.parse(asset.config);
   const root = new THREE.Group();
+  root.name = "robot";
   const holder = new THREE.Group();
   holder.quaternion.copy(rotations(config.rotations));
   if (Array.isArray(config.position)) holder.position.set(...(config.position as [number, number, number]));
@@ -308,6 +527,7 @@ export async function robotModel(asset: Asset) {
       { p: holder.position.clone(), q: holder.quaternion.clone() },
       { p: new THREE.Vector3(zeroed[0], zeroed[1], zeroed[2]), q: rotations(config.components?.[i]?.zeroedRotations) },
     );
+    group.name = `component:${i}`;
     root.add(group);
     parts.push(group);
   }
@@ -331,10 +551,7 @@ function paint(root: THREE.Object3D, material: THREE.Material | undefined) {
 }
 const setGhost = (rig: Rig, ghost: boolean) => paint(rig.root, ghost ? GHOST : undefined);
 
-type Shape = Awaited<ReturnType<typeof pieceModel>>;
-const pieceMeshes = (rig: Rig) => [...rig.pieces.meshes, ...(rig.posed ? [...rig.posed.coral.meshes, ...rig.posed.algae.meshes] : [])];
-
-async function buildRig(asset: Asset, shape: Shape, track: Track3D, posed?: { coral: Shape; algae: Shape }): Promise<Rig> {
+async function buildRig(asset: Asset, shapes: Awaited<ReturnType<typeof pieceShapes>>, track: Track3D, staged: Map<string, THREE.Object3D>): Promise<Rig> {
   const robot = await robotModel(asset);
   let estimate: THREE.Group | undefined;
   if (track.estimate.length) {
@@ -342,66 +559,33 @@ async function buildRig(asset: Asset, shape: Shape, track: Track3D, posed?: { co
     paint(estimate, ESTIMATE);
     estimate.renderOrder = 1;
   }
-  return {
-    ...robot,
-    pieces: pieceMesh(shape, posed ? 0 : track.maxPieces),
-    posed: posed && { coral: pieceMesh(posed.coral, track.maxCoral), algae: pieceMesh(posed.algae, track.maxAlgae) },
-    estimate,
-    drawn: {},
-  };
+  return { ...robot, pieces: new Pieces(shapes, staged), estimate };
 }
 
-const place = new THREE.Matrix4();
-const turn = new THREE.Quaternion();
-const spot = new THREE.Vector3();
-const ONE = new THREE.Vector3(1, 1, 1);
-function finish(pieces: PieceMesh, n: number) {
-  for (const m of pieces.meshes) {
-    m.count = Math.min(n, m.instanceMatrix.count);
-    m.instanceMatrix.needsUpdate = true;
-  }
-}
-function drawPieces(rig: Rig, track: Track3D, t: number, offset: THREE.Vector2) {
-  // Before a list's first sample nothing is known yet: draw none of it rather than the future.
+/** What a run's log has for its pieces at `t` (nothing before a list's first sample: never the future). */
+function framesAt(track: Track3D, t: number) {
   const at = <T extends { t: number }>(list: T[]) => (list.length && t + 1e-6 >= list[0].t ? sampleAt(list, t) : undefined);
-  if (rig.posed) {
-    const coral = at(track.coral),
-      algae = at(track.algae);
-    if (rig.drawn.coral === coral && rig.drawn.algae === algae) return;
-    rig.drawn = { coral, algae };
-    const { coral: cm, algae: am } = rig.posed;
-    const v = coral?.pose ?? new Float32Array();
-    let n = 0;
-    for (let i = 0; i + 6 < v.length; i += 7, n++) {
-      // WPILib's quaternion is w, x, y, z; the model's base transform puts its axis on the pose's x.
-      place.compose(spot.set(v[i] - offset.x, v[i + 1] - offset.y, v[i + 2]), turn.set(v[i + 4], v[i + 5], v[i + 6], v[i + 3]).normalize(), ONE).multiply(cm.base);
-      for (const m of cm.meshes) if (n < m.instanceMatrix.count) m.setMatrixAt(n, place);
-    }
-    finish(cm, n);
-    const xyz = algae?.xyz ?? new Float32Array();
-    n = 0;
-    for (let i = 0; i + 2 < xyz.length; i += 3, n++) {
-      place.makeTranslation(xyz[i] - offset.x, xyz[i + 1] - offset.y, xyz[i + 2]).multiply(am.base);
-      for (const m of am.meshes) if (n < m.instanceMatrix.count) m.setMatrixAt(n, place);
-    }
-    finish(am, n);
-    return;
-  }
-  const fuel = at(track.fuel),
+  const coral = at(track.coral),
+    algae = at(track.algae),
+    fuel = at(track.fuel),
     flying = at(track.flying);
-  if (rig.drawn.fuel === fuel && rig.drawn.flying === flying) return;
-  rig.drawn = { fuel, flying };
-  let n = 0;
-  for (const set of [fuel, flying]) {
-    if (!set) continue;
-    const xyz = set.xyz;
-    for (let i = 0; i + 2 < xyz.length; i += 3) {
-      place.makeTranslation(xyz[i] - offset.x, xyz[i + 1] - offset.y, xyz[i + 2]).multiply(rig.pieces.base);
-      for (const m of rig.pieces.meshes) if (n < m.instanceMatrix.count) m.setMatrixAt(n, place);
-      n++;
-    }
-  }
-  finish(rig.pieces, n);
+  return { coral, algae, fuel, flying };
+}
+const frames = new WeakMap<Track3D, { key: unknown[]; frame: PiecesFrame }>();
+/** The pieces frame for `t`, the same object while the samples it is made of are, so pieces are only rewritten when they change. */
+function piecesAt(track: Track3D, t: number): PiecesFrame {
+  const f = framesAt(track, t);
+  const key = [f.coral, f.algae, f.fuel, f.flying];
+  const last = frames.get(track);
+  if (last && last.key.every((k, i) => k === key[i])) return last.frame;
+  const logs = (list: unknown[]) => list.length > 0;
+  const frame: PiecesFrame = {
+    coral: logs(track.coral) ? (f.coral?.pose ?? new Float32Array()) : undefined,
+    algae: logs(track.algae) ? (f.algae?.xyz ?? new Float32Array()) : undefined,
+    points: logs(track.fuel) || logs(track.flying) ? Float32Array.from([...(f.fuel?.xyz ?? []), ...(f.flying?.xyz ?? [])]) : undefined,
+  };
+  frames.set(track, { key, frame });
+  return frame;
 }
 
 function pose(rig: Rig, track: Track3D, t: number, offset: THREE.Vector2) {
@@ -416,7 +600,7 @@ function pose(rig: Rig, track: Track3D, t: number, offset: THREE.Vector2) {
     rig.estimate.position.set(e.x - offset.x, e.y - offset.y, 0);
     rig.estimate.quaternion.setFromAxisAngle(new THREE.Vector3(0, 0, 1), e.heading);
   }
-  drawPieces(rig, track, t, offset);
+  rig.pieces.draw(piecesAt(track, t), offset);
 }
 
 export type View3D = "side" | "overlay";
@@ -503,6 +687,14 @@ export function Replay3D({
     controls.addEventListener("change", refresh);
     renderer.domElement.addEventListener("webglcontextrestored", refresh);
     state.current = { renderer, scene, camera, controls, rigs: {}, tracks: {}, offset: new THREE.Vector2() };
+    let frames = 0;
+    exposeScene(renderer.domElement, {
+      report: () => sceneReport(scene, state.current!.offset, frames),
+      look: (eye, at) => {
+        aim(camera, controls.target, state.current!.offset, eye, at);
+        stale = true;
+      },
+    });
 
     (async () => {
       try {
@@ -516,26 +708,20 @@ export function Replay3D({
         const robot = teamRobot(list, repo) ?? list.find((a) => a.kind === "robot" && !a.team && !a.dir.includes("userAssets"));
         if (!robot) throw new Error(`To see 3D replays, ${ROBOT_MODEL_HINT}.`);
         if (!before && !after) throw new Error("These runs did not log a 3D robot pose (/RealOutputs/Sim/RobotPose).");
-        const fieldConfig = JSON.parse(field.config);
-        const offset = new THREE.Vector2(((fieldConfig.widthInches ?? (season.field.length / IN)) * IN) / 2, ((fieldConfig.heightInches ?? (season.field.width / IN)) * IN) / 2);
+        const fieldView = await fieldScene(field, season);
+        const offset = fieldView.offset;
         state.current!.offset = offset;
-        // 2025 runs that log every coral's pose (Sim/Coral) draw coral and algae as they really sit.
-        const posedRun = (track?: Track3D) => season.year === 2025 && !!track?.coral.length;
-        const posed = posedRun(before) || posedRun(after) ? { coral: await pieceModel(field, /coral/i), algae: await pieceModel(field, /algae/i) } : undefined;
-        // Pieces the run logs itself are left out of the field model, or they would be drawn twice.
-        const staged = posed ? ((fieldConfig.gamePieces ?? []) as { stagedObjects?: string[] }[]).flatMap((g) => g.stagedObjects ?? []).map((n) => THREE.PropertyBinding.sanitizeNodeName(n)) : [];
-        const fieldRoot = (await fieldModel(`${field.dir}/model.glb`, hidden(season, staged))).clone();
-        fieldRoot.applyQuaternion(rotations(fieldConfig.rotations));
-        if (Array.isArray(fieldConfig.position)) fieldRoot.position.set(...(fieldConfig.position as [number, number, number]));
-        scene.add(fieldRoot);
+        scene.add(fieldView.root);
         refresh();
         state.current!.tracks = { before, after };
-        const shape = await pieceModel(field, season.gamePiece);
+        // Each run draws the pieces it logs (2025: coral at their poses, algae); the field's own
+        // staged pieces stand in for any kind it does not log.
+        const shapes = await pieceShapes(field, season);
         for (const [side, track] of [["before", before], ["after", after]] as const) {
           if (!track) continue;
-          const rig = await buildRig(robot, shape, track, posedRun(track) ? posed : undefined);
+          const rig = await buildRig(robot, shapes, track, fieldView.staged);
           if (cancelled) return;
-          scene.add(rig.root, ...pieceMeshes(rig));
+          scene.add(rig.root, rig.pieces.group);
           if (rig.estimate) scene.add(rig.estimate);
           state.current!.rigs[side] = rig;
           refresh();
@@ -591,7 +777,7 @@ export function Replay3D({
       const show = (rig: Rig | undefined, on: boolean, extras = on) => {
         if (!rig) return;
         rig.root.visible = on;
-        for (const m of pieceMeshes(rig)) m.visible = extras;
+        rig.pieces.group.visible = extras;
         if (rig.estimate) rig.estimate.visible = extras && estimateRef.current;
       };
       if (side) {
@@ -615,6 +801,7 @@ export function Replay3D({
         renderer.setScissor(0, 0, w, h);
         renderer.render(scene, camera);
       }
+      frames++;
     };
     render();
     return () => {

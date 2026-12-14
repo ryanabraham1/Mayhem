@@ -2,11 +2,12 @@ import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
-import { fieldModel, hidden, IN, pieceMesh, pieceModel, placeComponent, ROBOT_MODEL_HINT, robotModel, rotations, seasonField, teamRobot } from "../changes/Replay3D";
+import { fieldScene, pieceShapes, Pieces, placeComponent, ROBOT_MODEL_HINT, robotModel, seasonField, teamRobot } from "../changes/Replay3D";
 import { useRobotRepo } from "../robotRepo";
 import type { LiveScene } from "../core/review/livesim.ts";
 import type { Season } from "../core/seasons.ts";
 import { Button, Segmented } from "../ui";
+import { aim, exposeScene, sceneReport } from "../../three/inspect.ts";
 
 export type InsetView = "quarter" | "side" | "top";
 const BLUE = 0x2f6fde;
@@ -34,6 +35,7 @@ function standIn(red: boolean) {
   front.rotation.z = -Math.PI / 2;
   front.position.set(0.2, 0, 0.26);
   root.add(frame, bumpers, front);
+  root.name = "robot";
   return root;
 }
 
@@ -104,6 +106,14 @@ export function Live3D({
     renderer.setScissorTest(true);
     renderer.toneMapping = THREE.NeutralToneMapping;
     el.prepend(renderer.domElement);
+    let frames = 0;
+    exposeScene(renderer.domElement, {
+      report: () => sceneReport(world, offset, frames),
+      look: (eye, at) => {
+        aim(camera, controls.target, offset, eye, at);
+        dirty = true;
+      },
+    });
     const world = new THREE.Scene();
     const pmrem = new THREE.PMREMGenerator(renderer);
     world.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -132,23 +142,24 @@ export function Live3D({
     const offset = new THREE.Vector2(season.field.length / 2, season.field.width / 2);
     let fieldRoot: THREE.Object3D | undefined;
     let robot: { root: THREE.Group; components: THREE.Group[] } | undefined;
-    let pieces: ReturnType<typeof pieceMesh> | undefined;
+    let pieces: Pieces | undefined;
+    // Draw only when something changed (see render).
+    let dirty = true;
 
     (async () => {
       try {
         const { field, list } = await seasonField(season, () => !cancelled && setStatus(`Downloading the ${season.year} field model…`), repo);
-        const config = JSON.parse(field.config);
-        offset.set(((config.widthInches ?? season.field.length / IN) * IN) / 2, ((config.heightInches ?? season.field.width / IN) * IN) / 2);
-        const m = (await fieldModel(`${field.dir}/model.glb`, hidden(season))).clone();
-        m.applyQuaternion(rotations(config.rotations));
-        if (Array.isArray(config.position)) m.position.set(...(config.position as [number, number, number]));
-        fieldRoot = m;
+        const view = await fieldScene(field, season);
+        offset.copy(view.offset);
+        fieldRoot = view.root;
         // The open project's robot: the one its robot code commits (another robot would mislead).
         const team = teamRobot(list, repo);
         robot = team ? await robotModel(team) : { root: standIn(red), components: [] };
-        pieces = pieceMesh(await pieceModel(field, season.gamePiece), 1500);
+        // The pieces the robot code logs, where it has them each tick (the field's staged ones only stand in for kinds it doesn't log).
+        pieces = new Pieces(await pieceShapes(field, season), view.staged);
         if (cancelled) return;
-        world.add(fieldRoot, robot.root, ...pieces.meshes);
+        world.add(fieldRoot, robot.root, pieces.group);
+        dirty = true;
         setStandIn(!team);
         setStatus("");
       } catch (e) {
@@ -156,12 +167,9 @@ export function Live3D({
       }
     })();
 
-    const place = new THREE.Matrix4();
     const yaw = new THREE.Quaternion();
     const eye = new THREE.Vector3();
     let followed: THREE.Vector3 | undefined;
-    let drawnPieces: Float32Array | undefined;
-    let dirty = true;
     let drawn: unknown[] = [];
     controls.addEventListener("change", () => (dirty = true));
     const render = () => {
@@ -220,19 +228,7 @@ export function Live3D({
         }
         followed = now;
       }
-      if (pieces && s.pieces !== drawnPieces) {
-        drawnPieces = s.pieces;
-        let n = 0;
-        const xyz = s.pieces;
-        for (let i = 0; i + 2 < xyz.length; i += 3, n++) {
-          place.makeTranslation(xyz[i] - offset.x, xyz[i + 1] - offset.y, xyz[i + 2]).multiply(pieces.base);
-          for (const m of pieces.meshes) if (n < m.instanceMatrix.count) m.setMatrixAt(n, place);
-        }
-        for (const m of pieces.meshes) {
-          m.count = Math.min(n, m.instanceMatrix.count);
-          m.instanceMatrix.needsUpdate = true;
-        }
-      }
+      pieces?.draw(s, offset);
       // The field.
       grid.visible = false;
       world.background = arena;
@@ -241,13 +237,14 @@ export function Live3D({
       renderer.setViewport(0, 0, w, h);
       renderer.setScissor(0, 0, w, h);
       renderer.render(world, camera);
+      frames++;
       // The robot alone, in the inset's frame (drawn by the page over this spot).
       const box = frameBox;
       const at = el.getBoundingClientRect();
       if (!robot || !box || !box.width) return;
       const [x, y, bw, bh] = [box.left - at.left, at.bottom - box.bottom, box.width, box.height];
       if (fieldRoot) fieldRoot.visible = false;
-      if (pieces) for (const m of pieces.meshes) m.visible = false;
+      if (pieces) pieces.group.visible = false;
       grid.visible = true;
       grid.position.set(robot.root.position.x, robot.root.position.y, 0.001);
       world.background = studio;
@@ -262,7 +259,7 @@ export function Live3D({
       renderer.setScissor(x, y, bw, bh);
       renderer.render(world, close);
       if (fieldRoot) fieldRoot.visible = true;
-      if (pieces) for (const m of pieces.meshes) m.visible = true;
+      if (pieces) pieces.group.visible = true;
       world.fog = fog;
     };
     render();
