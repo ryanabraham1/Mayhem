@@ -1,10 +1,10 @@
 import { create } from "zustand";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type SetStateAction } from "react";
 import { ChevronDown, ChevronRight, CloudAlert, CloudCheck, CloudDownload, CloudOff, CloudUpload, Command, Download, FilePlus2, FileText, FolderOpen, Keyboard, Lock, MoreHorizontal, PanelLeft, PanelRight, PictureInPicture2, Plus, Radio, Search, Settings, TriangleAlert, Unplug, Users, X } from "lucide-react";
 import { useStudio } from "./store";
 import { activeDashboard, duplicateDashboard, MENU_KINDS, PANE_LABEL, viewLabel, PALETTE, parseWorkspace, type Dashboard } from "./core/layout.ts";
 import { EntryBrowser } from "./EntryBrowser";
-import { DashboardView, PANE_ICON } from "./Tiles";
+import { DashboardView, notePanePositions, PANE_ICON } from "./Tiles";
 import { Timeline } from "./Timeline";
 import { LiveSessions } from "./LiveSessions";
 import { CommandPalette } from "./CommandPalette";
@@ -30,6 +30,7 @@ import { ComputedEditorHost } from "./ComputedEditor";
 import { popOut, setWindowOpener, useHubSync } from "./popout";
 import { setVideoHost } from "./video/videoHost";
 import { setCameraHost } from "./video/cameraHost";
+import { usePresence } from "../motion";
 import "./studio.css";
 
 function download(name: string, text: string) {
@@ -664,11 +665,23 @@ export function StudioApp({ host = {}, brand, libraryExtra }: { host?: StudioHos
   const libraryNow = useRef(library);
   libraryNow.current = library;
   const [entries, setEntries] = useState(true);
+  // Side panels slide away before they go (motion.css, .st-work[data-leaving]).
+  const libraryPanel = usePresence(library);
+  const entriesPanel = usePresence(entries);
   const reveal = useSignalTree((t) => t.reveal);
   useEffect(() => {
     if (reveal) setEntries(true);
   }, [reveal]);
-  const [maximized, setMaximized] = useState<string | null>(null);
+  const [maximized, setMaximizedState] = useState<string | null>(null);
+  const maximizedNow = useRef(maximized);
+  maximizedNow.current = maximized;
+  // Panes note where they are first, so the one maximized or restored grows or shrinks from there.
+  const setMaximized = useCallback((next: SetStateAction<string | null>) => {
+    const value = typeof next === "function" ? next(maximizedNow.current) : next;
+    if (value === maximizedNow.current) return;
+    notePanePositions();
+    setMaximizedState(value);
+  }, []);
   const [editing, setEditing] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [dismissed, setDismissed] = useState<string | null>(null);
@@ -852,9 +865,9 @@ export function StudioApp({ host = {}, brand, libraryExtra }: { host?: StudioHos
           <PanelRight size={15} />
         </button>
       </div>
-      <div className="st-work">
-        {library && <LibraryPanel host={host} extra={libraryExtra} openFilePicker={() => fileInput.current?.click()} overlay={overlay} close={() => setLibrary(false)} />}
-        {library && overlay && <div className="st-library-scrim" aria-hidden onPointerDown={() => setLibrary(false)} />}
+      <div className="st-work" data-leaving={[libraryPanel.leaving && "library", entriesPanel.leaving && "entries"].filter(Boolean).join(" ") || undefined}>
+        {libraryPanel.shown && <LibraryPanel host={host} extra={libraryExtra} openFilePicker={() => fileInput.current?.click()} overlay={overlay} close={() => setLibrary(false)} />}
+        {libraryPanel.shown && overlay && <div className="st-library-scrim" aria-hidden onPointerDown={() => setLibrary(false)} />}
         <div className="st-main">
         {error && error !== dismissed && (
           <div className="st-banner" role="alert">
@@ -875,7 +888,7 @@ export function StudioApp({ host = {}, brand, libraryExtra }: { host?: StudioHos
         <div className="st-body">
           {/* A dashboard with views shows them before a log is open too, so a layout can be seen (and changed). */}
           {log || status === "loading" || d.root ? (
-            <DashboardView d={d} maximized={maximized} setMaximized={setMaximized} />
+            <DashboardView key={d.id} d={d} maximized={maximized} setMaximized={setMaximized} />
           ) : (
             <div className="st-welcome">
               <div className="st-welcome-card">
@@ -920,7 +933,7 @@ export function StudioApp({ host = {}, brand, libraryExtra }: { host?: StudioHos
         </div>
           {(log || status === "loading") && <Timeline />}
         </div>
-        {entries && (log ? <EntryBrowser top={<RobotSection defaultAddress={host.robot} setRobot={host.setRobot} />} /> : <SourcePanel host={host} openFilePicker={() => fileInput.current?.click()} />)}
+        {entriesPanel.shown && (log ? <EntryBrowser top={<RobotSection defaultAddress={host.robot} setRobot={host.setRobot} />} /> : <SourcePanel host={host} openFilePicker={() => fileInput.current?.click()} />)}
       </div>
       {dragging && (log && !live ? <SplitDropzone /> : <div className="st-dropzone">Drop to open</div>)}
       <ExportDialog />

@@ -1,5 +1,6 @@
 /* Mayhem's design tokens: accent swatches (data-accent), light and dark surfaces, ink, lines, status colors,
  * radii and fonts. Shared by the app (suite.css) and the web Studio, so both look the same. */
+@import "./motion.css";
 /* The theme color and the tinted surfaces below are set on <html> by src/palette.ts for the chosen theme
  * (Settings, Appearance); these are the Purple defaults it starts from. Robot status colors never change. */
 :root { --mx-color: #6a3df0; --mx-highlight: #c6b4ff; --mx-on-accent: #ffffff; }

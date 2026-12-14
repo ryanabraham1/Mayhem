@@ -359,7 +359,6 @@
   color: var(--mx-surface);
   box-shadow: var(--mx-shadow-float);
   white-space: pre-line;
-  animation: mx-rise 0.18s ease-out;
 }
 .mx-toast > svg {
   flex: none;
@@ -375,12 +374,6 @@
   color: inherit;
   opacity: 0.7;
   padding: 2px;
-}
-@keyframes mx-rise {
-  from {
-    opacity: 0;
-    transform: translate(-50%, 8px);
-  }
 }
 .mx-banner {
   position: absolute;
@@ -413,7 +406,6 @@
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
-  transition: background 0.12s, border-color 0.12s;
 }
 .mx-btn-md {
   height: 36px;
@@ -622,7 +614,7 @@ label.mx-btn {
   border-radius: 999px;
   background: var(--mx-line-strong);
   position: relative;
-  transition: background 0.15s;
+  transition: background var(--mx-dur) var(--mx-ease-out);
 }
 .mx-toggle-track::after {
   content: "";
@@ -634,7 +626,7 @@ label.mx-btn {
   border-radius: 50%;
   background: #fff;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
-  transition: transform 0.15s;
+  transition: transform var(--mx-dur) var(--mx-ease-out);
 }
 .mx-toggle input:checked + .mx-toggle-track {
   background: var(--mx-accent);
@@ -1070,7 +1062,6 @@ label.mx-btn {
   z-index: 1000;
   min-width: 200px;
   max-width: 300px;
-  animation: mx-menu-in 90ms ease-out;
 }
 .mx-menu.is-context button {
   height: 30px;
@@ -1110,9 +1101,6 @@ label.mx-btn {
   height: 1px;
   margin: 4px 6px;
   background: var(--mx-line);
-}
-@keyframes mx-menu-in {
-  from { opacity: 0; transform: scale(0.97); }
 }
 
 /* ---------- Rails (left lists inside a workspace) ---------- */
@@ -1719,9 +1707,6 @@ svg.mx-field {
   color: var(--mx-ink-2);
   white-space: nowrap;
 }
-.mx-dock-toggle svg {
-  transition: transform 0.15s;
-}
 .mx-dock-toggle[aria-expanded="false"] svg {
   transform: rotate(180deg);
 }
@@ -2071,7 +2056,7 @@ svg.mx-field {
   background: var(--mx-surface);
   text-align: left;
   box-shadow: var(--mx-shadow-lift);
-  transition: box-shadow 0.15s, border-color 0.15s;
+  transition: box-shadow var(--mx-dur-fast) var(--mx-ease-out), border-color var(--mx-dur-fast) var(--mx-ease-out);
 }
 .mx-state.is-action,
 .mx-state.is-custom {
@@ -3117,7 +3102,7 @@ svg.mx-field {
   background: var(--mx-surface);
   text-align: left;
   overflow: hidden;
-  transition: border-color 0.15s, box-shadow 0.15s;
+  transition: border-color var(--mx-dur-fast) var(--mx-ease-out), box-shadow var(--mx-dur-fast) var(--mx-ease-out);
 }
 .mx-auto-card:hover {
   border-color: var(--mx-accent-line);

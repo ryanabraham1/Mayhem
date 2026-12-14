@@ -1,0 +1,104 @@
+/* Mayhem's motion: short ease-out moves of opacity and transform only, never on anything redrawn every frame
+ * (graphs, 3D, the timeline). Components don't add their own animations: they get one here by class, or from
+ * motion.ts (usePresence for an exit, animateIn and flip for a pane). "Reduce motion" in Settings
+ * (data-motion="reduce" on the root) and the system's reduced-motion setting turn all of it off. */
+:root {
+  --mx-dur-fast: 120ms;
+  --mx-dur: 160ms;
+  --mx-dur-slow: 220ms;
+  /* Quick start, soft landing; nothing overshoots. */
+  --mx-ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --mx-ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --mx-press: 0.97;
+}
+
+/* `translate` and `scale` compose with an element's own `transform` (a toast centered with translateX(-50%)). */
+@keyframes mx-fade-in { from { opacity: 0; } }
+@keyframes mx-fade-out { to { opacity: 0; } }
+@keyframes mx-pop-in { from { opacity: 0; scale: 0.96; } }
+@keyframes mx-rise-in { from { opacity: 0; translate: 0 6px; } }
+@keyframes mx-sink-out { to { opacity: 0; translate: 0 6px; } }
+@keyframes mx-drop-in { from { opacity: 0; translate: 0 -4px; } }
+@keyframes mx-dialog-in { from { opacity: 0; scale: 0.97; translate: 0 6px; } }
+@keyframes mx-from-left { from { opacity: 0; translate: -12px 0; } }
+@keyframes mx-to-left { to { opacity: 0; translate: -12px 0; } }
+@keyframes mx-from-right { from { opacity: 0; translate: 12px 0; } }
+@keyframes mx-to-right { to { opacity: 0; translate: 12px 0; } }
+
+/* Hover and press: colors ease, a button gives a little under the pointer. */
+:is(.mx-btn, .mx-icon-btn, .mx-segmented button, .mx-nav button, .mx-side-robot, .mx-chip-toggle, .mx-menu button, .mx-theme-card,
+  .st-btn, .st-icon-btn, .st-tab, .st-tool-btn, .st-add-view, .st-palette-btn, .st-play, .st-lib-item, .st-lib-disclosure,
+  .st-menu button, .st-palette-list button, .st-pane-seg button, .st-three-seg button, .st-assign-btn, .st-entry-add, .st-chip-x,
+  .st-tab-more, .st-axis-btn, .st-link-btn) {
+  transition-property: background-color, border-color, color, box-shadow, opacity, scale;
+  transition-duration: var(--mx-dur-fast);
+  transition-timing-function: var(--mx-ease-out);
+}
+:is(.mx-btn, .mx-icon-btn, .mx-segmented button, .mx-nav button, .mx-theme-card,
+  .st-btn, .st-icon-btn, .st-tab, .st-tool-btn, .st-add-view, .st-palette-btn, .st-play, .st-pane-seg button, .st-three-seg button,
+  .st-assign-btn, .st-entry-add):active:not(:disabled) {
+  scale: var(--mx-press);
+}
+
+/* Menus, popovers and tooltips: a quick fade and grow from where they open (Menu sets transform-origin). */
+:is(.mx-menu, .st-menu, .st-setup-pop, .st-axis-editor, .mx-rev-pop) {
+  animation: mx-pop-in var(--mx-dur) var(--mx-ease-out);
+  transform-origin: top left;
+}
+:is(.mx-menu:not(.is-floating), .st-setup-pop) { transform-origin: top right; }
+:is(.st-entry-tip, .st-selection-card) { animation: mx-fade-in var(--mx-dur-fast) var(--mx-ease-out); }
+
+/* Dialogs: the backdrop fades, the panel settles in. A native <dialog> also fades out where the webview can
+ * keep it in the top layer while it does (overlay, allow-discrete); elsewhere it just closes. */
+dialog:is(.mx-dialog, .st-modal)[open] { animation: mx-dialog-in var(--mx-dur-slow) var(--mx-ease-out); }
+dialog:is(.mx-dialog, .st-modal)[open]::backdrop { animation: mx-fade-in var(--mx-dur-slow) var(--mx-ease-out); }
+dialog:is(.mx-dialog, .st-modal) {
+  transition: opacity var(--mx-dur) var(--mx-ease-in), scale var(--mx-dur) var(--mx-ease-in),
+    overlay var(--mx-dur) allow-discrete, display var(--mx-dur) allow-discrete;
+}
+dialog:is(.mx-dialog, .st-modal):not([open]) { opacity: 0; scale: 0.97; }
+:is(.st-modal-backdrop, .st-palette-backdrop, .st-formula-backdrop) { animation: mx-fade-in var(--mx-dur) var(--mx-ease-out); }
+:is(.st-modal-backdrop > .st-modal, .st-palette, .st-formula) { animation: mx-dialog-in var(--mx-dur-slow) var(--mx-ease-out); }
+
+/* Toasts and notices rise in, and sink out while usePresence keeps them (data-leaving). */
+:is(.mx-toast, .st-notice, .sw-toast, .mx-update) { animation: mx-rise-in var(--mx-dur-slow) var(--mx-ease-out); }
+:is(.mx-toast, .st-notice, .sw-toast)[data-leaving] { animation: mx-sink-out var(--mx-dur) var(--mx-ease-in) forwards; pointer-events: none; }
+
+/* A page shown from the sidebar fades in (opacity only: a transform would move fixed-position menus inside it). */
+.mx-main > :not(.mx-toast) { animation: mx-fade-in var(--mx-dur) var(--mx-ease-out); }
+
+/* Lists: rows that appear (a list shown, a filter cleared, a row added) rise into place. */
+:is(.mx-rows-enter, .mx-log-list, .mx-project-list, .mx-work-list, .mx-rev-list, .st-lib-list) > * { animation: mx-rise-in var(--mx-dur) var(--mx-ease-out) backwards; }
+
+/* Studio: switching dashboards fades the views in; side panels slide from their edge; the Cloud section's drop
+ * highlight eases on and off; a signal folder's rows drop in when it opens. Pane appear and maximize/restore
+ * are animated from Tiles.tsx (animateIn, flip). */
+.st-tiles { animation: mx-fade-in var(--mx-dur) var(--mx-ease-out); }
+.st-library { animation: mx-from-left var(--mx-dur) var(--mx-ease-out); }
+.st-library-scrim { animation: mx-fade-in var(--mx-dur) var(--mx-ease-out); }
+.st-entries { animation: mx-from-right var(--mx-dur) var(--mx-ease-out); }
+.st-work[data-leaving~="library"] > .st-library { animation: mx-to-left var(--mx-dur-fast) var(--mx-ease-in) forwards; pointer-events: none; }
+.st-work[data-leaving~="library"] > .st-library-scrim { animation: mx-fade-out var(--mx-dur-fast) var(--mx-ease-in) forwards; pointer-events: none; }
+.st-work[data-leaving~="entries"] > .st-entries { animation: mx-to-right var(--mx-dur-fast) var(--mx-ease-in) forwards; pointer-events: none; }
+.st-tab-list, .st-cloud-zone { transition: background-color var(--mx-dur) var(--mx-ease-out), outline-color var(--mx-dur) var(--mx-ease-out); outline: 1px dashed transparent; outline-offset: -1px; }
+.st-entry.is-revealed { animation: mx-drop-in var(--mx-dur) var(--mx-ease-out) backwards; }
+.st-lib-chevron, .st-entry-caret svg, .mx-dock-toggle svg { transition: transform var(--mx-dur-fast) var(--mx-ease-out); }
+
+/* Reduce motion: from Settings, or the system's setting. Durations go to zero (delays stay, so a hover
+ * label still waits before it shows), and buttons don't move when pressed. */
+:root[data-motion="reduce"] *, :root[data-motion="reduce"] *::before, :root[data-motion="reduce"] *::after, :root[data-motion="reduce"] ::backdrop {
+  animation-duration: 0s !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0s !important;
+  scroll-behavior: auto !important;
+}
+:root[data-motion="reduce"] :active { scale: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after, ::backdrop {
+    animation-duration: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0s !important;
+    scroll-behavior: auto !important;
+  }
+  :active { scale: none !important; }
+}

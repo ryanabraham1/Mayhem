@@ -4,6 +4,8 @@ Use the sidebar to switch tools. In **Overview**, select a routine to edit it or
 
 In **Settings → Appearance**, choose Purple (default), Blue, Teal or Rose. The accent color is saved on this device independently of Light, Dark or Match system.
 
+Menus, dialogs, messages, pages and Studio's panes move in and out with short, subtle animations. Turn on **Reduce motion** there to have everything appear at once; it is also off whenever your system asks for reduced motion.
+
 This guide describes the development suite in this checkout. See [suite status](SUITE_STATUS.md) for verification history and release gaps.
 
 ## Start and manage projects

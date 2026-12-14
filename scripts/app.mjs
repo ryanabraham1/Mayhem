@@ -82,7 +82,8 @@ async function daemon(options) {
   const port = options.port;
   const vite = spawn(process.execPath, [join(APP, "node_modules/vite/bin/vite.js"), "--host", "127.0.0.1", "--port", String(port), "--strictPort"], { cwd: APP, stdio: "ignore" });
   const url = `http://127.0.0.1:${port}/`;
-  for (let i = 0; i < 100; i++) {
+  // Up to two minutes: the dev server checks every release's exporter with git first (slow on Windows).
+  for (let i = 0; i < 600; i++) {
     if (await fetch(url).then((r) => r.ok, () => false)) break;
     await new Promise((r) => setTimeout(r, 200));
   }
@@ -381,7 +382,7 @@ async function main() {
     const options = { repo: flags.repo, project: flags.project, robotLogs: flags.robotLogs, port: Number(flags.port ?? 5199) };
     const log = openSync(join(HOME, "driver.log"), "w");
     spawn(process.execPath, [fileURLToPath(import.meta.url), "__daemon", JSON.stringify(options)], { detached: true, stdio: ["ignore", log, log] }).unref();
-    for (let i = 0; i < 150 && !readState(); i++) await new Promise((r) => setTimeout(r, 200));
+    for (let i = 0; i < 750 && !readState(); i++) await new Promise((r) => setTimeout(r, 200));
     const started = readState();
     if (!started) throw new Error(`The app didn't start. See ${join(HOME, "driver.log")}.`);
     console.log(`Running ${started.url} · robot repo ${started.repo} · project ${started.project}`);
