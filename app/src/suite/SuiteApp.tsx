@@ -249,8 +249,10 @@ function Shell({
   const [visited, setVisited] = useState(() => new Set<Page>([page]));
   if (!visited.has(page)) setVisited(new Set(visited).add(page));
   useEffect(() => {
-    preloadAllWhenIdle();
-  }, []);
+    // The other pages' code waits for the page the app opened on, so it never competes with it.
+    const first = chunks[page].preload();
+    void first.then(preloadAllWhenIdle, preloadAllWhenIdle);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const setPage = (p: Page) => {
     setPageState(p);
     if (p !== "autos") s.setPlaying(false);
