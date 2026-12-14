@@ -525,6 +525,48 @@ void PlateTipsStandingCoral() {
   SIM_CHECK(low.state == CylinderState::Standing && low.uprightSlide > 0.25, "pushed low it slides: %.3f m", low.uprightSlide);
 }
 
+/**
+ * A wheel stack (a box) comes up beside a standing coral and stops with its front 3 cm past the
+ * coral's near side, its inner face 2 mm inside the coral's radius: its vertical front edge stays
+ * at least 4 mm clear of the coral, so nothing touches. With only the box's face normals as
+ * separating axes the coral overlapped every face's plane, so the front face, extended past that
+ * edge, pushed the coral at its base (a robot's ground intake carried a standing coral along
+ * upright between its wheel stacks instead of tipping it over).
+ */
+void EdgeBesideStandingCoral() {
+  CylinderPieces pieces;
+  const auto& p = pieces.Params();
+  const int c = pieces.SpawnStanding(2, 2, p.length);
+  MechanismCollider stack;
+  stack.robotFrame = false;
+  stack.outline = {{-0.25, 0.005}, {0, 0.005}, {0, 0.45}, {-0.25, 0.45}};
+  stack.width = 0.09;
+  const double inner = p.radius - 0.002, past = 0.03, speed = 1.3;
+  stack.position = {2 - p.radius - 0.02, 2 + inner + stack.width / 2, 0};
+  stack.velocity = {speed, 0, 0};
+  const int id = pieces.AddCollider(stack);
+  const double stopAt = 2 - p.radius + past;
+  double clearance = 1;
+  int touches = 0;
+  for (int k = 0; k < 300; ++k) {
+    auto& col = pieces.Collider(id);
+    if (col.position[0] < stopAt) col.position[0] = std::min(stopAt, col.position[0] + speed * kDt);
+    else col.velocity = {0, 0, 0};
+    clearance = std::min(clearance, std::hypot(col.position[0] - 2, inner) - p.radius);
+    pieces.Step(kDt);
+    for (const auto& r : pieces.LastContacts())
+      if (r.piece == c && r.source == CylinderContactSource::Collider && r.normalImpulse > 0) touches++;
+  }
+  const auto& coral = pieces.Get(c);
+  const double moved = std::hypot(coral.position[0] - 2, coral.position[1] - 2);
+  std::printf("wheel stack's edge %.1f mm clear of a standing coral: %d steps touching, coral moved %.4f m, tilt %.2f deg\n",
+              clearance * 1000, touches, moved, Tilt(coral) * 180 / kPi);
+  SIM_CHECK(clearance > 0.003, "the edge stays clear of the coral: %.4f m", clearance);
+  SIM_CHECK(touches == 0, "a stack beside the coral never touches it: %d steps", touches);
+  SIM_CHECK(moved < 1e-4 && coral.state == CylinderState::Standing, "the coral stays where it stood: moved %.4f m, state %d", moved,
+            static_cast<int>(coral.state));
+}
+
 /** An end effector made of `n` shapes, 0.9 m ahead of the robot's centre, comes down onto a lying coral. */
 struct ArmPress { double maxForce = 0, maxTilt = 0; };
 ArmPress PressCoral(int n, double maxForce, bool shared) {
@@ -690,6 +732,7 @@ int main() {
   ForceLimitedPinch();
   ClawOnSameRobot();
   PlateTipsStandingCoral();
+  EdgeBesideStandingCoral();
   SharedForceBudget();
   RobotFramePlacement();
   Budget();

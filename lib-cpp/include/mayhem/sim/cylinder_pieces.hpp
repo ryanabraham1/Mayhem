@@ -33,8 +33,10 @@
 //   lying across or beside others) but a coral balanced end-on on another's end is not stable.
 //
 // Convex-hull contacts (prisms, bumpers, polygon colliders) use the hull's face normals as
-// separating axes, so near a hull's convex edge a piece can be stopped up to r (sqrt 2 - 1)
-// (about 2.4 cm for coral) early. Pieces at rest for sleepTime sleep (no drift, no cost) until a
+// separating axes, then each edge crossed with the piece's axis and the direction from the axis to
+// each vertex, so a piece beside a convex edge parallel to its axis (a standing coral passing a
+// vertical edge) is clear of it exactly. Between an edge and a rim, a piece can still be stopped
+// up to r (sqrt 2 - 1) (about 2.4 cm for coral) early. Pieces at rest for sleepTime sleep (no drift, no cost) until a
 // robot, collider or moving piece comes near them, or the robot code touches them.
 //
 // Intake hook: Near(a, b, d) returns the pieces whose surface is within d of segment a-b (the
@@ -591,6 +593,7 @@ class CylinderPieces {
   std::vector<char> touched_;
   std::vector<double> support_;
   std::vector<Hull> hulls_;
+  std::vector<Vec3> hullVerts_;  // EdgeSeparated scratch
   std::size_t hullCount_ = 0;
   std::vector<Capsule> capsules_;
   std::vector<Contact> contacts_;
@@ -1039,6 +1042,7 @@ class CylinderPieces {
       if (hull.faces[k].push && sep > best) { best = sep; bestFace = static_cast<int>(k); }
     }
     if (bestFace < 0) return;
+    if (EdgeSeparated(i, hull, m)) return;
     // The face the piece is least deep behind, judged on the part of the piece inside the hull.
     // The whole-piece separation above picks the wrong face for a hull smaller than the piece: a
     // standing coral tipping away from a plate has its base behind the plate's front plane, far
@@ -1048,6 +1052,47 @@ class CylinderPieces {
     const Plane& f = hull.faces[static_cast<std::size_t>(bestFace)];
     Surf s{hull.origin, hull.vel, hull.omega, hull.mu, hull.e, hull.robot, hull.k, hull.src, hull.srcIndex, hull.group};
     SurfaceContacts(i, f.n, f.d, &hull.faces, bestFace, std::numeric_limits<double>::infinity(), s, m, dt);
+  }
+
+  /**
+   * Whether piece i is clear of `hull` (by more than the margin m) along an axis the hull's face
+   * normals miss: each edge direction crossed with the piece's axis, and the direction from the
+   * piece's axis to each vertex (exact for an edge parallel to the axis). Without them a piece
+   * near a convex edge was in contact with the planes of the faces beside it: a standing coral
+   * passing 2 cm in front of a wheel stack's vertical edge was pushed at its base by a face that
+   * isn't there, and carried along upright instead of tipping over.
+   */
+  bool EdgeSeparated(int i, const Hull& hull, double m) {
+    if (hull.poly.size() < 3) return false;
+    const std::size_t ui = static_cast<std::size_t>(i);
+    const Vec3 c = pieces_[ui].position, a = axis_[ui];
+    auto& verts = hullVerts_;
+    verts.clear();
+    for (const Vec2& q : hull.poly)
+      for (double w : {hull.wMin, hull.wMax})
+        verts.push_back(vec::Add(hull.po, vec::Add(vec::Add(vec::Scale(hull.eu, q[0]), vec::Scale(hull.ev, q[1])), vec::Scale(hull.ew, w))));
+    const auto separated = [&](Vec3 n) {
+      const double len = vec::Norm(n);
+      if (len < 1e-9) return false;
+      n = vec::Scale(n, 1 / len);
+      double lo = std::numeric_limits<double>::infinity(), hi = -lo;
+      for (const Vec3& v : verts) {
+        const double d = vec::Dot(n, v);
+        lo = std::min(lo, d);
+        hi = std::max(hi, d);
+      }
+      return MinAlong(i, n) - hi > m || lo + MinAlong(i, vec::Scale(n, -1)) > m;
+    };
+    if (separated(vec::Cross(a, hull.ew))) return true;
+    for (std::size_t k = 0; k < hull.poly.size(); ++k) {
+      const Vec2 p0 = hull.poly[k], p1 = hull.poly[(k + 1) % hull.poly.size()];
+      if (separated(vec::Cross(a, vec::Add(vec::Scale(hull.eu, p1[0] - p0[0]), vec::Scale(hull.ev, p1[1] - p0[1]))))) return true;
+    }
+    for (const Vec3& v : verts) {
+      const Vec3 r = vec::Sub(v, c);
+      if (separated(vec::Sub(r, vec::Scale(a, vec::Dot(r, a))))) return true;
+    }
+    return false;
   }
 
   /** A ball against a hull: the exact closest point of its right-prism form. */
