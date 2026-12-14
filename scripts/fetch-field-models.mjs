@@ -88,16 +88,28 @@ function unzip(zip) {
 }
 
 /** Downloads one asset into <out>/<name>/ (through <name>.partial, so a folder that exists is whole). */
+/** The release's zip for one asset, tried up to 4 times: GitHub's release downloads fail now and then. */
+async function fetchZip(url) {
+  let last;
+  for (let attempt = 1; attempt <= 4; attempt++) {
+    if (attempt > 1) await new Promise((r) => setTimeout(r, 2000 * 2 ** (attempt - 2)));
+    try {
+      const reply = await fetch(url, { redirect: "follow" });
+      if (reply.ok) return { reply, bytes: Buffer.from(await reply.arrayBuffer()) };
+      last = `answered HTTP ${reply.status}`;
+      // Not found (or not allowed) won't change on a retry.
+      if (reply.status < 500 && reply.status !== 408 && reply.status !== 429) break;
+    } catch (e) {
+      last = `could not be reached (${e?.cause?.code ?? e?.message ?? e})`;
+    }
+  }
+  throw new Error(`${url} ${last}`);
+}
+
 async function download(out, name, log) {
   const url = `${RELEASE}${name}.zip`;
-  let reply;
-  try {
-    reply = await fetch(url, { redirect: "follow" });
-  } catch (e) {
-    throw new Error(`could not reach ${url} (${e?.cause?.code ?? e?.message ?? e})`);
-  }
-  if (!reply.ok) throw new Error(`${url} answered HTTP ${reply.status}`);
-  const files = unzip(Buffer.from(await reply.arrayBuffer()));
+  const { reply, bytes } = await fetchZip(url);
+  const files = unzip(bytes);
   const config = files.get("config.json");
   const models = [...files.keys()].filter((f) => MODEL.test(f)).sort();
   if (!config || !models.includes("model.glb")) throw new Error(`${name}.zip has no config.json and model.glb`);
