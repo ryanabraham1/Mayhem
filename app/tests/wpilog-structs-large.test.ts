@@ -170,10 +170,21 @@ describe("large recordings", () => {
     expect(x.samples.map((s) => s.time)).toEqual(y.samples.map((s) => s.time));
     for (const s of x.samples) expect(valueAt(y, s.time)).toBeCloseTo((s.value as number) * 2, 9);
   });
-  it("refuses a log whose states and flags alone exceed the limit", () => {
+  it("reads what fits of a log whose states and flags alone exceed the limit, and says how much", () => {
     const log = builder();
     log.entry("/Mode", "string");
-    for (let i = 0; i < 100; i++) log.put("/Mode", i * 0.02, Buffer.from(`state ${i}`));
-    expect(() => parseWPILog(log.buffer(), "t", { maxSamples: 50 })).toThrow(/never thinned/);
+    log.entry("/Shooter/Velocity", "double");
+    for (let i = 0; i < 100; i++) {
+      log.put("/Mode", i * 0.02, Buffer.from(`state ${i}`));
+      log.put("/Shooter/Velocity", i * 0.02, f64(i));
+    }
+    const r = parseWPILog(log.buffer(), "t", { maxSamples: 50 });
+    expect(total(r)).toBeLessThanOrEqual(Math.floor(50 * 1.25));
+    expect(channel(r, "/Mode")!.samples.length).toBeGreaterThan(0);
+    // Every channel ends at the same point and the recording ends there too.
+    const ends = r.channels.flatMap((c) => c.samples.map((s) => s.time));
+    expect(Math.max(...ends)).toBeLessThanOrEqual(r.duration + 1e-9);
+    expect(r.duration).toBeLessThan(1.98);
+    expect(r.warnings.join(" ")).toMatch(/Partial analysis: .* only the first [\d.]+ s of 2\.0 s were analyzed/);
   });
 });
