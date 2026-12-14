@@ -1,12 +1,13 @@
 import { useMemo, useRef, useState } from "react";
-import { Crosshair, Eye, EyeOff, Maximize, MoreHorizontal, RotateCw } from "lucide-react";
+import { ChevronDown, Crosshair, EyeOff, Maximize, RotateCw } from "lucide-react";
 import { PALETTE, type Pane, type PaneSignal } from "../core/layout.ts";
 import type { LogData } from "../core/source.ts";
 import { matchPeriods, type Period } from "../core/match.ts";
 import { moduleStates, poses2, type ModuleState, type Pose2 } from "../core/geometry.ts";
 import { useStudio } from "../store";
 import { useCanvas, type Theme } from "./canvas";
-import { openMenu, type MenuItem } from "../Menu";
+import { openMenu, openMenuAt, type MenuItem } from "../Menu";
+import { AssignFooter, POSE_GROUPS } from "./AssignFooter";
 import { DEFAULT_SEASON, SEASONS, type Season } from "../../suite/core/seasons.ts";
 import { robotSizeFor, robotSizes } from "./robotSize.ts";
 import { FIELD_IMAGES, INCHES, fieldImageFor, useImage, type CoordinateSystem, type FieldImage } from "../fieldAssets";
@@ -491,6 +492,7 @@ export function Field2D({ pane }: { pane: Pane }) {
   return (
     <div className="st-graph st-field2d">
       <div className="st-field-bar">
+        <FieldSources pane={pane} />
         <div className="st-field-tools">
           <select aria-label="Field image" title={field.name} value={field.id} onChange={(e) => set(fieldChoice(e.target.value))}>
             {FIELD_IMAGES.map((f) => (
@@ -500,16 +502,16 @@ export function Field2D({ pane }: { pane: Pane }) {
             ))}
           </select>
           <button
-            className="st-icon-btn"
+            className="st-icon-btn st-tool-secondary"
             aria-label="Rotate field"
             title={`Rotate field (now: ${ORIENTATIONS.find((o) => o.id === turnNow())?.label.toLowerCase()})`}
             onClick={() => set({ orientation: NEXT[turnNow()] })}
           >
-            <RotateCw size={14} />
+            <RotateCw size={15} />
           </button>
           {pane.signals.some((x) => typeOf(pane, x) === "robot") && (
             <button
-              className={`st-icon-btn ${follow ? "is-on" : ""}`}
+              className={`st-icon-btn st-tool-secondary ${follow ? "is-on" : ""}`}
               aria-label="Follow robot"
               aria-pressed={follow}
               title="Follow robot"
@@ -518,7 +520,7 @@ export function Field2D({ pane }: { pane: Pane }) {
                 set({ follow: !follow });
               }}
             >
-              <Crosshair size={14} />
+              <Crosshair size={15} />
             </button>
           )}
           {zoomed && !follow && (
@@ -527,7 +529,6 @@ export function Field2D({ pane }: { pane: Pane }) {
             </button>
           )}
         </div>
-        <FieldSources pane={pane} />
       </div>
       <div className="st-graph-plot">
         <canvas
@@ -572,8 +573,8 @@ export function Field2D({ pane }: { pane: Pane }) {
           }}
           onDoubleClick={resetView}
         />
-        {!pane.signals.length && <div className="st-empty-hint">Drag poses here: a Pose2d or Pose3d is a robot, more poses become ghosts, arrays become trajectories</div>}
       </div>
+      {!pane.signals.length && <AssignFooter text="Drop a pose here or choose a signal" groups={POSE_GROUPS} pick={(id) => addFieldSource(pane.id, id)} />}
     </div>
   );
 }
@@ -604,19 +605,27 @@ export function FieldSources({ pane, dim = "2d" }: { pane: Pane; dim?: FieldDim 
         const missing = !!log && !s && !(dim === "3d" && isMechanism(log, sig.id));
         const find = (p: Pane) => p.signals.find((x) => x.id === sig.id && x.role === sig.role) ?? sig;
         const patch = (o: FieldObjectOptions) => update((p) => withOptions(p, find(p), o));
-        const swatches: MenuItem[] = [
-          ...(type === "robot" ? [{ label: "Alliance color (red or blue)", checked: !!opts.alliance, run: () => patch({ alliance: true }) }, { separator: true } as const] : []),
+        const setHidden = () => update((p) => ({ ...p, signals: p.signals.map((x) => (x === find(p) ? { ...x, hidden: !x.hidden } : x)) }));
+        // One dropdown per source: what it is drawn as, its options, visibility and color.
+        const menu: MenuItem[] = [
+          { heading: "Show as" },
+          ...choices.map((t) => ({ label: typeLabel(t, dim), radio: true, checked: t === type, run: () => update((p) => withType(p, find(p), t, dim === "3d")) })),
+          ...(() => {
+            const options = typeOptions(type, opts, patch, !!s?.type && !/\[\]$/.test(s.type), dim);
+            return options.length ? [{ separator: true } as const, { heading: "Options" }, ...options] : [];
+          })(),
+          { separator: true },
+          { label: sig.hidden ? "Show" : "Hide", run: setHidden },
+          { separator: true },
+          { heading: "Color" },
+          ...(type === "robot" ? [{ label: "Alliance color (red or blue)", checked: !!opts.alliance, run: () => patch({ alliance: true }) }] : []),
           ...PALETTE.slice(0, 8).map((c) => ({
             label: "Color",
             swatch: c,
             checked: !robotColor && sig.color === c,
             run: () => update((p) => withOptions({ ...p, signals: p.signals.map((x) => (x === find(p) ? { ...x, color: c } : x)) }, { ...find(p), color: c }, { alliance: false })),
           })),
-        ];
-        const more: MenuItem[] = [
-          ...typeOptions(type, opts, patch, !!s?.type && !/\[\]$/.test(s.type), dim),
           { separator: true },
-          { label: sig.hidden ? "Show" : "Hide", run: () => update((p) => ({ ...p, signals: p.signals.map((x) => (x === find(p) ? { ...x, hidden: !x.hidden } : x)) })) },
           { label: "Remove", danger: true, run: () => update((p) => ({ ...p, signals: p.signals.filter((x) => x !== find(p)) })) },
         ];
         const parent = parentOf.get(sig);
@@ -624,9 +633,9 @@ export function FieldSources({ pane, dim = "2d" }: { pane: Pane; dim?: FieldDim 
           <div
             key={`${sig.id}:${sig.role ?? ""}`}
             role="listitem"
-            aria-label={`${name}, ${typeLabel(type, dim)}`}
+            aria-label={`${name}, ${typeLabel(type, dim)}${sig.hidden ? ", hidden" : ""}`}
+            data-type={type}
             className={`st-src ${child ? "is-child" : ""} ${sig.hidden ? "is-hidden" : ""} ${missing ? "is-missing" : ""}`}
-            title={`${sig.id}${parent ? `\nAttached to ${shortName(parent.id)}` : child ? "\nAdd a robot above it to attach it" : ""}`}
           >
             {child && (
               <span className="st-src-link" aria-hidden="true">
@@ -634,30 +643,22 @@ export function FieldSources({ pane, dim = "2d" }: { pane: Pane; dim?: FieldDim 
               </span>
             )}
             <button
-              className="st-src-color"
-              aria-label={`Color of ${name}`}
-              title="Color"
-              style={{ background: robotColor ? "linear-gradient(90deg, var(--red-alliance, #cf3434) 50%, var(--blue-alliance, #2d56d6) 50%)" : (sig.color ?? "var(--mx-accent)") }}
-              onClick={(e) => openMenu(e.clientX, e.clientY, swatches)}
-            />
-            <span className="st-src-name">{name}</span>
-            <select aria-label={`Show ${name} as`} title={typeLabel(type, dim)} value={type} onChange={(e) => update((p) => withType(p, find(p), e.target.value as FieldType, dim === "3d"))}>
-              {choices.map((t) => (
-                <option key={t} value={t}>
-                  {typeLabel(t, dim)}
-                </option>
-              ))}
-            </select>
-            <button className="st-icon-btn" aria-label={`${name} options`} title="Options" onClick={(e) => openMenu(e.clientX, e.clientY, more)}>
-              <MoreHorizontal size={13} />
-            </button>
-            <button
-              className="st-icon-btn"
-              aria-label={sig.hidden ? `Show ${name}` : `Hide ${name}`}
-              title={sig.hidden ? "Show" : "Hide"}
-              onClick={() => update((p) => ({ ...p, signals: p.signals.map((x) => (x === find(p) ? { ...x, hidden: !x.hidden } : x)) }))}
+              type="button"
+              className="st-src-main"
+              aria-label={`${name} options`}
+              aria-haspopup="menu"
+              title={`${sig.id}${parent ? `\nAttached to ${shortName(parent.id)}` : child ? "\nAdd a robot above it to attach it" : ""}\nShown as ${typeLabel(type, dim).toLowerCase()}. Click for type, options, visibility and color.`}
+              onClick={(e) => openMenuAt(e.currentTarget, menu)}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                openMenu(e.clientX, e.clientY, menu);
+              }}
             >
-              {sig.hidden ? <EyeOff size={13} /> : <Eye size={13} />}
+              <i className="st-src-color" aria-hidden style={{ background: robotColor ? "linear-gradient(90deg, var(--red-alliance, #cf3434) 50%, var(--blue-alliance, #2d56d6) 50%)" : (sig.color ?? "var(--mx-accent)") }} />
+              <span className="st-src-name">{name}</span>
+              {pane.signals.length > 1 || type !== "robot" ? <span className="st-src-type">{typeLabel(type, dim)}</span> : null}
+              {sig.hidden && <EyeOff size={12} aria-hidden />}
+              <ChevronDown size={13} aria-hidden className="st-src-chevron" />
             </button>
           </div>
         );

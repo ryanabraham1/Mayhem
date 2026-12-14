@@ -20,6 +20,12 @@ async function tabMenu(page: Page, item: string, role: "menuitem" | "menuitemrad
   await page.getByRole(role, { name: item, exact: true }).click();
 }
 
+/** Adds a view from the toolbar's Add view menu. */
+async function addView(page: Page, name: string) {
+  await page.getByRole("button", { name: "Add view" }).click();
+  await page.getByRole("menu").getByRole("menuitem", { name }).click();
+}
+
 test("a locked dashboard unlocks, recolors and moves to a folder, refuses pane edits with a notice, and still takes view changes", async ({ page }) => {
   const errors: string[] = [];
   await openStudio(page, errors);
@@ -86,7 +92,7 @@ test("a pane whose view crashes shows the error in that pane with Retry, and the
   // The 3D field's code can't load (offline after an update, say), so its view throws as it renders.
   await page.route(/Field3D[^/]*\.(js|tsx)(\?|$)/, (route) => route.abort());
   await openStudio(page, errors);
-  await page.getByRole("button", { name: "Add 3d field" }).click();
+  await addView(page, "3D field");
   const broken = pane(page, "3D field");
   await expect(broken.getByRole("alert")).toContainText("This view stopped working");
   await expect(broken.getByRole("button", { name: "Retry" })).toBeVisible();
@@ -95,7 +101,7 @@ test("a pane whose view crashes shows the error in that pane with Retry, and the
   await expect(pane(page, "2D field")).toBeVisible();
   await broken.getByRole("button", { name: "Retry" }).click();
   await expect(broken.getByRole("alert")).toBeVisible();
-  await page.getByRole("button", { name: "Add console" }).click();
+  await addView(page, "Console");
   await expect(pane(page, "Console")).toBeVisible();
   expect(errors).toEqual([]);
 });

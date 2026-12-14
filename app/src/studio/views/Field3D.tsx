@@ -6,6 +6,7 @@
 // same source list as the 2D field (fieldObjects.ts). World coordinates are WPILib's field
 // coordinates: metres, origin at the blue alliance's right corner, x down the field, z up.
 import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { Settings2 } from "lucide-react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
@@ -22,6 +23,8 @@ import { moduleStates, poses3, type Pose3 } from "../core/geometry.ts";
 import { useStudio } from "../store";
 import { readTheme, type Theme } from "./canvas";
 import { FieldSources, heatmapCanvas, inRange, seasonFor, timesBetween } from "./Field2D";
+import { AssignFooter, POSE_GROUPS } from "./AssignFooter";
+import { bestKind } from "../actions";
 import { RobotSetup } from "./RobotSetup";
 import { mechanismOf } from "./MechanismView";
 import { APRILTAG_VARIANTS, SWERVE_ORDERS, objectOptions, parents, rotationOf, type3d, type FieldType } from "./fieldObjects";
@@ -1292,12 +1295,15 @@ export default function Field3D({ pane }: { pane: Pane }) {
   return (
     <div className="st-graph">
       <div className="st-field-bar">
-        {log && <button className="st-btn st-btn-sm" disabled={info.loading} onClick={() => setSetup(true)}>Set up robot</button>}
         <FieldSources pane={pane} dim="3d" />
+        {log && (
+          <button className="st-btn st-btn-sm st-field-setup" disabled={info.loading} title="Pick the robot's pose, model and mechanism signals" onClick={() => setSetup(true)}>
+            <Settings2 size={13} aria-hidden /> Set up robot
+          </button>
+        )}
         {setup && log && <RobotSetup pane={pane} log={log} robots={info.robots} close={() => setSetup(false)} />}
       </div>
       <div className="st-graph-plot st-three" ref={host}>
-        {!pane.signals.length && <div className="st-empty-hint">Choose Set up robot or drag a pose here</div>}
         <div className="st-three-bar">
           <div className="st-three-seg" role="group" aria-label="Camera">
             {cameraModes.map((c) => (
@@ -1348,6 +1354,9 @@ export default function Field3D({ pane }: { pane: Pane }) {
             </select>
           )}
         </div>
+      </div>
+      {/* Notes sit under the drawing, never over it; the drawing takes the room left. */}
+      <div className="st-three-notes">
         {info.loading && (
           <div className="st-three-note is-quiet" role="status" aria-label="3D field loading">
             {info.fetching ? `Loading the ${season.year} field… ${info.fetching.total ? `${Math.min(99, Math.round((info.fetching.received / info.fetching.total) * 100))}%` : MB(info.fetching.received)}` : "Loading the 3D field…"}
@@ -1420,6 +1429,7 @@ export default function Field3D({ pane }: { pane: Pane }) {
           </div>
         )}
       </div>
+      {!pane.signals.length && <AssignFooter text="Drop a pose here or choose a signal" groups={POSE_GROUPS} pick={(id) => useStudio.getState().addSignal(pane.id, { id, role: (log && bestKind(log, id).role) || "robot" })} />}
     </div>
   );
 }

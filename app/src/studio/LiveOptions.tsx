@@ -1,5 +1,5 @@
 /** The Live robot section's options: where live data comes from, what is received, and how long it's kept. */
-import { usePrefs, DISCARD_CHOICES } from "./prefs";
+import { usePrefs, DEFAULT_PREFS, DISCARD_CHOICES } from "./prefs";
 import { useStudio } from "./store";
 import { Seg } from "./Seg";
 import "./studio-io.css";
@@ -59,4 +59,17 @@ export function LiveOptions() {
       </div>
     </div>
   );
+}
+
+/** The live settings that aren't the default, named for the Live robot section's summary. */
+export function useLiveSettingsSummary(): string[] {
+  const liveMode = usePrefs((p) => p.liveMode);
+  const discard = usePrefs((p) => p.discardMinutes);
+  const source = usePrefs((p) => p.liveSource);
+  const live = useStudio((s) => s.live);
+  return [
+    (live?.source ?? source) === "phoenix" ? "Phoenix" : "",
+    liveMode === "lowBandwidth" ? "Fields in use" : "",
+    discard === DEFAULT_PREFS.discardMinutes ? "" : discard === null ? "Keep all" : `Keep ${discardLabel(discard)}`,
+  ].filter(Boolean);
 }

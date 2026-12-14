@@ -5,6 +5,7 @@ import { PALETTE, type Axis, type FieldRole, type Pane, type PaneSignal } from "
 import { alertGroup } from "../core/graphData.ts";
 import { useStudio } from "../store";
 import { openMenu, type MenuItem } from "../Menu";
+import { revealSignal } from "../signalTree";
 
 const CHIP_MIME = "application/x-mayhem-chip";
 
@@ -108,6 +109,7 @@ export function SignalChips({
                 { label: "Move left", disabled: index === 0, run: () => move(index, index - 1) },
                 { label: "Move right", disabled: index === pane.signals.length - 1, run: () => move(index, index + 1) },
                 { separator: true },
+                { label: "Reveal in Signals", run: () => revealSignal(sig.id) },
                 { label: "Remove", run: () => useStudio.getState().removeSignal(pane.id, sig.id) },
                 { label: "Clear all", danger: true, run: () => useStudio.getState().updatePane(pane.id, (p) => ({ ...p, signals: [] })) },
               ]);
@@ -116,6 +118,9 @@ export function SignalChips({
             <button className="st-chip-main" onClick={() => update(sig, { hidden: !sig.hidden })} aria-label={`${sig.hidden ? "Show" : "Hide"} ${name}`}>
               <i style={{ background: sig.color }} />
               <span className="st-chip-name">{name}</span>
+              <span className="st-chip-full" aria-hidden>
+                {sig.id.replace("\u0000", " ")}
+              </span>
               {!compact && <span className="st-chip-value">{text.length > 40 ? `${text.slice(0, 40)}…` : text}</span>}
               {sig.hidden ? <EyeOff size={12} /> : <Eye size={12} className="st-chip-eye" />}
             </button>
