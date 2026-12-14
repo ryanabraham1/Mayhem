@@ -347,15 +347,17 @@ export function createBridge(state) {
       copyFileSync(log.path, target);
       return target;
     }
-    // 3D assets: AdvantageScope's folders on this computer, and the fields Mayhem downloaded.
+    // 3D assets: the robot repo's own (tools/sim/advantagescope), AdvantageScope's folders on this
+    // computer, and the fields Mayhem downloaded.
     if (cmd === "ascope_assets") {
-      return ascopeRoots().flatMap((root) => {
+      const roots = [...(args.repo ? [[join(args.repo, "tools/sim/advantagescope"), true]] : []), ...ascopeRoots().map((r) => [r, false])];
+      return roots.flatMap(([root, team]) => {
         try {
           return readdirSync(root)
             .filter((n) => (n.startsWith("Robot_") || n.startsWith("Field3d_")) && existsSync(join(root, n, "config.json")))
             .map((n) => {
               const dir = join(root, n);
-              return { kind: n.startsWith("Robot_") ? "robot" : "field", name: n, dir, config: readFileSync(join(dir, "config.json"), "utf8"), models: readdirSync(dir).filter((f) => /^model.*\.glb$/.test(f)) };
+              return { kind: n.startsWith("Robot_") ? "robot" : "field", name: n, dir, config: readFileSync(join(dir, "config.json"), "utf8"), models: readdirSync(dir).filter((f) => /^model.*\.glb$/.test(f)).sort(), team };
             });
         } catch {
           return [];
