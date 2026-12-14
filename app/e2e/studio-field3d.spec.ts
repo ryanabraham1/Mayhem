@@ -227,11 +227,11 @@ test("without the desktop app or a shipped field the 3D field is the simple one,
 });
 
 test("moves freely around the 3D field: W A S D fly, Q and E go down and up, and scrolling flies through", async ({ page }) => {
-  // Each step waits on WebGL frames; on a busy machine the whole tour takes longer than the default limit.
-  test.setTimeout(120_000);
   page.on("pageerror", (error) => {
     throw error;
   });
+  // The simple field: software WebGL draws the real one at seconds a frame, and this is about the camera.
+  await routeBundled(page);
   await openLog(page);
   const pane = await newField3d(page, "/RealOutputs/Odometry/Robot");
   const view = pane.getByLabel(/^3D field view/);
