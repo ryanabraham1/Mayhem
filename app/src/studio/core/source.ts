@@ -3,6 +3,9 @@
  * over that signal's records. */
 import { readHeader, readTime, type EntryInfo, type LogIndex } from "./wpilog.ts";
 import { BUILTIN_SCHEMAS, structCompiler, type StructLayout, type StructValue } from "./struct.ts";
+import { friendlyProtoType, ProtoRegistry } from "./protobuf.ts";
+import { PhotonDecoder } from "./photon.ts";
+import { decodeMsgpack } from "./msgpack.ts";
 import { ComputedEntry, loggedFormulas, type ComputedDef } from "./computed.ts";
 
 export type Kind = "number" | "boolean" | "string" | "numberArray" | "booleanArray" | "stringArray" | "struct" | "structArray" | "raw";
@@ -52,6 +55,79 @@ export function kindOf(type: string): Kind {
   return "raw";
 }
 
+/** Types whose values decode to nested objects (beyond WPILib structs), expanded into child fields the way
+ * AdvantageScope's putUnknownStruct does: JSON text, MessagePack, protobuf and PhotonVision structs. */
+export const isDecodedType = (type: string) => type === "json" || type === "msgpack" || (type.startsWith("proto:") && type !== "proto:FileDescriptorProto") || type.startsWith("photonstruct:");
+
+/** Whether the signal list can open an entry of this type into fields or elements. */
+export const isExpandableType = (type: string) => /^struct:|\[\]$/.test(type) || isDecodedType(type);
+
+/** AdvantageScope's "structured type" label for a type: the struct, protobuf or photonstruct type's short name,
+ * "JSON", "MessagePack", or a child log's extension (`log:hoot` → ".hoot"). Null for plain types. */
+export function structuredType(type: string): string | null {
+  if (type.startsWith("struct:")) return type.slice(7).replace(/\[\]$/, "");
+  if (type.startsWith("photonstruct:")) return type.slice(13);
+  if (type.startsWith("proto:")) return friendlyProtoType(type.slice(6));
+  if (type === "msgpack" || type === "MessagePack") return "MessagePack";
+  if (type === "json" || type === "JSON") return "JSON";
+  if (type.startsWith("log:")) return `.${type.slice(4).toLowerCase()}`;
+  return null;
+}
+
+/** The type views see for an entry: protobuf and photonstruct types under their struct name
+ * (`proto:wpi.proto.ProtobufPose2d` → `struct:Pose2d`), since they decode to the same shape. */
+export function viewType(type: string) {
+  if (type.startsWith("proto:") && type !== "proto:FileDescriptorProto") return `struct:${friendlyProtoType(type.slice(6))}`;
+  if (type.startsWith("photonstruct:")) return `struct:${type.slice(13)}`;
+  return type;
+}
+
+/** A schema entry's name (`/.schema/struct:Pose2d`, `NT:/.schema/proto:geometry2d.proto`) to what it defines. */
+const SCHEMA_RE = /(?:^|\/)\.schema\/(.*)$/;
+
+/** What putUnknownStruct would make of a decoded value: one child field per leaf, by path below the entry. */
+type LeafKind = "number" | "boolean" | "string" | "numberArray" | "booleanArray" | "stringArray" | "raw";
+function collectLeaves(value: unknown, path: string, root: boolean, out: Map<string, LeafKind>, limit: number) {
+  if (out.size >= limit || value === null || value === undefined) return;
+  const put = (kind: LeafKind) => {
+    if (!root && !out.has(path)) out.set(path, kind);
+  };
+  const join = (key: string) => (path ? `${path}/${key}` : key);
+  if (typeof value === "number") return put("number");
+  if (typeof value === "boolean") return put("boolean");
+  if (typeof value === "string") return put("string");
+  if (value instanceof Uint8Array) return put("raw");
+  if (Array.isArray(value)) {
+    const same = (t: string) => value.length > 0 && value.every((x) => typeof x === t);
+    if (!root && same("boolean")) return put("booleanArray");
+    if (!root && same("number")) return put("numberArray");
+    if (!root && same("string")) return put("stringArray");
+    if (!out.has(join("length"))) out.set(join("length"), "number");
+    value.forEach((x, i) => collectLeaves(x, join(String(i)), false, out, limit));
+    return;
+  }
+  if (typeof value === "object") for (const [k, x] of Object.entries(value)) collectLeaves(x, join(k), false, out, limit);
+}
+
+/** The part of `value` at `path` (`translation/x`, `targets/2/yaw`). Keys may hold a "/" themselves (photonstruct's
+ * `targets/length`), so a longer key is tried when a shorter one isn't there. */
+function walkPath(value: unknown, parts: string[]): unknown {
+  if (!parts.length) return value;
+  if (value === null || typeof value !== "object" || value instanceof Uint8Array) return undefined;
+  const obj = value as Record<string, unknown>;
+  for (let n = 1; n <= parts.length; n++) {
+    const key = parts.slice(0, n).join("/");
+    if (key in obj) {
+      const found = walkPath(obj[key], parts.slice(n));
+      if (found !== undefined) return found;
+    }
+  }
+  return undefined;
+}
+
+const LEAF_TYPE: Record<LeafKind, string> = { number: "field", boolean: "field", string: "field", numberArray: "double[]", booleanArray: "boolean[]", stringArray: "string[]", raw: "raw" };
+const CONFLICT_TEXT = "Values of conflicting types were written to this field. Only values compatible with the initial type are shown here; search the signal list to find the others.";
+
 /** Other names the signal `key` goes by (see the LogData constructor). */
 export function keyAliases(key: string): string[] {
   let base = key.startsWith("NT:") ? key.slice(3) : key;
@@ -89,6 +165,15 @@ export class LogData {
   /** Struct schema text by struct name (WPILib's built-in ones plus the log's own). */
   readonly schemas: Record<string, string>;
   private compile: (name: string) => StructLayout | null;
+  /** Protobuf types from the log's FileDescriptorProto schema entries. */
+  readonly proto = new ProtoRegistry();
+  /** PhotonVision packed-struct schema text by type name. */
+  readonly photonSchemas: Record<string, string> = {};
+  private photon: PhotonDecoder;
+  /** Types logged under each name, when a name was logged with more than one. */
+  private conflicts = new Map<string, string[]>();
+  private decodedCache = new Map<string, unknown[]>();
+  private childCache = new Map<string, Signal[]>();
   /** Computed entries by key: the log's own formulas (DogLog) and ones defined on the dashboard. */
   readonly computed = new Map<string, ComputedEntry>();
   /** The definitions `define` was given, as text (to tell whether they changed). */
@@ -127,6 +212,28 @@ export class LogData {
     if (index.truncated) this.truncated = index.truncated;
     this.schemas = { ...BUILTIN_SCHEMAS, ...index.schemas };
     this.compile = structCompiler(this.schemas);
+    // Protobuf descriptors and photonstruct schemas, wherever the log put them (/.schema/…, NT:/.schema/…).
+    for (const e of index.entries) {
+      const schema = SCHEMA_RE.exec(e.name)?.[1];
+      if (!schema || !e.count) continue;
+      if (schema.startsWith("proto:"))
+        for (let i = 0; i < e.count; i++) {
+          const h = readHeader(this.bytes, e.records[i]);
+          try {
+            this.proto.addDescriptor(this.bytes.subarray(h.payload, h.payload + h.size));
+          } catch {
+            // A malformed descriptor: its types stay undecoded.
+          }
+        }
+      else if (schema.startsWith("photonstruct:")) {
+        const h = readHeader(this.bytes, e.records[e.count - 1]);
+        this.photonSchemas[schema.slice("photonstruct:".length)] = DECODER.decode(this.bytes.subarray(h.payload, h.payload + h.size));
+      }
+    }
+    this.photon = new PhotonDecoder(this.photonSchemas, this.schemas);
+    const types = new Map<string, string[]>();
+    for (const e of this.entries) types.set(e.name, [...(types.get(e.name) ?? []), e.type]);
+    for (const [name, list] of types) if (list.length > 1) this.conflicts.set(name, list);
     // DogLog's formula entries become the computed entries they describe, under the same name.
     const formulas = loggedFormulas(this, this.entries);
     for (const c of formulas) {
@@ -135,6 +242,36 @@ export class LogData {
     }
     // Every name the formula entry answered to (its aliases too) now gives the computed entry.
     if (formulas.length) for (const [name, e] of this.byKey) if (this.computed.has(e.key)) this.byKey.set(name, this.computed.get(e.key)!.info);
+  }
+
+  /** Why an entry's values may not all show, for the warning sign in the signal list (AdvantageScope's type
+   * conflict warning), or null. Also set when Studio has no schema to decode the entry's type. */
+  typeWarning(key: string): string | null {
+    const e = this.byKey.get(key);
+    if (!e) return null;
+    const types = this.conflicts.get(e.name);
+    if (types) return `${CONFLICT_TEXT} Types: ${types.join(", ")}.`;
+    if (e.type.startsWith("struct:") && !this.layout(e.type)) return `This log has no schema for ${structuredType(e.type)}, so its values are shown as raw bytes.`;
+    if (e.type.startsWith("proto:") && !this.proto.has(e.type.slice(6))) return `This log has no protobuf descriptor for ${e.type.slice(6)}, so its values are shown as raw bytes.`;
+    if (e.type.startsWith("photonstruct:") && !this.photon.has(e.type.slice(13))) return `This log has no photonstruct schema for ${e.type.slice(13)}, so its values are shown as raw bytes.`;
+    return null;
+  }
+
+  /** An embedded vendor log (`log:<format>` entry): its records joined back into the original file, as
+   * AdvantageScope's "Export Original Log" saves it. */
+  childLogBytes(key: string): { bytes: Uint8Array; extension: string } | null {
+    const e = this.byKey.get(key);
+    if (!e || !e.type.startsWith("log:")) return null;
+    let size = 0;
+    for (let i = 0; i < e.count; i++) size += readHeader(this.bytes, e.records[i]).size;
+    const bytes = new Uint8Array(size);
+    let at = 0;
+    for (let i = 0; i < e.count; i++) {
+      const h = readHeader(this.bytes, e.records[i]);
+      bytes.set(this.bytes.subarray(h.payload, h.payload + h.size), at);
+      at += h.size;
+    }
+    return { bytes, extension: e.type.slice(4).toLowerCase() };
   }
 
   /**
@@ -237,6 +374,7 @@ export class LogData {
   children(key: string): Signal[] {
     const e = this.byKey.get(key);
     if (!e) return [];
+    if (isDecodedType(e.type)) return this.decodedChildren(e);
     const kind = kindOf(e.type);
     const computed = this.computed.get(e.key);
     if (computed) return computed.fieldPaths.map((path) => ({ id: `${key}#${path}`, name: path, kind: "number", type: "field", count: e.count }));
@@ -257,6 +395,47 @@ export class LogData {
     return [];
   }
 
+  /** A decoded entry's child fields: every leaf any record has (records are sampled on very long entries). */
+  private decodedChildren(e: EntryInfo): Signal[] {
+    const cached = this.childCache.get(e.key);
+    if (cached) return cached;
+    const leaves = new Map<string, LeafKind>();
+    const step = Math.max(1, Math.floor(e.count / 4096));
+    for (let i = 0; i < e.count; i += step) collectLeaves(this.structured(e.key, i), "", true, leaves, 4096);
+    if (e.count > 1 && (e.count - 1) % step) collectLeaves(this.structured(e.key, e.count - 1), "", true, leaves, 4096);
+    // An array that is empty in some records and holds values in others is one array field (AdvantageScope keeps
+    // the field's array type), not also a length.
+    const isArray = (path: string) => /Array$/.test(leaves.get(path) ?? "");
+    const out = [...leaves].filter(([path]) => !(path.endsWith("/length") && isArray(path.slice(0, -7)))).map(([path, kind]) => ({ id: `${e.key}#${path}`, name: path, kind, type: LEAF_TYPE[kind], count: e.count }));
+    this.childCache.set(e.key, out);
+    return out;
+  }
+
+  /** Record `i` of a decoded entry as an object: JSON parsed, MessagePack/protobuf/photonstruct decoded. */
+  structured(key: string, i: number): unknown {
+    const e = this.byKey.get(key);
+    if (!e) return undefined;
+    const all = this.decodedCache.get(key);
+    if (all && i in all) return all[i];
+    let value: unknown = this.decode(key, i);
+    if (e.type === "json" && typeof value === "string") {
+      try {
+        value = JSON.parse(value);
+      } catch {
+        value = null;
+      }
+    }
+    // A few entries' worth of decoded records, so building several child series doesn't decode each again.
+    let cache = all;
+    if (!cache) {
+      if (this.decodedCache.size >= 4) this.decodedCache.delete(this.decodedCache.keys().next().value!);
+      cache = new Array(e.count);
+      this.decodedCache.set(key, cache);
+    }
+    cache[i] = value;
+    return value;
+  }
+
   private longestArray(e: EntryInfo) {
     const width = NUMERIC_ARRAYS[e.type] ?? this.layout(e.type)?.size ?? 0;
     if (!width) return 0;
@@ -270,7 +449,7 @@ export class LogData {
     const [key, path] = splitId(id);
     const e = this.byKey.get(key);
     if (!e) return undefined;
-    if (path === undefined) return { id, name: e.name, kind: kindOf(e.type), type: e.type, count: e.count };
+    if (path === undefined) return { id, name: e.name, kind: kindOf(e.type), type: viewType(e.type), count: e.count };
     return this.children(key).find((c) => c.id === id);
   }
 
@@ -357,6 +536,19 @@ export class LogData {
         return out;
       }
     }
+    if (type === "msgpack" || type.startsWith("proto:") || type.startsWith("photonstruct:")) {
+      const bytes = b.subarray(at, at + size);
+      try {
+        if (type === "msgpack") return decodeMsgpack(bytes) as StructValue;
+        if (type.startsWith("proto:")) {
+          if (type === "proto:FileDescriptorProto") return b.slice(at, at + size);
+          return this.proto.decode(type.slice(6), bytes) as StructValue;
+        }
+        return this.photon.decode(type.slice(13), bytes) as StructValue;
+      } catch {
+        return b.slice(at, at + size);
+      }
+    }
     if (type.startsWith("struct:")) {
       const layout = this.layout(type);
       if (!layout || layout.size === 0) return b.slice(at, at + size);
@@ -374,6 +566,8 @@ export class LogData {
     const [key, path] = splitId(id);
     const i = this.indexAt(key, time);
     if (i < 0) return undefined;
+    const e = this.byKey.get(key)!;
+    if (path !== undefined && isDecodedType(e.type)) return walkPath(this.structured(key, i), path.split("/")) as StructValue | Uint8Array | undefined;
     const value = this.decode(key, i);
     if (path === undefined) return value;
     if (path === "length") return Array.isArray(value) ? value.length : undefined;
@@ -409,6 +603,16 @@ export class LogData {
       view = this.view,
       rec = e.records;
     const kind = kindOf(e.type);
+    if (path !== undefined && isDecodedType(e.type)) {
+      const leaf = this.children(key).find((c) => c.id === id);
+      if (!leaf || (leaf.kind !== "number" && leaf.kind !== "boolean")) return null;
+      const parts = path.split("/");
+      for (let i = from; i < n; i++) {
+        const x = walkPath(this.structured(key, i), parts);
+        v[i] = typeof x === "number" ? x : typeof x === "boolean" ? (x ? 1 : 0) : NaN;
+      }
+      return { t, v };
+    }
     if (path === undefined) {
       if (kind !== "number" && kind !== "boolean") return null;
       for (let i = from; i < n; i++) {

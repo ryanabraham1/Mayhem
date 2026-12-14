@@ -61,6 +61,8 @@ const CODES_36H11 =
 const CODES_16H5 = "231b2ea5346a45b979a67f6bb358e745fe59156d380bf0ab0d8447368c72af10093c93b4a503468fe1375795df421c1de9dc73adad5fd53007caaf2e";
 
 export const tagCount = (family: TagFamily) => (family === "16h5" ? 30 : 587);
+/** Whether the family has a tag with this ID (a missing or unknown one draws as a smiley, as in AdvantageScope). */
+export const knownTag = (family: TagFamily, id: number | undefined): id is number => id !== undefined && Number.isInteger(id) && id >= 0 && id < tagCount(family);
 
 /** The tag's cells, white = true, margin included (10x10 for 36h11, 8x8 for 16h5); no id: blank. */
 export function tagCells(family: TagFamily, id: number | undefined): boolean[][] {
@@ -68,7 +70,7 @@ export function tagCells(family: TagFamily, id: number | undefined): boolean[][]
   const n = inner + 4;
   const hex = family === "16h5" ? 4 : 9;
   const codes = family === "16h5" ? CODES_16H5 : CODES_36H11;
-  const code = id === undefined || id < 0 || id >= tagCount(family) ? undefined : BigInt(`0x${codes.slice(id * hex, id * hex + hex)}`);
+  const code = !knownTag(family, id) ? undefined : BigInt(`0x${codes.slice(id * hex, id * hex + hex)}`);
   const cells: boolean[][] = [];
   for (let y = 0; y < n; y++) {
     const row: boolean[] = [];
@@ -83,15 +85,58 @@ export function tagCells(family: TagFamily, id: number | undefined): boolean[][]
   return cells;
 }
 
+/**
+ * A tag with no ID, as AdvantageScope draws one: the family's white margin and black border, and a
+ * white smiley face where the data bits would be. Drawn on a canvas (`px` pixels per tag cell).
+ */
+export function smileyCanvas(family: TagFamily, px = 32): HTMLCanvasElement {
+  const n = family === "16h5" ? 8 : 10;
+  const size = n * px;
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return canvas;
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, size, size);
+  ctx.fillStyle = "#000";
+  ctx.fillRect(px, px, size - 2 * px, size - 2 * px);
+  // The face fills the data area (inside the black border's inner cell).
+  const c = size / 2;
+  const r = ((n - 4) * px) / 2;
+  ctx.fillStyle = "#fff";
+  ctx.beginPath();
+  ctx.arc(c, c, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#000";
+  for (const side of [-1, 1]) {
+    ctx.beginPath();
+    ctx.ellipse(c + side * r * 0.36, c - r * 0.28, r * 0.12, r * 0.18, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.strokeStyle = "#000";
+  ctx.lineWidth = r * 0.13;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.arc(c, c + r * 0.02, r * 0.56, Math.PI * 0.18, Math.PI * 0.82);
+  ctx.stroke();
+  return canvas;
+}
+
 /** Texels per tag cell: enough for clean square edges up close, and for mipmaps far away. */
 export const TEXELS_PER_CELL = 16;
 
 /**
  * The tag as a texture: each cell a block of TEXELS_PER_CELL texels, so it stays a clean square
  * when magnified (nearest), and mipmapped (with anisotropy) so far or slanted tags fade evenly
- * instead of sparkling as the camera moves.
+ * instead of sparkling as the camera moves. A tag with no known ID is a smiley (AdvantageScope's).
  */
 export function tagTexture(family: TagFamily, id: number | undefined): THREE.Texture {
+  if (!knownTag(family, id)) {
+    const smile = new THREE.CanvasTexture(smileyCanvas(family));
+    smile.colorSpace = THREE.SRGBColorSpace;
+    smile.anisotropy = 4;
+    return smile;
+  }
   const cells = tagCells(family, id);
   const n = cells.length;
   const size = n * TEXELS_PER_CELL;
@@ -127,7 +172,7 @@ export function tagVariant(variant: string | undefined): { family: TagFamily; in
  * One AprilTag, as AdvantageScope places it: a thin plate whose printed face looks along the pose's
  * +x, standing TAG_STANDOFF in front of the pose so it never z-fights with the field's tag plate.
  * Geometry and materials are shared by every tag of a kind (do not dispose them); `userData.tagId`
- * says which tag it shows.
+ * says which tag it shows (undefined for a missing or unknown ID, drawn as AdvantageScope's smiley).
  */
 export function tagMesh(variant: string | undefined, id: number | undefined): THREE.Mesh {
   const { family, inches } = tagVariant(variant);
@@ -138,7 +183,7 @@ export function tagMesh(variant: string | undefined, id: number | undefined): TH
     const side = inches * IN * (family === "36h11" ? 10 / 8 : 8 / 6);
     tagGeometries.set(key, (g = new THREE.BoxGeometry(0.004, side, side).translate(-0.002 + TAG_STANDOFF, 0, 0).rotateX(Math.PI / 2)));
   }
-  const tagId = id === undefined ? undefined : Math.max(0, Math.min(tagCount(family) - 1, Math.floor(id)));
+  const tagId = knownTag(family, id) ? id : undefined;
   const face = tagFace(family, tagId);
   tagWhite ??= new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8 });
   const mesh = new THREE.Mesh(g, [face, tagWhite, tagWhite, tagWhite, tagWhite, tagWhite]);
@@ -147,7 +192,8 @@ export function tagMesh(variant: string | undefined, id: number | undefined): TH
   return mesh;
 }
 const tagFace = (family: TagFamily, tagId: number | undefined) => {
-  const faceKey = `${family}|${tagId ?? ""}`;
+  // Every tag without a known ID is the same smiley.
+  const faceKey = `${family}|${tagId ?? "smile"}`;
   let face = tagFaces.get(faceKey);
   if (!face) tagFaces.set(faceKey, (face = new THREE.MeshStandardMaterial({ map: tagTexture(family, tagId), roughness: 0.8 })));
   return face;
@@ -171,7 +217,7 @@ export function tagPrint(variant: string | undefined, id: number | undefined): T
     for (let i = 0; i < uv.count; i++) uv.setXY(i, (1 + uv.getX(i) * (n - 2)) / n, (1 + uv.getY(i) * (n - 2)) / n);
     printGeometries.set(key, g);
   }
-  const tagId = id === undefined ? undefined : Math.max(0, Math.min(tagCount(family) - 1, Math.floor(id)));
+  const tagId = knownTag(family, id) ? id : undefined;
   const mesh = new THREE.Mesh(g, tagFace(family, tagId));
   mesh.name = `AprilTag ${tagId ?? ""}`.trim();
   mesh.userData.tagId = tagId;

@@ -27,6 +27,8 @@ import { AssignFooter, POSE_GROUPS } from "./AssignFooter";
 import { bestKind } from "../actions";
 import { RobotSetup } from "./RobotSetup";
 import { mechanismOf } from "./MechanismView";
+import type { MenuItem } from "../Menu";
+import { setSignalOptions } from "../signalOptions";
 import { SWERVE_ORDERS, objectOptions, parents, rotationOf, type3d, type FieldType } from "./fieldObjects";
 import type { Season } from "../../suite/core/seasons.ts";
 import { desktop } from "../../suite/native";
@@ -40,9 +42,11 @@ import {
   downloadables,
   downloadAsset,
   fieldModel,
+  gamePieceNames,
   isDownloading,
   onDownload,
   onModelLoad,
+  ownedByCache,
   paint,
   parseConfig,
   pieceModel,
@@ -69,8 +73,15 @@ const stationOf = (pane: Pane): number | "auto" => {
 };
 const fixedOf = (pane: Pane) => Math.max(0, Number(pane.options?.fixedCamera ?? 0) || 0);
 
-/** Which robot model: the team's CAD (default when there is one), another asset by name, or the simple box. */
+/**
+ * Which robot model: the team's CAD (default when there is one), another asset by name, or the simple
+ * box. The pane's choice (`pane.options.robot`) is every robot's and ghost's; a source's own
+ * (`PaneSignal.options.model`, AdvantageScope's per-source model) overrides it.
+ */
 const BOX = "box";
+const modelOf = (sig: PaneSignal) => (typeof sig.options?.model === "string" && sig.options.model ? sig.options.model : undefined);
+/** A game piece source's own piece: one of the field model's `gamePieces` by name (else the season's). */
+const pieceOf = (sig: PaneSignal) => (typeof sig.options?.gamePiece === "string" && sig.options.gamePiece ? sig.options.gamePiece : undefined);
 
 /** Changes whenever light/dark or the accent changes. */
 function useThemeKey() {
@@ -289,12 +300,13 @@ interface Info {
   robot?: string;
   /** The robot model's fixed cameras (AdvantageScope's `cameras`). */
   cameras: string[];
+  /** The field model's game pieces (its config's `gamePieces`), by name: what a game piece source can be. */
+  pieces: string[];
 }
 
 interface Handle {
   retheme: () => void;
   camera: (mode: CameraMode) => void;
-  robot: (choice: string | undefined) => void;
   schedule: () => void;
 }
 
@@ -395,21 +407,19 @@ export default function Field3D({ pane }: { pane: Pane }) {
   const [version, setVersion] = useState(0);
   /** Kept across rebuilds of the view (a finished field download redraws it): pointer over it, its focus, keys held down. */
   const flyKeys = useRef({ hovering: false, focused: false, held: new Set<string>() });
-  const [info, setInfo] = useState<Info>({ loading: true, robots: [], cameras: [] });
+  const [info, setInfo] = useState<Info>({ loading: true, robots: [], cameras: [], pieces: [] });
   const [progress, setProgress] = useState<{ received?: number; total?: number; error?: string } | undefined>();
   const [setup, setSetup] = useState(false);
   const [hideNote, setHideNote] = useState(false);
   const handle = useRef<Handle>(undefined);
   const modeRef = useRef(mode);
   modeRef.current = mode;
-  const robotRef = useRef(robotChoice);
-  robotRef.current = robotChoice;
   // The open project's robot code, whose committed robot model is the team robot shown by default.
   const [repo] = useRobotRepo();
 
   useEffect(() => {
     let disposed = false;
-    setInfo({ loading: true, robots: [], cameras: [] });
+    setInfo({ loading: true, robots: [], cameras: [], pieces: [] });
     const el = host.current!;
     let theme = readTheme(el);
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -683,21 +693,37 @@ export default function Field3D({ pane }: { pane: Pane }) {
     scene.add(fieldHolder);
     let simple: THREE.Group | undefined;
     let staged: THREE.Object3D[] = [];
-    let piece: PieceShape | undefined;
-    // A plain ball until the field model's own piece is loaded (ours to free, unlike the model's materials).
+    // Game pieces: a plain ball until the field model is here, then the model's own pieces (each
+    // source picks one of its `gamePieces`, else the season's). Shapes' geometry is ours to free;
+    // their materials are the model cache's (the ball's are ours).
     let ball: PieceShape | undefined;
-    const freeBall = () => {
-      for (const part of ball?.parts ?? []) (part.geometry.dispose(), part.material.dispose());
-      ball = undefined;
+    let pieceField: Asset | undefined;
+    const pieceShapes = new Map<string, PieceShape | null>();
+    const freeShape = (shape: PieceShape) => {
+      for (const part of shape.parts) {
+        part.geometry.dispose();
+        if (!ownedByCache.has(part.material)) part.material.dispose();
+      }
     };
     void pieceModel(undefined, season.gamePiece).then((p) => {
+      if (disposed) return freeShape(p);
       ball = p;
-      if (disposed || piece) freeBall();
-      else {
-        piece = p;
-        schedule();
-      }
+      schedule();
     });
+    /** The piece shape named `name` (undefined: the season's), loading it on first use; the ball meanwhile. */
+    const pieceShape = (name: string | undefined): PieceShape | undefined => {
+      if (!pieceField) return ball;
+      const key = name ?? "";
+      const got = pieceShapes.get(key);
+      if (got !== undefined) return got ?? ball;
+      pieceShapes.set(key, null);
+      void pieceModel(pieceField, name ?? season.gamePiece).then((p) => {
+        if (disposed) return freeShape(p);
+        pieceShapes.set(key, p);
+        schedule();
+      });
+      return ball;
+    };
     const showSimple = () => {
       renderer.domElement.dataset.field = "simple";
       if (simple) {
@@ -720,40 +746,43 @@ export default function Field3D({ pane }: { pane: Pane }) {
       /** Half length and width to the swerve modules (AdvantageScope: the model's extent less 0.15 m). */
       modules: [number, number];
     }
-    let template: Template | undefined;
-    let templateFor: string | undefined = "\0";
+    // One template per robot model in use (the pane's and each source's own), loaded on first use.
+    // null: loading (or failed): the box is drawn meanwhile.
+    const templates = new Map<string, Template | null>();
     const pickRobot = (choice: string | undefined) =>
       choice === BOX ? undefined : (robotAssets.find((a) => a.name === choice) ?? (choice ? undefined : projectRobot(robotAssets, repo)));
-    const loadRobot = (choice: string | undefined) => {
-      const asset = pickRobot(choice);
-      const key = asset?.name;
-      if (key === templateFor) return;
-      templateFor = key;
-      clearRobots();
-      template = undefined;
-      setInfo((i) => ({ ...i, robot: undefined, cameras: [] }));
-      if (!asset) return schedule();
+    const templateOf = (asset: Asset | undefined): Template | undefined => {
+      if (!asset) return undefined;
+      const got = templates.get(asset.name);
+      if (got !== undefined) return got ?? undefined;
+      templates.set(asset.name, null);
       robotModel(asset)
         .then((r) => {
-          if (disposed || templateFor !== key) return;
+          if (disposed) return;
           const config = parseConfig(asset);
           const box = new THREE.Box3().setFromObject(r.root.children[0]);
           const half = (lo: number, hi: number) => (Number.isFinite(lo) && Number.isFinite(hi) ? Math.max(0.1, Math.min(hi, -lo) - 0.15) : 0.3);
-          template = {
+          templates.set(asset.name, {
             root: r.root,
             name: config.name ?? asset.name.replace(/^Robot_/, ""),
             config,
             base: { p: new THREE.Vector3(...(config.position ?? [0, 0, 0])), q: rotations(config.rotations) },
             zeroed: (config.components ?? []).map((c) => ({ p: new THREE.Vector3(...(c.zeroedPosition ?? [0, 0, 0])), q: rotations(c.zeroedRotations) })),
             modules: [half(box.min.x, box.max.x), half(box.min.y, box.max.y)],
-          };
-          clearRobots();
-          setInfo((i) => ({ ...i, robot: template!.name, cameras: (config.cameras ?? []).map((c, k) => c.name ?? `Camera ${k + 1}`) }));
+          });
           schedule();
         })
-        .catch(() => {
-          if (!disposed) setInfo((i) => ({ ...i, robot: undefined }));
-        });
+        .catch(() => undefined);
+      return undefined;
+    };
+    // What the pane says under the picture: the robot model whose cameras the robot camera uses.
+    let reported = "\0";
+    const report = (t: Template | undefined) => {
+      const cameras = (t?.config.cameras ?? []).map((c, k) => c.name ?? `Camera ${k + 1}`);
+      const said = `${t?.name ?? ""}|${cameras.join("|")}`;
+      if (said === reported) return;
+      reported = said;
+      setInfo((i) => ({ ...i, robot: t?.name, cameras }));
     };
 
     interface Robot {
@@ -812,7 +841,7 @@ export default function Field3D({ pane }: { pane: Pane }) {
         }
       robots.clear();
     }
-    const makeRobot = (): Robot => {
+    const makeRobot = (template: Template | undefined): Robot => {
       if (template) {
         const obj = template.root.clone(true);
         // robotModel(): child 0 holds the base, the rest are the articulated components.
@@ -852,7 +881,15 @@ export default function Field3D({ pane }: { pane: Pane }) {
       const p = paneRef.current;
       const robotBox = robotSizeFor(p.options).size.join("x");
       if (robotBox !== boxSize) {
-        if (!template) clearRobots();
+        // Each source picks its own model: only the box robots (the ones with bumpers) take the new size.
+        for (const [key, list] of robots)
+          if (list.some((r) => r.bumper)) {
+            for (const r of list) {
+              scene.remove(r.obj);
+              disposeOwned(r.obj);
+            }
+            robots.delete(key);
+          }
         boxSize = robotBox;
       }
       const log = s.log;
@@ -866,6 +903,7 @@ export default function Field3D({ pane }: { pane: Pane }) {
       const posesOf = (sig: PaneSignal) => (log ? poses3(log.valueAt(sig.id, time)) : []);
       const colorOf = (sig: PaneSignal) => sig.color ?? theme.accent;
       let lead: Pose3 | undefined;
+      let leadTemplate: Template | undefined;
       let cameraOverride: Pose3 | undefined;
       let piecesLogged = false;
       if (log)
@@ -873,7 +911,11 @@ export default function Field3D({ pane }: { pane: Pane }) {
           const key = `${sig.id}:${sig.role ?? ""}:${type}`;
           const color = colorOf(sig);
           if (type === "robot" || type === "ghost") {
-            seen.add(key);
+            const asset = pickRobot(modelOf(sig) ?? p.options?.robot?.toString());
+            const template = templateOf(asset);
+            // A new model (or the CAD arriving) builds the source's robots again.
+            const robotKey = `${key}|${template ? asset!.name : BOX}`;
+            seen.add(robotKey);
             let poses = posesOf(sig);
             // Rotation overrides: the heading (or whole rotation) of every pose.
             for (const c of kidsOf(sig, "rotation")) {
@@ -888,10 +930,10 @@ export default function Field3D({ pane }: { pane: Pane }) {
             }
             const ghost = type === "ghost" ? ghostMaterial(key, color) : undefined;
             if (ghost) ghost.opacity = 0.35 * fade;
-            let list = robots.get(key);
-            if (!list) robots.set(key, (list = []));
+            let list = robots.get(robotKey);
+            if (!list) robots.set(robotKey, (list = []));
             while (list.length < poses.length) {
-              const r = makeRobot();
+              const r = makeRobot(template);
               if (ghost) paint(r.obj, ghost);
               scene.add(r.obj);
               list.push(r);
@@ -1000,7 +1042,10 @@ export default function Field3D({ pane }: { pane: Pane }) {
                 });
               segmentsFor(k, colorOf(c.sig), 3).set(pts);
             }
-            if (type === "robot" && poses[0] && !lead) lead = poses[0];
+            if (type === "robot" && poses[0] && !lead) {
+              lead = poses[0];
+              leadTemplate = template;
+            }
             continue;
           }
           if (type === "trajectory") {
@@ -1064,15 +1109,17 @@ export default function Field3D({ pane }: { pane: Pane }) {
           }
           if (type === "gamePiece") {
             piecesLogged = true;
-            if (!piece) continue;
-            seen.add(key);
-            instancesFor(key, piece.parts, piece.base).set(posesOf(sig), true);
+            const shape = pieceShape(pieceOf(sig));
+            if (!shape) continue;
+            const k = `${key}|${shape === ball ? "" : (pieceOf(sig) ?? "")}|${shape === ball ? "ball" : "model"}`;
+            seen.add(k);
+            instancesFor(k, shape.parts, shape.base).set(posesOf(sig), true);
             continue;
           }
           if (type === "aprilTag") {
             seen.add(key);
             const poses = posesOf(sig);
-            // AprilTag IDs number the tags in order; the rest have no number (a blank tag).
+            // AprilTag IDs number the tags in order; the rest have no ID (AdvantageScope's smiley).
             const ids = kidsOf(sig, "aprilTagIds").flatMap((c) => {
               const v = log.valueAt(c.sig.id, time);
               return Array.isArray(v) ? v.filter((n): n is number => typeof n === "number") : [];
@@ -1149,10 +1196,13 @@ export default function Field3D({ pane }: { pane: Pane }) {
           ghostMaterials.delete(key);
         }
 
+      // The robot camera looks out of the lead robot's model (else the pane's).
+      const cameraTemplate = leadTemplate ?? templateOf(pickRobot(p.options?.robot?.toString()));
+      report(cameraTemplate);
       const m = modeRef.current;
       // Robot camera: the model's fixed camera on the lead robot (or the camera override pose), at the
       // camera's own aspect and field of view, letterboxed in the pane.
-      const fixedCam = template?.config.cameras?.[Math.min(fixedOf(p), (template?.config.cameras?.length ?? 1) - 1)];
+      const fixedCam = cameraTemplate?.config.cameras?.[Math.min(fixedOf(p), (cameraTemplate?.config.cameras?.length ?? 1) - 1)];
       const fixedPose =
         m !== "fixed"
           ? undefined
@@ -1282,7 +1332,7 @@ export default function Field3D({ pane }: { pane: Pane }) {
       if (disposed) return;
       robotAssets = list.filter((a) => a.kind === "robot").sort((a, b) => Number(!!b.user) - Number(!!a.user));
       setInfo((i) => ({ ...i, robots: robotAssets }));
-      loadRobot(robotRef.current);
+      schedule();
       const field = seasonField(list, season);
       let failed: string | undefined;
       if (field) {
@@ -1313,19 +1363,10 @@ export default function Field3D({ pane }: { pane: Pane }) {
           stations = (real.config.driverStations ?? []).map(([x, y]) => [real.offset.x - x, real.offset.y - y]);
           staged = stagedPieces(real.root, real.config);
           if (!moved) setCamera(modeRef.current, false);
-          setInfo((i) => ({ ...i, loading: false, fetching: undefined, field: real.config.name ?? field.name }));
+          pieceField = field;
+          setInfo((i) => ({ ...i, loading: false, fetching: undefined, field: real.config.name ?? field.name, pieces: gamePieceNames(real.config) }));
           // Which field is drawn, for agents and tests: the asset name, or "simple".
           renderer.domElement.dataset.field = field.name;
-          schedule();
-          const fieldPiece = await pieceModel(field, season.gamePiece);
-          if (disposed) return;
-          for (const [key, inst] of instances)
-            if (key.endsWith(":gamePiece")) {
-              inst.drop();
-              instances.delete(key);
-            }
-          piece = fieldPiece;
-          freeBall();
           schedule();
           return;
         } catch (e) {
@@ -1363,7 +1404,6 @@ export default function Field3D({ pane }: { pane: Pane }) {
         schedule();
       },
       camera: (m) => setCamera(m, true),
-      robot: (choice) => loadRobot(choice),
       schedule,
     };
 
@@ -1393,8 +1433,8 @@ export default function Field3D({ pane }: { pane: Pane }) {
       for (const m of [...lineMaterials, ...ghostMaterials.values(), ...materials.values(), mechanismMaterial]) m.dispose();
       for (const part of axisParts) (part.geometry.dispose(), part.material.dispose());
       for (const g of [markerGeometry, boxGeometry, ...Object.values(cones)]) g.dispose();
-      if (piece && piece !== ball) for (const part of piece.parts) part.geometry.dispose();
-      freeBall();
+      for (const shape of pieceShapes.values()) if (shape) freeShape(shape);
+      if (ball) freeShape(ball);
       disposeOwned(fieldHolder);
       scene.environment?.dispose();
       pmrem.dispose();
@@ -1413,9 +1453,6 @@ export default function Field3D({ pane }: { pane: Pane }) {
     if (firstMode.current) firstMode.current = false;
     else handle.current?.camera(mode);
   }, [mode, station]);
-  useEffect(() => {
-    handle.current?.robot(robotChoice);
-  }, [robotChoice]);
   useEffect(() => {
     handle.current?.schedule();
   }, [pane]);
@@ -1449,11 +1486,31 @@ export default function Field3D({ pane }: { pane: Pane }) {
   const fixedChoices = info.cameras.length ? info.cameras : hasOverride ? ["Camera override"] : [];
   const cameraModes = CAMERAS.filter((c) => c.id !== "fixed" || fixedChoices.length || mode === "fixed");
   const fixedOff = mode === "fixed" && !fixedChoices.length;
+  const modelName = (a: Asset) => parseConfig(a).name ?? a.name.replace(/^Robot_/, "");
+  const paneModel = robotChoice === BOX ? "simple box" : (info.robots.find((r) => r.name === robotChoice) ?? teamModel);
+  const seasonPiece = info.pieces.find((n) => season.gamePiece.test(n)) ?? info.pieces[0];
+  // AdvantageScope's per-source choices: a robot's or ghost's own model, and which of the field's game pieces a source draws.
+  const sourceMenu = (sig: PaneSignal, type: FieldType): MenuItem[] => {
+    const set = (patch: Record<string, string | undefined>) => setSignalOptions(pane.id, sig.id, patch, sig.role ?? "");
+    if ((type === "robot" || type === "ghost") && info.robots.length)
+      return [
+        { separator: true },
+        { label: `Robot model: pane default (${typeof paneModel === "string" ? paneModel : paneModel ? modelName(paneModel) : "simple robot"})`, checked: !modelOf(sig), run: () => set({ model: undefined }) },
+        ...info.robots.map((r) => ({ label: `Robot model: ${modelName(r)}`, checked: modelOf(sig) === r.name, run: () => set({ model: r.name }) })),
+        { label: "Robot model: simple box", checked: modelOf(sig) === BOX, run: () => set({ model: BOX }) },
+      ];
+    if (type === "gamePiece" && info.pieces.length > 1)
+      return [
+        { separator: true },
+        ...info.pieces.map((name) => ({ label: `Game piece: ${name}`, checked: (pieceOf(sig) ?? seasonPiece) === name, run: () => set({ gamePiece: name === seasonPiece ? undefined : name }) })),
+      ];
+    return [];
+  };
 
   return (
     <div className="st-graph">
       <div className="st-field-bar">
-        <FieldSources pane={pane} dim="3d" />
+        <FieldSources pane={pane} dim="3d" sourceMenu={sourceMenu} />
         {log && (
           <button className="st-btn st-btn-sm st-field-setup" disabled={info.loading} title="Pick the robot's pose, model and mechanism signals" onClick={() => setSetup(true)}>
             <Settings2 size={13} aria-hidden /> Set up robot

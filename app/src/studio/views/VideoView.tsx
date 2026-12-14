@@ -5,7 +5,8 @@ import { useStudio } from "../store";
 import { formatTime } from "./canvas";
 import { openMenu } from "../Menu";
 import { onSharedVideo, shareVideo, sharedVideos } from "../popout";
-import { useTbaKey, videoHost } from "../video/videoHost";
+import { videoHost } from "../video/videoHost";
+import { usePrefs } from "../prefs";
 import { describeMatch, getMatchInfo, MatchType, tbaMatchKey, tbaMatchVideos } from "../video/tba";
 import { autoSync } from "../video/autoSync";
 import { videoControllers, type VideoController } from "../video/controllers";
@@ -45,7 +46,7 @@ export function VideoView({ pane }: { pane: Pane }) {
   const cancelSync = useRef<{ cancelled: boolean } | null>(null);
   const userLocked = useRef(false);
   const log = useStudio((s) => s.log);
-  const tbaKey = useTbaKey((s) => s.key);
+  const tbaKey = usePrefs((s) => s.tbaKey);
   const options = pane.options ?? {};
   const offset = Number(options.offset ?? 0);
   // Panes saved before locking existed always followed the log.
@@ -162,7 +163,7 @@ export function VideoView({ pane }: { pane: Pane }) {
   const findTba = useCallback(async (): Promise<{ id: string; title: string }[]> => {
     const host = videoHost();
     if (!host) throw new Error(NEEDS_DESKTOP);
-    const key = useTbaKey.getState().key;
+    const key = usePrefs.getState().tbaKey;
     if (!key) {
       setEntry("tba-key");
       throw new Error("Add your TBA API key (from thebluealliance.com/account) to get match videos.");
@@ -433,7 +434,7 @@ export function VideoView({ pane }: { pane: Pane }) {
       className="st-video-row"
       onSubmit={(e) => {
         e.preventDefault();
-        useTbaKey.getState().set(String(new FormData(e.currentTarget).get("key") ?? ""));
+        usePrefs.getState().set({ tbaKey: String(new FormData(e.currentTarget).get("key") ?? "") });
         setEntry(null);
         setStatus(null);
       }}

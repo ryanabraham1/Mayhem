@@ -355,6 +355,7 @@ kbd { font-family: var(--mx-mono); font-size: 10.5px; padding: 1px 5px; border-r
 .st-entry.is-folder { font-size: 13px; }
 .st-entry-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .st-entry-type { font-family: var(--mx-mono); font-size: 11px; color: var(--mx-muted); flex: none; max-width: 90px; overflow: hidden; text-overflow: ellipsis; }
+.st-entry-warning { display: inline-flex; flex: none; color: var(--mx-warn); cursor: help; }
 .st-entry-add { display: inline-flex; align-items: center; gap: 3px; height: 22px; padding: 0 7px 0 5px; border: 1px solid var(--mx-accent-line); border-radius: 6px; background: var(--mx-accent-soft); color: var(--mx-accent-ink); font-size: 11.5px; font-weight: 600; flex: none; }
 .st-entry-add:hover { border-color: var(--mx-accent); }
 .st-entry:has(.st-entry-add) .st-entry-type { display: none; }

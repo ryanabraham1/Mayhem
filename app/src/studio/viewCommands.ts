@@ -6,7 +6,7 @@ import { matchPeriods } from "./core/match.ts";
 import { useStudio } from "./store";
 import { openPopouts, popOut } from "./popout";
 import { videoControllers } from "./video/controllers";
-import { useTbaKey } from "./video/videoHost";
+import { usePrefs } from "./prefs";
 import { shortcutList, type ShortcutHost } from "./shortcuts";
 import { setSignalOptions } from "./signalOptions";
 
@@ -108,7 +108,7 @@ export function viewCommands(): Command[] {
     {
       name: "studio.signal_options",
       description:
-        "Sets a view's own settings for one signal in a pane (AdvantageScope's source options). Swerve: arrangement (0,1,2,3 | 1,0,3,2 | 0,1,3,2 | 0,3,1,2 | 3,0,2,1 | 1,0,2,3: which source module is drawn at FL, FR, BL, BR). Points: shape plus|cross|circle, size small|medium|large, groupSize (0–9: colors every n points alike), component x|y (a number array holding one coordinate; an x signal pairs with the next y signal). An empty value removes a setting.",
+        "Sets a view's own settings for one signal in a pane (AdvantageScope's source options). Swerve: arrangement (0,1,2,3 | 1,0,3,2 | 0,1,3,2 | 0,3,1,2 | 3,0,2,1 | 1,0,2,3: which source module is drawn at FL, FR, BL, BR). Points: shape plus|cross|circle, size small|medium|large, groupSize (0–9: colors every n points alike), component x|y (a number array holding one coordinate; an x signal pairs with the next y signal). 3D field: model (a robot or ghost's own robot model: an AdvantageScope robot asset name, or box; empty uses the pane's), gamePiece (a game piece source's piece: one of the field model's game pieces by name, e.g. Coral or Algae in 2025). An empty value removes a setting.",
       params: { pane: { type: "string", description: "Pane id", required: true }, signal: { type: "string", description: "Signal id in the pane (a unique part is enough)", required: true }, options: { type: "object", description: "Settings to merge", required: true } },
       run: (a) => {
         const pane = activeDashboard(st().workspace).panes[String(a.pane)] ?? st().workspace.dashboards.map((d) => d.panes[String(a.pane)]).find(Boolean);
@@ -125,8 +125,8 @@ export function viewCommands(): Command[] {
       description: "Saves The Blue Alliance API key (from thebluealliance.com/account) that video panes use to find match videos. Empty removes it.",
       params: { key: { type: "string", description: "TBA read API key", required: true } },
       run: (a) => {
-        useTbaKey.getState().set(String(a.key ?? ""));
-        return { saved: !!useTbaKey.getState().key };
+        usePrefs.getState().set({ tbaKey: String(a.key ?? "") });
+        return { saved: !!usePrefs.getState().tbaKey };
       },
     },
     {

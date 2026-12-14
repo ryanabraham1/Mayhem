@@ -1,6 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight, CircleAlert, Copy, Folder, GripVertical, Plus, Search, SlidersHorizontal, Sigma, X } from "lucide-react";
-import { formatValue, type LogData } from "./core/source.ts";
+import { ChevronRight, CircleAlert, Copy, Folder, GripVertical, Plus, Search, SlidersHorizontal, Sigma, TriangleAlert, X } from "lucide-react";
+import { formatValue, isExpandableType, structuredType, type LogData } from "./core/source.ts";
+import { saveFile } from "./saveFile";
 import { signalUnit, unitLabel } from "./core/graphData.ts";
 import { deleteDefinition, openComputedEditor } from "./ComputedEditor";
 import { activeDashboard, PANE_LABEL, type PaneKind } from "./core/layout.ts";
@@ -26,7 +27,9 @@ interface Row {
 }
 
 const typeLabel = (type: string) =>
-  type === "double" || type === "float" || type === "int64"
+  /^(proto|photonstruct|log):|^(json|msgpack)$/.test(type)
+    ? (structuredType(type) ?? type)
+    : type === "double" || type === "float" || type === "int64"
     ? "num"
     : type === "boolean"
       ? "bool"
@@ -59,12 +62,21 @@ function buildTree(log: LogData): Node {
       if (!child) node.children.set(part, (child = { name: part, path, children: new Map() }));
       node = child;
     });
-    node.entry = { key: e.key, type: e.type, count: e.count };
+    // A name logged with two types shows its first (AdvantageScope's choice); the warning sign says so.
+    node.entry ??= { key: e.key, type: e.type, count: e.count };
   }
   return root;
 }
 
 const realFolderPath = (path: string) => path.replace(/^DS:\/?/, "DS:");
+
+/** AdvantageScope's "Export Original Log": an embedded vendor log (`log:<format>` entry) saved as its own file. */
+async function exportChildLog(log: LogData, key: string) {
+  const file = log.childLogBytes(key);
+  if (!file) return;
+  const base = (log.entry(key)?.name ?? key).split("/").filter(Boolean).pop() ?? "log";
+  await saveFile(`${base.replace(/[^\w.-]+/g, "_")}.${file.extension}`, file.bytes);
+}
 
 /** A value as short text for a signal-list row: numbers with their unit, struct fields in a row, array sizes. */
 export function shortValue(log: LogData, id: string, value: unknown): string {
@@ -176,7 +188,7 @@ export function EntryBrowser() {
     if (q.length) {
       for (const e of log.entries) {
         const name = e.name.toLowerCase();
-        if (q.every((part) => name.includes(part))) out.push({ id: e.key, label: e.name, depth: 0, type: e.type, count: e.count, expandable: /^struct:|\[\]$/.test(e.type) });
+        if (q.every((part) => name.includes(part))) out.push({ id: e.key, label: e.name, depth: 0, type: e.type, count: e.count, expandable: isExpandableType(e.type) });
         if (out.length > 2000) break;
       }
       return out;
@@ -186,7 +198,7 @@ export function EntryBrowser() {
       for (const c of children) {
         const isFolder = c.children.size > 0;
         const id = c.entry?.key ?? realFolderPath(c.path);
-        out.push({ id, label: c.name, depth, type: c.entry?.type ?? "", folder: isFolder, expandable: isFolder || /^struct:|\[\]$/.test(c.entry?.type ?? ""), count: c.entry?.count });
+        out.push({ id, label: c.name, depth, type: c.entry?.type ?? "", folder: isFolder, expandable: isFolder || isExpandableType(c.entry?.type ?? ""), count: c.entry?.count });
         if (open.has(id)) {
           if (c.entry && !isFolder) for (const child of log.children(c.entry.key)) out.push({ id: child.id, label: child.name, depth: depth + 1, type: child.type });
           if (isFolder) walk(c, depth + 1);
@@ -324,6 +336,7 @@ export function EntryBrowser() {
           {rows.slice(first, last).map((r, i) => {
             const index = first + i;
             const tune = tuningOn && log && !r.folder ? tunable(log, r.id) : null;
+            const warning = log ? log.typeWarning(r.id) : null;
             const current = tune && log ? latestValue(log, r.id) : undefined;
             const computed = !r.folder && log ? log.computed.get(r.id) : undefined;
             return (
@@ -378,6 +391,7 @@ export function EntryBrowser() {
                     ...addMenu(r),
                     { separator: true },
                     { label: many ? "Copy names" : "Copy name", run: () => void navigator.clipboard?.writeText(ids.map((id) => id.replace("\u0000", " ")).join("\n")) },
+                    ...(!many && log?.entry(r.id)?.type.startsWith("log:") ? [{ label: "Export original log…", run: () => void exportChildLog(log, r.id) }] : []),
                     ...(computed && !many
                       ? [
                           { separator: true as const },
@@ -400,6 +414,11 @@ export function EntryBrowser() {
                 {!r.folder && plotted.has(r.id) && <i className="st-entry-dot" style={{ background: plotted.get(r.id) }} aria-hidden />}
                 {computed && <Sigma size={12} className="st-entry-computed" aria-label={computed.defined ? "Computed entry defined in this dashboard" : "Computed entry"} />}
                 <span className="st-entry-name">{r.label}</span>
+                {warning && (
+                  <span className="st-entry-warning" role="img" aria-label="Type warning" title={warning}>
+                    <TriangleAlert size={12} />
+                  </span>
+                )}
                 {computed?.problem && <CircleAlert size={13} className="st-entry-problem" aria-label={`Can't be calculated: ${computed.problem}`} />}
                 {!tune && !r.folder && log && <EntryValue log={log} id={r.id} />}
                 {!r.folder && focusId === r.id && (

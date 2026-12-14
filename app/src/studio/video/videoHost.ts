@@ -1,7 +1,6 @@
 /** What Studio's video pane needs from its host to load videos from the internet. The desktop app downloads
  * YouTube videos with yt-dlp and asks The Blue Alliance for match videos (app/src-tauri/src/video.rs); the
  * web build has no host, so it opens local video files only. Web-safe: no desktop imports. */
-import { create } from "zustand";
 
 export interface VideoJob {
   state: "starting" | "downloading" | "done" | "error" | "cancelled";
@@ -30,25 +29,3 @@ export function setVideoHost(next: VideoHost | null) {
   host = next;
 }
 export const videoHost = () => host;
-
-const TBA_KEY = "mayhem.studio.tba-key";
-/** The Blue Alliance API key (AdvantageScope's "TBA API Key" preference), kept on this computer. */
-export const useTbaKey = create<{ key: string; set(key: string): void }>((set) => ({
-  key: (() => {
-    try {
-      return localStorage.getItem(TBA_KEY) ?? "";
-    } catch {
-      return "";
-    }
-  })(),
-  set(key) {
-    const k = key.trim();
-    try {
-      if (k) localStorage.setItem(TBA_KEY, k);
-      else localStorage.removeItem(TBA_KEY);
-    } catch {
-      /* storage blocked: the key lasts this session */
-    }
-    set({ key: k });
-  },
-}));
