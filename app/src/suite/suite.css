@@ -2062,7 +2062,13 @@ svg.mx-field {
   stroke: var(--mx-accent);
   stroke-width: 2.5;
   stroke-dasharray: 7 5;
-  animation: mx-flow 0.9s linear infinite;
+  /* A few passes when the edge goes live, then still: an endless dash animation repaints the graph every frame. */
+  animation: mx-flow 0.9s linear 3;
+}
+@media (prefers-reduced-motion: reduce) {
+  .mx-edge.is-live path {
+    animation: none;
+  }
 }
 @keyframes mx-flow {
   to {
@@ -3711,4 +3717,9 @@ svg.mx-field {
   margin: 0 0 12px;
   font-size: 16px;
   font-weight: 600;
+}
+
+.mx-page-loading {
+  flex: 1;
+  min-height: 0;
 }

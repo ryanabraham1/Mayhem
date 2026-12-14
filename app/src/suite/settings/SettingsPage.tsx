@@ -7,9 +7,8 @@ import { checkForUpdate, installUpdate, useUpdater } from "../../updater";
 import { AgentsPage } from "../agents/AgentsPage";
 import type { SuiteState } from "../useSuiteProject";
 
-export const accents = ["Purple", "Blue", "Teal", "Rose"] as const;
-export type Accent = (typeof accents)[number];
-export type ThemeChoice = "light" | "dark" | "system";
+import { accents, type Accent, type ThemeChoice } from "./theme";
+export { accents, type Accent, type ThemeChoice };
 
 export function SettingsPage({
   theme,

@@ -41,6 +41,23 @@ pub async fn read_suite_project(
     .await
     .map_err(|e| e.to_string())?
 }
+/// A cheap fingerprint of a project file (size and modification time), so a watcher can skip
+/// reading and parsing the whole file when nothing changed. None when the file doesn't exist.
+#[tauri::command]
+pub fn suite_project_stamp(path: String) -> Result<Option<String>, String> {
+    match fs::metadata(&path) {
+        Ok(meta) => {
+            let modified = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_nanos());
+            Ok(Some(format!("{}:{}", meta.len(), modified)))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
 #[tauri::command]
 pub async fn write_suite_project(
     path: String,

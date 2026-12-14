@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { constants } from "node:fs";
 import { chmod, copyFile, cp, mkdir, readdir, readFile, rm, rmdir, stat, unlink, writeFile } from "node:fs/promises";
-import { availableParallelism, homedir, totalmem } from "node:os";
+import { availableParallelism, freemem, homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -100,7 +100,8 @@ async function lockDir(dir) {
  * Compilers to run at once. Each robot-code compile takes about 0.5–1 GB, so one per core can run a
  * 16-core, 12 GB computer out of memory; keep 1.5 GB of RAM per compiler.
  */
-export const buildWorkers = (memory = totalmem(), cores = availableParallelism()) => Math.max(1, Math.min(cores, Math.floor(memory / 1.5e9)));
+// Free memory, not total: a busy laptop sized from total RAM swaps itself to a standstill.
+export const buildWorkers = (memory = freemem(), cores = availableParallelism()) => Math.max(1, Math.min(cores, Math.floor(memory / 1.5e9)));
 
 async function gradleBuild(src, sha) {
   const env = { ...process.env, MAYHEM_BUILD_SHA: sha, MAYHEM_BUILD_BRANCH: "sim proof", ...((await javaHome()) ? { JAVA_HOME: await javaHome() } : {}) };

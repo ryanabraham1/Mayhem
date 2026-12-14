@@ -141,11 +141,26 @@
   container-type: size;
 }
 .mx-live-field {
+  position: relative;
   display: block;
   height: auto;
+  overflow: hidden;
   background: var(--mx-surface);
   border: 1px solid var(--mx-line);
   border-radius: var(--mx-r-md);
+}
+.mx-live-field-art {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+/* Its own compositor layer, so a tick repaints only the robot, never the field under it. */
+.mx-live-field-robot {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  will-change: transform;
 }
 .mx-live-3d {
   position: relative;
