@@ -17,6 +17,44 @@ export async function addLibraryLog(host: StudioHost, id: string) {
 }
 
 /** Under the open log: the logs merged into it, and buttons to open a file, add another log, and export. */
+/** "Add log…": another log merged into the open one, lined up in time, to compare (AdvantageScope's Add New Log). */
+export function AddLogButton({ compact }: { compact?: boolean }) {
+  const log = useStudio((s) => s.log);
+  const live = useStudio((s) => s.live);
+  const status = useStudio((s) => s.status);
+  const input = useRef<HTMLInputElement>(null);
+  const [adding, setAdding] = useState(false);
+  if (!log || live) return null;
+  return (
+    <>
+      <input
+        ref={input}
+        type="file"
+        accept={LOG_FILE_ACCEPT}
+        multiple
+        hidden
+        aria-label="Add log file to compare"
+        onChange={async (e) => {
+          const files = [...(e.target.files ?? [])];
+          e.target.value = "";
+          if (!files.length) return;
+          setAdding(true);
+          try {
+            await addFiles(files);
+          } catch {
+            /* shown in the error banner */
+          } finally {
+            setAdding(false);
+          }
+        }}
+      />
+      <button className="st-btn st-btn-sm" disabled={adding || status === "loading"} onClick={() => input.current?.click()} title="Open another log beside this one to compare, lined up in time (its fields go under /Log1, /Log2…)">
+        <Plus size={12} /> {adding ? "Adding…" : compact ? "Add log" : "Add log…"}
+      </button>
+    </>
+  );
+}
+
 export function OpenLogTools({ openFilePicker }: { openFilePicker: () => void }) {
   const log = useStudio((s) => s.log);
   const live = useStudio((s) => s.live);

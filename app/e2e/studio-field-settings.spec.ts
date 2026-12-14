@@ -196,6 +196,7 @@ test("the 3D field reads poses in the shared coordinate system, and its picker o
   });
   const state = await desktop(page);
   const pane = await open3d(page);
+  await pane.getByRole("button", { name: "View options" }).click();
   const picker = pane.getByLabel("Field model");
   await expect(picker).toHaveValue("");
   // The real field is here (no "simple field" note); only the simple robot's tip shows, as no robot CAD is installed.
@@ -220,6 +221,8 @@ test("the 3D field reads poses in the shared coordinate system, and its picker o
   await page.keyboard.press("Escape");
   await pane.getByRole("button", { name: "Maximize pane" }).click();
   await notes.getByRole("button", { name: "Hide note" }).click();
+  // Maximizing again shows the view fresh, with View options folded.
+  await pane.getByRole("button", { name: "View options" }).click();
 
   // AdvantageScope's Evergreen field uses that convention itself, so "automatic" leaves the robot there.
   await picker.selectOption({ label: "Evergreen" });

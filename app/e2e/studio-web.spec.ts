@@ -96,9 +96,11 @@ test("web Studio opens logs by URL and from the team site's library, without the
 
   // Plain build: a log by URL, downloaded and opened; no team library.
   await page.goto(`${origin}/plain/index.html?url=${encodeURIComponent("/files/match.wpilog")}`);
-  await expect(page.getByLabel("Library").getByText("match.wpilog")).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "Signals" }).getByRole("status").filter({ hasText: "match.wpilog" })).toBeVisible();
   await expect(page.getByText("This dashboard is empty")).toBeVisible();
+  // No team library, so the library panel starts closed.
   await expect(page.getByRole("region", { name: "Team logs" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Show library" })).toBeVisible();
 
   // Light/dark toggle, remembered for the next visit.
   const theme = () => page.evaluate(() => document.documentElement.dataset.theme);
@@ -136,7 +138,8 @@ test("web Studio opens logs by URL and from the team site's library, without the
 
 /** Strongly blue and red pixels in a picture of `canvas`: how many, and their mean x (0-1). */
 async function fieldColours(page: Page, canvas: Locator) {
-  const png = (await canvas.screenshot()).toString("base64");
+  // Only the field: the view's own controls (accent-coloured) would count as blue.
+  const png = (await canvas.screenshot({ style: ".st-three-bar, .st-three-note { visibility: hidden; }" })).toString("base64");
   return page.evaluate(async (png) => {
     const img = new Image();
     img.src = `data:image/png;base64,${png}`;
@@ -198,7 +201,7 @@ test("the web Studio ships the season fields, and downloads one only when a 3D v
   expect(errors).toEqual([]);
 });
 
-test("cloud dashboards save privately, sync edits, share, and keep a conflict local", async ({ page, context }) => {
+test("dragging a dashboard tab into the Cloud section syncs it privately, keeps edits in sync, shares it, and keeps a conflict local", async ({ page, context }) => {
   await context.addCookies([{ name: "team", value: "1", url: origin }]);
   let revision = 0;
   let shared = false;
@@ -216,21 +219,76 @@ test("cloud dashboards save privately, sync edits, share, and keep a conflict lo
   });
   await page.goto(`${origin}/studio/index.html?log=${SHA}`);
   await page.getByRole("button", { name: "Build from this log" }).click();
-  const cloud = page.getByRole("button", { name: "Cloud dashboards", exact: true });
-  await cloud.click();
-  await page.getByRole("button", { name: "Sync this dashboard" }).click();
-  await expect(page.getByText("Private · v1")).toBeVisible();
-  await page.getByRole("button", { name: "Share with team" }).click();
-  await expect(page.getByText("Shared with team · v2")).toBeVisible();
-  await page.getByRole("button", { name: "Close cloud dashboards" }).click();
+  const cloud = page.getByRole("group", { name: "Cloud" });
+  const status = cloud.getByRole("status");
+  await expect(cloud).toContainText("Drag a tab here to sync");
+  // No button or dialog: drag the tab into the Cloud section.
+  const tab = page.getByRole("tablist", { name: "Dashboards", exact: true }).getByRole("tab", { selected: true });
+  const name = (await tab.textContent())!.trim();
+  await tab.dragTo(cloud);
+  const synced = page.getByRole("tablist", { name: "Cloud dashboards" }).getByRole("tab", { name: new RegExp(`^${name}`) });
+  await expect(synced).toBeVisible();
+  await expect(synced).toHaveAttribute("title", /synced, private/);
+  await expect(status).toHaveAccessibleName("Cloud: Synced with 3256 Tools");
+  expect(revision).toBe(1);
+  // Share from the tab's menu.
+  await synced.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Share with team" }).click();
+  await expect(synced).toHaveAttribute("title", /shared with team/);
+  // Edits sync on their own.
   await page.getByRole("button", { name: "Add view" }).click();
   await page.getByRole("menuitem", { name: "Table" }).click();
   await expect.poll(() => revision).toBe(3);
   expect(JSON.stringify(layout)).toContain('"kind":"table"');
+  // Another device saved first: this edit stays here, and the conflict shows.
   revision++;
   await page.getByRole("button", { name: "Add view" }).click();
   await page.getByRole("menuitem", { name: "Console" }).click();
-  await expect(cloud).toHaveAttribute("title", "The cloud copy changed.");
+  await expect(status).toHaveAccessibleName("Cloud: The cloud copy changed.");
   await expect(page.getByRole("region", { name: "Console", exact: true })).toBeVisible();
   expect(JSON.stringify(layout)).not.toContain('"kind":"console"');
+});
+
+test("a tab dragged out of the Cloud section stops syncing, and cloud dashboards not on this device open from there", async ({ page, context }) => {
+  await context.addCookies([{ name: "team", value: "1", url: origin }]);
+  type Row = { id: string; name: string; revision: number; shared: boolean; mine: boolean; layout: unknown };
+  const team: Row = { id: "team", name: "Pit dashboard", revision: 3, shared: true, mine: false, layout: { id: "x", name: "Pit dashboard", root: null, panes: {} } };
+  const rows: Row[] = [team];
+  const deleted: string[] = [];
+  await page.route("**/api/robot-logs/dashboards", async (route) => {
+    const body = route.request().postDataJSON();
+    if (!body) return route.fulfill({ json: { dashboards: rows.map(({ layout, ...r }) => r) } });
+    if (body.action === "create") {
+      const row = { id: `d${rows.length}`, name: body.layout.name, revision: 1, shared: false, mine: true, layout: body.layout };
+      rows.push(row);
+      return route.fulfill({ json: row });
+    }
+    const row = rows.find((r) => r.id === body.id)!;
+    if (body.action === "open") return route.fulfill({ json: row });
+    if (body.action === "delete") {
+      deleted.push(row.id);
+      rows.splice(rows.indexOf(row), 1);
+    }
+    return route.fulfill({ json: row });
+  });
+  await page.goto(`${origin}/studio/index.html?log=${SHA}`);
+  await page.getByRole("button", { name: "Build from this log" }).click();
+  const cloud = page.getByRole("group", { name: "Cloud" });
+  const cloudTabs = page.getByRole("tablist", { name: "Cloud dashboards" });
+  const localTabs = page.getByRole("tablist", { name: "Dashboards", exact: true });
+  // A teammate's shared dashboard is listed in the Cloud section; clicking it opens a local copy.
+  const pit = cloudTabs.getByRole("tab", { name: "Pit dashboard" });
+  await expect(pit).toHaveAttribute("title", /shared by your team/);
+  await pit.click();
+  await expect(localTabs.getByRole("tab", { name: /^Pit dashboard/ })).toHaveAttribute("aria-selected", "true");
+  // Sync one, then drag it back out: its cloud copy goes and the tab stays here.
+  const tab = localTabs.getByRole("tab", { name: /^Pit dashboard/ });
+  await tab.dragTo(cloud);
+  const synced = cloudTabs.getByRole("tab", { name: /^Pit dashboard.*options$/ });
+  await expect(synced).toHaveAttribute("title", /synced, private/);
+  await synced.dragTo(localTabs);
+  await expect(localTabs.getByRole("tab", { name: /^Pit dashboard/ })).toBeVisible();
+  await expect.poll(() => deleted).toEqual(["d1"]);
+  await expect(synced).toHaveCount(0);
+  await expect(cloudTabs.getByRole("tab", { name: "Pit dashboard", exact: true })).toHaveAttribute("title", /shared by your team/);
 });

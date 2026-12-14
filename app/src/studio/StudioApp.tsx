@@ -1,7 +1,8 @@
+import { create } from "zustand";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, ChevronRight, Command, Download, FilePlus2, FileText, FolderOpen, Keyboard, Lock, MoreHorizontal, PanelLeft, PanelRight, PictureInPicture2, Plus, Radio, Search, Settings, TriangleAlert, Unplug, X } from "lucide-react";
+import { ChevronDown, ChevronRight, CloudAlert, CloudCheck, CloudDownload, CloudUpload, Command, Download, FilePlus2, FileText, FolderOpen, Keyboard, Lock, MoreHorizontal, PanelLeft, PanelRight, PictureInPicture2, Plus, Radio, Search, Settings, TriangleAlert, Unplug, Users, X } from "lucide-react";
 import { useStudio } from "./store";
-import { activeDashboard, duplicateDashboard, PANE_KINDS, PANE_LABEL, PALETTE, parseWorkspace, type Dashboard } from "./core/layout.ts";
+import { activeDashboard, duplicateDashboard, MENU_KINDS, PANE_LABEL, viewLabel, PALETTE, parseWorkspace, type Dashboard } from "./core/layout.ts";
 import { EntryBrowser } from "./EntryBrowser";
 import { DashboardView, PANE_ICON } from "./Tiles";
 import { Timeline } from "./Timeline";
@@ -12,7 +13,7 @@ import { Notice } from "./Notice";
 import { useStudioCommands, type StudioHost } from "./commands";
 import { addFiles, openFiles } from "./actions";
 import { addLibraryLog, OpenLogTools } from "./LogTools";
-import { CloudDashboards } from "./CloudDashboards";
+import { CloudSync, copyLink, deleteRow, isDirty, openRow, shareRow, stopSyncing, syncDashboard, useCloud, type CloudHost, type CloudRow } from "./CloudDashboards";
 import { LiveOptions, useLiveSettingsSummary } from "./LiveOptions";
 import { openExportDialog } from "./ExportDialog";
 import { useSignalTree } from "./signalTree";
@@ -71,10 +72,10 @@ const sideBySide = (d: Dashboard) => {
 
 /** The views to add, with their icons and AdvantageScope's Alt+letter shortcuts. */
 export function addViewItems(): MenuItem[] {
-  return PANE_KINDS.map((k) => {
+  return MENU_KINDS.map((k) => {
     const Icon = PANE_ICON[k];
     const key = NEW_VIEW_KEYS.find(([, kind]) => kind === k)?.[2];
-    return { label: PANE_LABEL[k], icon: <Icon size={15} />, hint: key ? `${ALT}+${key}` : undefined, run: () => useStudio.getState().addPane(k) };
+    return { label: viewLabel(k), icon: <Icon size={15} />, hint: key ? `${ALT}+${key}` : undefined, run: () => useStudio.getState().addPane(k) };
   });
 }
 const remember = (key: string, open: boolean) => {
@@ -87,25 +88,73 @@ const remember = (key: string, open: boolean) => {
 
 const DASHBOARD_MIME = "application/x-mayhem-dashboard";
 
-/** One tab per dashboard, grouped by folder; right-click or ⋯ for rename, lock, folder, color, delete; drag to reorder. */
-function DashboardTabs({ editing, setEditing, importDashboards }: { editing: string | null; setEditing: (id: string | null) => void; importDashboards: () => void }) {
+/** One tab per dashboard, grouped by folder; right-click or ⋯ for rename, lock, folder, color, delete; drag to reorder.
+ *  With 3256 Tools, a Cloud section follows: a tab dragged into it syncs, dragged back out it stops. */
+function DashboardTabs({ editing, setEditing, importDashboards, cloud }: { editing: string | null; setEditing: (id: string | null) => void; importDashboards: () => void; cloud?: CloudHost }) {
   const workspace = useStudio((s) => s.workspace);
   const hasLog = useStudio((s) => !!s.log);
+  const links = useCloud((c) => c.links);
+  const rows = useCloud((c) => c.rows);
+  const cloudError = useCloud((c) => c.error);
+  const cloudBusy = useCloud((c) => c.busy);
+  const notice = useCloud((c) => c.notice);
   const s = useStudio.getState;
   const ordered = useMemo(() => [...workspace.dashboards].sort((a, b) => (a.folder ?? "").localeCompare(b.folder ?? "")), [workspace]);
-  // Dragging a tab moves it before or after the tab it is dropped on (into that tab's folder).
+  const synced = (d: Dashboard) => !!cloud && !!links[d.id];
+  const local = ordered.filter((d) => !synced(d));
+  const inCloud = ordered.filter(synced);
+  // Cloud dashboards with no tab here: yours from another device, or shared by a teammate.
+  const remote = cloud ? rows.filter((r) => !workspace.dashboards.some((d) => links[d.id]?.id === r.id)) : [];
+  // Dragging a tab moves it before or after the tab it is dropped on (into that tab's folder and section).
   const [drag, setDrag] = useState<{ id: string; over?: string; after?: boolean } | null>(null);
+  const [overCloud, setOverCloud] = useState<"cloud" | "local" | null>(null);
+  const moveSection = (id: string, toCloud: boolean) => {
+    if (!cloud || !!links[id] === toCloud) return;
+    if (toCloud) void syncDashboard(cloud.request, id);
+    else void stopSyncing(cloud.request, id);
+  };
   const dropTab = (target: Dashboard, after: boolean) => {
     const id = drag?.id;
     setDrag(null);
+    setOverCloud(null);
     if (!id || id === target.id) return;
+    moveSection(id, synced(target));
     const st = s();
     if ((st.workspace.dashboards.find((x) => x.id === id)?.folder ?? undefined) !== (target.folder ?? undefined)) st.changeDashboard((x) => ({ ...x, folder: target.folder }), id);
     const rest = s().workspace.dashboards.filter((x) => x.id !== id);
     const at = rest.findIndex((x) => x.id === target.id);
     s().moveDashboard(id, at + (after ? 1 : 0));
   };
+  const zone = (toCloud: boolean) => ({
+    onDragOver: (e: React.DragEvent) => {
+      if (!drag || !e.dataTransfer.types.includes(DASHBOARD_MIME)) return;
+      e.preventDefault();
+      const want = toCloud ? "cloud" : "local";
+      if (overCloud !== want) setOverCloud(want);
+    },
+    onDragLeave: (e: React.DragEvent) => {
+      if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node)) setOverCloud(null);
+    },
+    onDrop: (e: React.DragEvent) => {
+      if (!drag) return;
+      e.preventDefault();
+      setDrag(null);
+      setOverCloud(null);
+      moveSection(drag.id, toCloud);
+    },
+  });
   const rename = (d: Dashboard, name: string) => s().setWorkspace({ ...s().workspace, dashboards: s().workspace.dashboards.map((x) => (x.id === d.id ? { ...x, name } : x)) });
+  const cloudItems = (d: Dashboard): MenuItem[] => {
+    if (!cloud) return [];
+    if (!links[d.id]) return [{ label: "Sync to cloud", run: () => void syncDashboard(cloud.request, d.id) }, { separator: true }];
+    const row = rows.find((r) => r.id === links[d.id].id);
+    return [
+      ...(row ? [{ label: row.shared ? "Make private" : "Share with team", run: () => void shareRow(cloud.request, row) }] : []),
+      ...(row?.shared ? [{ label: "Copy team link", run: () => void copyLink(cloud.site, row) }] : []),
+      { label: "Stop syncing", run: () => void stopSyncing(cloud.request, d.id) },
+      { separator: true },
+    ];
+  };
   const menu = (d: Dashboard, x: number, y: number) => {
     const folders = [...new Set(workspace.dashboards.map((x) => x.folder).filter(Boolean))] as string[];
     const items: MenuItem[] = [
@@ -114,6 +163,7 @@ function DashboardTabs({ editing, setEditing, importDashboards }: { editing: str
       { label: "Duplicate", run: () => s().setWorkspace({ ...s().workspace, dashboards: [...s().workspace.dashboards, duplicateDashboard(d)] }) },
       { label: "Export…", run: () => download(`${d.name}.dashboard.json`, JSON.stringify({ version: 1, dashboards: [d], active: d.id }, null, 2)) },
       { separator: true },
+      ...cloudItems(d),
       ...folders.filter((f) => f !== d.folder).map((f) => ({ label: `Move to ${f}`, run: () => s().changeDashboard((x) => ({ ...x, folder: f }), d.id) })),
       {
         label: "Move to new folder",
@@ -133,88 +183,137 @@ function DashboardTabs({ editing, setEditing, importDashboards }: { editing: str
     ];
     openMenu(x, y, items);
   };
+  const remoteMenu = (row: CloudRow, x: number, y: number) => {
+    if (!cloud) return;
+    const items: MenuItem[] = [{ label: row.mine ? "Open" : "Open a copy", run: () => void openRow(cloud.request, row.id) }];
+    if (row.mine) items.push({ label: row.shared ? "Make private" : "Share with team", run: () => void shareRow(cloud.request, row) });
+    if (row.shared) items.push({ label: "Copy team link", run: () => void copyLink(cloud.site, row) });
+    if (row.mine) items.push({ separator: true }, { label: "Delete from cloud", danger: true, run: () => void deleteRow(cloud.request, row) });
+    openMenu(x, y, items);
+  };
+  const tab = (d: Dashboard, list: Dashboard[], i: number) => {
+    const folderStart = d.folder && d.folder !== list[i - 1]?.folder;
+    const row = synced(d) ? rows.find((r) => r.id === links[d.id].id) : undefined;
+    return (
+      <div
+        key={d.id}
+        className={`st-tab-wrap ${drag?.id === d.id ? "is-dragging" : ""} ${drag && drag.over === d.id && drag.id !== d.id ? (drag.after ? "is-drop-after" : "is-drop-before") : ""}`}
+        draggable={editing !== d.id}
+        onDragStart={(e) => {
+          e.dataTransfer.setData(DASHBOARD_MIME, d.id);
+          e.dataTransfer.effectAllowed = "move";
+          setDrag({ id: d.id });
+        }}
+        onDragOver={(e) => {
+          if (!drag || !e.dataTransfer.types.includes(DASHBOARD_MIME)) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+          const after = e.clientX > r.left + r.width / 2;
+          if (drag.over !== d.id || drag.after !== after) setDrag({ ...drag, over: d.id, after });
+          const want = synced(d) ? "cloud" : "local";
+          if (overCloud !== want) setOverCloud(want);
+        }}
+        onDrop={(e) => {
+          if (!drag) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+          dropTab(d, e.clientX > r.left + r.width / 2);
+        }}
+        onDragEnd={() => {
+          setDrag(null);
+          setOverCloud(null);
+        }}
+      >
+        {folderStart && <span className="st-tab-folder">{d.folder}</span>}
+        {editing === d.id ? (
+          <input
+            className="st-tab-edit"
+            defaultValue={d.name}
+            autoFocus
+            aria-label="Dashboard name"
+            onFocus={(e) => e.target.select()}
+            onBlur={(e) => {
+              const name = e.target.value.trim();
+              if (name) rename(d, name);
+              setEditing(null);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+              if (e.key === "Escape") setEditing(null);
+            }}
+          />
+        ) : (
+          <button
+            role="tab"
+            className="st-tab"
+            aria-selected={d.id === workspace.active}
+            title={`${d.folder ? `${d.folder} / ${d.name}` : d.name}${row ? (row.shared ? " · synced, shared with team" : " · synced, private") : ""}`}
+            onClick={() => s().selectDashboard(d.id)}
+            onDoubleClick={() => setEditing(d.id)}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              menu(d, e.clientX, e.clientY);
+            }}
+          >
+            {d.color && <i style={{ background: d.color }} />}
+            <span>{d.name}</span>
+            {d.locked && <Lock size={11} aria-label="Locked" />}
+            {row?.shared && <Users size={11} aria-label="Shared with team" />}
+            <span
+              className="st-tab-more"
+              role="button"
+              tabIndex={-1}
+              aria-label={`${d.name} options`}
+              onClick={(e) => {
+                e.stopPropagation();
+                menu(d, e.clientX, e.clientY);
+              }}
+            >
+              <MoreHorizontal size={13} />
+            </span>
+          </button>
+        )}
+      </div>
+    );
+  };
+  const dirty = inCloud.some((d) => isDirty(d, links));
+  const CloudIcon = cloudError ? CloudAlert : cloudBusy || dirty ? CloudUpload : CloudCheck;
+  const cloudStatus = cloudError || notice || (cloudBusy || dirty ? "Syncing…" : inCloud.length ? "Synced with 3256 Tools" : "Drag a dashboard tab here to sync it with 3256 Tools");
   return (
     <div className="st-tabs">
-      <div className="st-tab-list" role="tablist" aria-label="Dashboards">
-        {ordered.map((d, i) => {
-          const folderStart = d.folder && d.folder !== ordered[i - 1]?.folder;
-          return (
-            <div
-              key={d.id}
-              className={`st-tab-wrap ${drag?.id === d.id ? "is-dragging" : ""} ${drag && drag.over === d.id && drag.id !== d.id ? (drag.after ? "is-drop-after" : "is-drop-before") : ""}`}
-              draggable={editing !== d.id}
-              onDragStart={(e) => {
-                e.dataTransfer.setData(DASHBOARD_MIME, d.id);
-                e.dataTransfer.effectAllowed = "move";
-                setDrag({ id: d.id });
-              }}
-              onDragOver={(e) => {
-                if (!drag || !e.dataTransfer.types.includes(DASHBOARD_MIME)) return;
-                e.preventDefault();
-                const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-                const after = e.clientX > r.left + r.width / 2;
-                if (drag.over !== d.id || drag.after !== after) setDrag({ ...drag, over: d.id, after });
-              }}
-              onDrop={(e) => {
-                if (!drag) return;
-                e.preventDefault();
-                const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-                dropTab(d, e.clientX > r.left + r.width / 2);
-              }}
-              onDragEnd={() => setDrag(null)}
-            >
-              {folderStart && <span className="st-tab-folder">{d.folder}</span>}
-              {editing === d.id ? (
-                <input
-                  className="st-tab-edit"
-                  defaultValue={d.name}
-                  autoFocus
-                  aria-label="Dashboard name"
-                  onFocus={(e) => e.target.select()}
-                  onBlur={(e) => {
-                    const name = e.target.value.trim();
-                    if (name) rename(d, name);
-                    setEditing(null);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-                    if (e.key === "Escape") setEditing(null);
-                  }}
-                />
-              ) : (
-                <button
-                  role="tab"
-                  className="st-tab"
-                  aria-selected={d.id === workspace.active}
-                  title={d.folder ? `${d.folder} / ${d.name}` : d.name}
-                  onClick={() => s().selectDashboard(d.id)}
-                  onDoubleClick={() => setEditing(d.id)}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    menu(d, e.clientX, e.clientY);
-                  }}
-                >
-                  {d.color && <i style={{ background: d.color }} />}
-                  <span>{d.name}</span>
-                  {d.locked && <Lock size={11} aria-label="Locked" />}
-                  <span
-                    className="st-tab-more"
-                    role="button"
-                    tabIndex={-1}
-                    aria-label={`${d.name} options`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      menu(d, e.clientX, e.clientY);
-                    }}
-                  >
-                    <MoreHorizontal size={13} />
-                  </span>
-                </button>
-              )}
-            </div>
-          );
-        })}
+      <div className={`st-tab-list ${overCloud === "local" && drag && links[drag.id] ? "is-drop-zone" : ""}`} role="tablist" aria-label="Dashboards" {...(cloud ? zone(false) : {})}>
+        {local.map((d, i) => tab(d, local, i))}
       </div>
+      {cloud && (
+        <div className={`st-cloud-zone ${overCloud === "cloud" && drag && !links[drag.id] ? "is-drop-zone" : ""} ${cloudError ? "is-error" : ""}`} role="group" aria-label="Cloud" {...zone(true)}>
+          <span className="st-cloud-label" role="status" aria-label={`Cloud: ${cloudStatus}`} title={cloudStatus}>
+            <CloudIcon size={14} aria-hidden /> Cloud
+          </span>
+          <div className="st-tab-list" role="tablist" aria-label="Cloud dashboards">
+            {inCloud.map((d, i) => tab(d, inCloud, i))}
+            {remote.map((row) => (
+              <button
+                key={row.id}
+                role="tab"
+                aria-selected={false}
+                className="st-tab is-remote"
+                title={row.mine ? `${row.name} · in the cloud, not on this device. Click to open.` : `${row.name} · shared by your team. Click to open a copy.`}
+                onClick={() => void openRow(cloud.request, row.id)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  remoteMenu(row, e.clientX, e.clientY);
+                }}
+              >
+                {row.mine ? <CloudDownload size={12} aria-hidden /> : <Users size={12} aria-hidden />}
+                <span>{row.name}</span>
+              </button>
+            ))}
+            {!inCloud.length && !remote.length && <span className="st-cloud-empty">Drag a tab here to sync</span>}
+          </div>
+        </div>
+      )}
       <button
         className="st-icon-btn"
         aria-label="New dashboard"
@@ -236,6 +335,8 @@ function DashboardTabs({ editing, setEditing, importDashboards }: { editing: str
   );
 }
 
+/** The Live robot section's open/closed state, kept while it moves between panels. */
+const useRobotUi = create<{ settingsOpen: boolean; userOpen: boolean | null }>(() => ({ settingsOpen: false, userOpen: null }));
 /** The open log and the logs it can switch to: the app's library, plus whatever the host adds (team cloud). */
 const ROBOT_KEY = "mayhem.studio.robot";
 /** Live NetworkTables: where to connect, the connection's state, and saving what was recorded. */
@@ -254,7 +355,9 @@ function RobotSection({ defaultAddress, setRobot }: { defaultAddress?: string; s
   useEffect(() => {
     if (setRobot && defaultAddress !== undefined) setAddress(defaultAddress);
   }, [setRobot, defaultAddress]);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  // Kept outside the section: it moves from the open-a-log panel to above the signals when data arrives.
+  const settingsOpen = useRobotUi((u) => u.settingsOpen);
+  const setSettingsOpen = (settingsOpen: boolean) => useRobotUi.setState({ settingsOpen });
   const changed = useLiveSettingsSummary();
   const insecure = typeof location !== "undefined" && location.protocol === "https:";
   const connect = () => {
@@ -278,7 +381,8 @@ function RobotSection({ defaultAddress, setRobot }: { defaultAddress?: string; s
     URL.revokeObjectURL(a.href);
   };
   // Collapsed while a file is reviewed; open with nothing to show. An active connection or its error stays open.
-  const [userOpen, setUserOpen] = useState<boolean | null>(null);
+  const userOpen = useRobotUi((u) => u.userOpen);
+  const setUserOpen = (userOpen: boolean | null) => useRobotUi.setState({ userOpen });
   // Once connected, it stays open after disconnecting: the person is using it.
   useEffect(() => {
     if (live) setUserOpen(true);
@@ -408,6 +512,30 @@ function CurrentLogSection({ openFilePicker }: { openFilePicker: () => void }) {
   );
 }
 
+/** The right-hand panel before a log is open (DogLog's): where data comes from, a file or a robot. Once a log is
+ * open the panel lists its signals. */
+function SourcePanel({ host, openFilePicker }: { host: StudioHost; openFilePicker: () => void }) {
+  const status = useStudio((s) => s.status);
+  const live = useStudio((s) => s.live);
+  return (
+    <aside className="st-entries st-source" aria-label="Signals">
+      <div className="st-entries-title">
+        <h2>Signals</h2>
+      </div>
+      {!live && (
+        <section className="st-lib-section" aria-label="Open a log">
+          <p className="st-lib-note">{status === "loading" ? "Opening…" : "No log open. Open one, or connect to a robot."}</p>
+          <button className="st-btn st-source-btn" onClick={openFilePicker} disabled={status === "loading"}>
+            <FolderOpen size={14} aria-hidden /> Open log…
+          </button>
+        </section>
+      )}
+      <RobotSection defaultAddress={host.robot} setRobot={host.setRobot} />
+      <LiveSessions />
+    </aside>
+  );
+}
+
 function LibraryPanel({ host, extra, openFilePicker, overlay, close }: { host: StudioHost; extra?: ReactNode; openFilePicker: () => void; overlay?: boolean; close?: () => void }) {
   const log = useStudio((s) => s.log);
   const [filter, setFilter] = useState("");
@@ -419,7 +547,7 @@ function LibraryPanel({ host, extra, openFilePicker, overlay, close }: { host: S
   return (
     <aside className={`st-library ${overlay ? "is-overlay" : ""}`} aria-label="Library" onKeyDown={(e) => overlay && e.key === "Escape" && close?.()}>
       {/* Keyed, so the Live robot section moves without losing its state (open after a disconnect). */}
-      {(live ? ["live", "log"] : ["log", "live"]).map((k) => (k === "live" ? <RobotSection key={k} defaultAddress={host.robot} setRobot={host.setRobot} /> : <CurrentLogSection key={k} openFilePicker={openFilePicker} />))}
+      <CurrentLogSection openFilePicker={openFilePicker} />
       <LiveSessions />
       {library && (
         <section className="st-lib-section is-grow">
@@ -523,7 +651,11 @@ export function StudioApp({ host = {}, brand, libraryExtra }: { host?: StudioHos
   const narrow = useNarrow();
   const [libraryChoice, setLibraryChoice] = useState(() => remembered(LIBRARY_KEY));
   const autoClosed = narrow && !live && sideBySide(d);
-  const library = libraryChoice ?? !autoClosed;
+  // Never chosen: open only when it holds logs. Opening a file, connecting to a robot and the live session's
+  // status are in the right-hand panel.
+  const libraryLogs = host.library?.()?.length ?? 0;
+  // Open by default only when it has logs to pick from (the app's library, or the team site's).
+  const library = libraryChoice ?? (!autoClosed && (libraryLogs > 0 || !!libraryExtra));
   // Opened on a laptop where it would squeeze the views, it lies over them and Escape or a click outside closes it.
   const overlay = libraryChoice === true && autoClosed;
   const setLibrary = (open: boolean) => (setLibraryChoice(open), remember(LIBRARY_KEY, open));
@@ -699,8 +831,8 @@ export function StudioApp({ host = {}, brand, libraryExtra }: { host?: StudioHos
         <button className={`st-icon-btn ${library ? "is-on" : ""}`} aria-label={library ? "Hide library" : "Show library"} aria-pressed={library} data-tip={`${library ? "Hide" : "Show"} library`} onClick={() => setLibrary(!library)}>
           <PanelLeft size={15} />
         </button>
-        {host.dashboards && <CloudDashboards {...host.dashboards} />}
-        <DashboardTabs editing={editing} setEditing={setEditing} importDashboards={() => importInput.current?.click()} />
+        {host.dashboards && <CloudSync request={host.dashboards.request} />}
+        <DashboardTabs editing={editing} setEditing={setEditing} importDashboards={() => importInput.current?.click()} cloud={host.dashboards} />
         <button className="st-add-view" aria-haspopup="menu" disabled={d.locked} title={d.locked ? "This dashboard is locked" : `Add a view (${MOD}+T)`} onClick={(e) => openMenuAt(e.currentTarget, addViewItems(), "right")}>
           <Plus size={15} aria-hidden /> Add view <ChevronDown size={14} aria-hidden />
         </button>
@@ -739,7 +871,8 @@ export function StudioApp({ host = {}, brand, libraryExtra }: { host?: StudioHos
           </div>
         )}
         <div className="st-body">
-          {log || status === "loading" ? (
+          {/* A dashboard with views shows them before a log is open too, so a layout can be seen (and changed). */}
+          {log || status === "loading" || d.root ? (
             <DashboardView d={d} maximized={maximized} setMaximized={setMaximized} />
           ) : (
             <div className="st-welcome">
@@ -748,7 +881,7 @@ export function StudioApp({ host = {}, brand, libraryExtra }: { host?: StudioHos
                   <FilePlus2 size={22} />
                 </span>
                 <h1>Open a robot log</h1>
-                <p>Drop a log here, pick one from the library, or connect to a robot to watch it live.</p>
+                <p>Drop a log here, open one, or connect to a robot to watch it live.</p>
                 <div className="st-empty-actions">
                   <button className="st-btn st-btn-primary" onClick={() => fileInput.current?.click()}>
                     <FolderOpen size={14} /> Open file…
@@ -785,7 +918,7 @@ export function StudioApp({ host = {}, brand, libraryExtra }: { host?: StudioHos
         </div>
           {(log || status === "loading") && <Timeline />}
         </div>
-        {entries && log && <EntryBrowser />}
+        {entries && (log ? <EntryBrowser top={<RobotSection defaultAddress={host.robot} setRobot={host.setRobot} />} /> : <SourcePanel host={host} openFilePicker={() => fileInput.current?.click()} />)}
       </div>
       {dragging && (log && !live ? <SplitDropzone /> : <div className="st-dropzone">Drop to open</div>)}
       <ExportDialog />

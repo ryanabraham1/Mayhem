@@ -1,17 +1,17 @@
 import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
 import { CAMERAS, cameraOf } from "./views/cameraModes.ts";
-import { Activity, Box, Camera, Gamepad2, Info, Map as MapIcon, Maximize2, Minimize2, MoreHorizontal, ScatterChart, Sigma, Table2, Terminal, Video, Wrench, X, Move3d, Navigation2 } from "lucide-react";
-import { activeDashboard, autoDashboard, PANE_KINDS, PANE_LABEL, type Dashboard, type Pane, type PaneKind, type Side, type Tile } from "./core/layout.ts";
+import { Activity, Box, Camera, Columns2, Gamepad2, Info, ListChecks, Map as MapIcon, Maximize2, Minimize2, Rows2, ScatterChart, Settings, Sigma, Table2, Terminal, Video, Wrench, X, Move3d, Navigation2 } from "lucide-react";
+import { activeDashboard, autoDashboard, isFieldKind, MENU_KINDS, PANE_LABEL, viewLabel, type Dashboard, type Pane, type PaneKind, type Side, type Tile } from "./core/layout.ts";
 import { useStudio } from "./store";
 import { SIGNAL_MIME } from "./EntryBrowser";
 import { droppedSignals } from "./EntryExtras";
-import { addSignalSmart, bestKind } from "./actions";
-import { openMenu, type MenuItem } from "./Menu";
+import { addSignalSmart, addToPane } from "./actions";
+import { openMenu, openMenuAt, type MenuItem } from "./Menu";
 import { popOut } from "./popout";
 import { PaneErrorBoundary } from "./PaneErrorBoundary";
 import { MOD } from "./shortcuts";
 import { LineGraph } from "./views/LineGraph";
-import { Field2D, addFieldSource, field2dMenu } from "./views/Field2D";
+import { Field2D, field2dMenu } from "./views/Field2D";
 import { coordinateMenuItem, renderMenuItems } from "./views/fieldMenus.ts";
 import { TableView } from "./views/TableView";
 import { ConsoleView } from "./views/ConsoleView";
@@ -137,9 +137,25 @@ function paneMenu(pane: Pane, maximize: () => void, maximized: boolean, rename: 
     }
   }
   items.push({ separator: true });
-  items.push(...PANE_KINDS.filter((k) => k !== pane.kind && k !== "metadata" && k !== "cameras").map((k) => ({ label: `Show as ${PANE_LABEL[k].toLowerCase()}`, run: () => s.updatePane(pane.id, (p) => ({ ...p, kind: k })) })));
+  items.push(
+    ...MENU_KINDS.filter((k) => k !== "metadata" && k !== "cameras" && (isFieldKind(pane.kind) ? !isFieldKind(k) : k !== pane.kind)).map((k) => ({
+      label: `Show as ${viewLabel(k).toLowerCase()}`,
+      run: () => s.updatePane(pane.id, (p) => ({ ...p, kind: k })),
+    })),
+  );
   items.push({ separator: true }, { label: "Close pane", danger: true, run: () => s.removePane(pane.id) });
   return items;
+}
+
+/** Views with a sources and settings row above their drawing, which the header's sources button hides. */
+const HAS_CONTROLS: ReadonlySet<PaneKind> = new Set(["graph", "field2d", "field3d", "table", "console", "stats", "swerve", "mechanism", "joysticks", "points"]);
+
+/** The views a split adds beside a pane (DogLog's split buttons). */
+function splitItems(target: string, side: Side): MenuItem[] {
+  return MENU_KINDS.map((k) => {
+    const Icon = PANE_ICON[k];
+    return { label: viewLabel(k), icon: <Icon size={15} />, run: () => useStudio.getState().addPane(k, { target, side }) };
+  });
 }
 
 function PaneFrame({ pane, maximized, setMaximized, locked }: { pane: Pane; maximized: boolean; setMaximized: (id: string | null) => void; locked: boolean }) {
@@ -149,10 +165,14 @@ function PaneFrame({ pane, maximized, setMaximized, locked }: { pane: Pane; maxi
   const frame = useRef<HTMLElement>(null);
   const Icon = PANE_ICON[pane.kind];
   const toggleMax = () => setMaximized(maximized ? null : pane.id);
+  // The accessible name keeps the kind ("2D field"); the header shows what the pane is ("Field", with 2D/3D beside it).
+  const name = pane.title ?? PANE_LABEL[pane.kind];
+  const shown = pane.title ?? viewLabel(pane.kind);
+  const bare = !!pane.options?.bare && HAS_CONTROLS.has(pane.kind);
   return (
     <section
       ref={frame}
-      className={`st-pane ${focused ? "is-focused" : ""}`}
+      className={`st-pane ${focused ? "is-focused" : ""} ${bare ? "is-bare" : ""}`}
       aria-label={pane.title ?? PANE_LABEL[pane.kind]}
       data-pane={pane.id}
       onPointerDownCapture={() => useStudio.getState().focus(pane.id)}
@@ -174,13 +194,7 @@ function PaneFrame({ pane, maximized, setMaximized, locked }: { pane: Pane; maxi
         const moving = e.dataTransfer.getData(PANE_MIME);
         const s = useStudio.getState();
         if (signals.length && s.log) {
-          for (const signal of signals) {
-            const best = bestKind(s.log, signal);
-            if (pane.kind === "graph") s.addSignal(pane.id, { id: signal, ...(best.axis ? { axis: best.axis } : {}) });
-            else if (pane.kind === "field2d") addFieldSource(pane.id, signal);
-            else if (pane.kind === "field3d") s.addSignal(pane.id, { id: signal, role: best.role ?? "robot" });
-            else s.addSignal(pane.id, { id: signal });
-          }
+          for (const signal of signals) addToPane(pane.id, signal);
         } else if (moving && side && side !== "center") s.movePane(moving, pane.id, side);
       }}
     >
@@ -192,18 +206,23 @@ function PaneFrame({ pane, maximized, setMaximized, locked }: { pane: Pane; maxi
           e.dataTransfer.effectAllowed = "move";
         }}
         onDoubleClick={toggleMax}
+        onContextMenu={(e) => {
+          if ((e.target as HTMLElement).closest("input")) return;
+          e.preventDefault();
+          openMenu(e.clientX, e.clientY, paneMenu(pane, toggleMax, maximized, () => setRenaming(true), [e.clientX, e.clientY]));
+        }}
       >
-        <Icon size={15} aria-hidden />
+        <Icon size={14} aria-hidden />
         {renaming ? (
           <input
             className="st-pane-rename"
             autoFocus
-            defaultValue={pane.title ?? PANE_LABEL[pane.kind]}
+            defaultValue={shown}
             aria-label="Pane name"
             onFocus={(e) => e.target.select()}
             onBlur={(e) => {
               const title = e.target.value.trim();
-              useStudio.getState().updatePane(pane.id, (p) => ({ ...p, title: title && title !== PANE_LABEL[p.kind] ? title : undefined }));
+              useStudio.getState().updatePane(pane.id, (p) => ({ ...p, title: title && title !== PANE_LABEL[p.kind] && title !== viewLabel(p.kind) ? title : undefined }));
               setRenaming(false);
             }}
             onKeyDown={(e) => {
@@ -212,17 +231,52 @@ function PaneFrame({ pane, maximized, setMaximized, locked }: { pane: Pane; maxi
             }}
           />
         ) : (
-          <h3>{pane.title ?? PANE_LABEL[pane.kind]}</h3>
+          <h3>{shown}</h3>
         )}
-        <span className="st-pane-actions">
+        {isFieldKind(pane.kind) && (
+          <span className="st-pane-seg" role="group" aria-label="Field view" onDoubleClick={(e) => e.stopPropagation()}>
+            {(["field2d", "field3d"] as const).map((k) => (
+              <button key={k} type="button" aria-pressed={pane.kind === k} title={k === "field2d" ? "Top-down 2D field" : "3D field"} onClick={() => pane.kind !== k && useStudio.getState().updatePane(pane.id, (p) => ({ ...p, kind: k }))}>
+                {k === "field2d" ? "2D" : "3D"}
+              </button>
+            ))}
+          </span>
+        )}
+        <span className="st-pane-actions" onDoubleClick={(e) => e.stopPropagation()}>
+          {HAS_CONTROLS.has(pane.kind) && (
+            <button
+              className="st-icon-btn"
+              aria-label={bare ? `Show ${name} sources` : `Hide ${name} sources`}
+              aria-pressed={!bare}
+              title={bare ? "Show sources and settings" : "Hide sources and settings, for more room"}
+              onClick={() =>
+                useStudio.getState().updatePane(pane.id, (p) => {
+                  const { bare: _was, ...options } = p.options ?? {};
+                  return { ...p, options: bare ? options : { ...options, bare: true } };
+                })
+              }
+            >
+              <ListChecks size={15} />
+            </button>
+          )}
+          <button className="st-icon-btn" aria-label={`${name} options`} title="Settings" aria-haspopup="menu" onClick={(e) => openMenuAt(e.currentTarget, paneMenu(pane, toggleMax, maximized, () => setRenaming(true), [e.clientX, e.clientY]), "right")}>
+            <Settings size={15} />
+          </button>
+          {!locked && !maximized && (
+            <>
+              <button className="st-icon-btn st-pane-split" aria-label={`Split ${name} left and right`} title="Split: add a view to the right" aria-haspopup="menu" onClick={(e) => openMenuAt(e.currentTarget, splitItems(pane.id, "right"), "right")}>
+                <Columns2 size={15} />
+              </button>
+              <button className="st-icon-btn st-pane-split" aria-label={`Split ${name} top and bottom`} title="Split: add a view below" aria-haspopup="menu" onClick={(e) => openMenuAt(e.currentTarget, splitItems(pane.id, "bottom"), "right")}>
+                <Rows2 size={15} />
+              </button>
+            </>
+          )}
           <button className="st-icon-btn" aria-label={maximized ? "Restore pane" : "Maximize pane"} title={maximized ? "Restore (F)" : "Maximize (F)"} onClick={toggleMax}>
             {maximized ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
           </button>
-          <button className="st-icon-btn" aria-label={`${pane.title ?? PANE_LABEL[pane.kind]} options`} title="Options" aria-haspopup="menu" onClick={(e) => openMenu(e.clientX, e.clientY, paneMenu(pane, toggleMax, maximized, () => setRenaming(true), [e.clientX, e.clientY]))}>
-            <MoreHorizontal size={15} />
-          </button>
           {!locked && (
-            <button className="st-icon-btn" aria-label={`Close ${pane.title ?? PANE_LABEL[pane.kind]}`} title="Close" onClick={() => useStudio.getState().removePane(pane.id)}>
+            <button className="st-icon-btn" aria-label={`Close ${name}`} title="Close" onClick={() => useStudio.getState().removePane(pane.id)}>
               <X size={15} />
             </button>
           )}
@@ -305,11 +359,11 @@ export function DashboardView({ d, maximized, setMaximized }: { d: Dashboard; ma
           <strong>This dashboard is empty</strong>
           <span>Add a view, or drag a signal here.</span>
           <div className="st-empty-actions">
-            {(["graph", "field2d", "field3d", "table", "swerve", "console"] as PaneKind[]).map((k) => {
+            {(["graph", "field2d", "table", "swerve", "console"] as PaneKind[]).map((k) => {
               const Icon = PANE_ICON[k];
               return (
                 <button key={k} className="st-btn" onClick={() => useStudio.getState().addPane(k)}>
-                  <Icon size={14} /> {PANE_LABEL[k]}
+                  <Icon size={14} /> {viewLabel(k)}
                 </button>
               );
             })}

@@ -1,4 +1,4 @@
-import { activeDashboard, paneOrder, type FieldRole, type Pane, type PaneKind } from "./core/layout.ts";
+import { activeDashboard, PANE_LABEL, paneOrder, type FieldRole, type Pane, type PaneKind } from "./core/layout.ts";
 import type { LogData } from "./core/source.ts";
 import { chooseLogFiles } from "./core/convert.ts";
 import { groupLogFiles } from "./core/merge.ts";
@@ -44,6 +44,64 @@ export function addSignalSmart(id: string, opts: { paneId?: string; newPane?: Pa
     return useStudio.getState().workspace.dashboards.find((x) => x.id === d.id)!.panes[target.id];
   }
   return s.addPane(best.kind, { signals: [signal] });
+}
+
+/** Puts a signal on one pane the way dropping it there does: a graph picks its axis, a 2D field the source's
+ * type, a 3D field its role. */
+export function addToPane(paneId: string, id: string) {
+  const s = useStudio.getState();
+  const pane = activeDashboard(s.workspace).panes[paneId];
+  if (!pane || !s.log) return;
+  const best = bestKind(s.log, id);
+  if (pane.kind === "graph") s.addSignal(pane.id, { id, ...(best.axis ? { axis: best.axis } : {}) });
+  else if (pane.kind === "field2d") addFieldSource(pane.id, id);
+  else if (pane.kind === "field3d") s.addSignal(pane.id, { id, role: best.role ?? "robot" });
+  else s.addSignal(pane.id, { id });
+}
+
+/** Panes that take signals from the list (metadata and video don't). */
+export const takesSignals = (pane: Pane) => pane.kind !== "metadata" && pane.kind !== "video";
+
+/** Whether a pane can show a signal at all, so the signal list greys out the ones it can't (text on a field, a
+ * pose on a graph). Null when it can; else why not. */
+export function unusableOn(pane: Pane, log: LogData, id: string): string | null {
+  const sig = log.signal(id);
+  if (!sig) return null;
+  const k = sig.kind;
+  const ok = (() => {
+    switch (pane.kind) {
+      case "graph":
+        return k === "number" || k === "boolean" || k === "string";
+      case "stats":
+        return k === "number";
+      case "console":
+        return k === "string" || k === "stringArray";
+      case "field2d":
+      case "field3d":
+        // A number is a heading (AdvantageScope's rotation source), drawn on a robot the pane already shows.
+        return k === "struct" || k === "structArray" || k === "numberArray" || (k === "number" && pane.signals.some((x) => (x.role ?? "robot") === "robot"));
+      case "points":
+        return k === "numberArray" || k === "structArray" || k === "struct";
+      case "swerve":
+        return k === "numberArray" || k === "structArray" || k === "struct" || k === "number";
+      default:
+        return true;
+    }
+  })();
+  if (ok) return null;
+  const what = k === "number" ? "a number" : k === "boolean" ? "true/false" : k === "string" ? "text" : k === "struct" ? sig.type.replace(/^struct:/, "") : "this type";
+  if (isField(pane) && k === "number") return "A number on a field is a robot's heading: add a robot pose first";
+  return `${pane.title ?? PANE_LABEL[pane.kind]} can't show ${what}`;
+}
+const isField = (p: Pane) => p.kind === "field2d" || p.kind === "field3d";
+
+/** The signal list's checkbox: shows the signal on the pane, or takes it off (every way the pane draws it). */
+export function toggleOnPane(paneId: string, id: string) {
+  const s = useStudio.getState();
+  const pane = activeDashboard(s.workspace).panes[paneId];
+  if (!pane) return;
+  if (pane.signals.some((x) => x.id === id)) s.removeSignal(pane.id, id);
+  else addToPane(pane.id, id);
 }
 
 export async function openFile(file: File) {

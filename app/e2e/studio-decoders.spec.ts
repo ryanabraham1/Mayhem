@@ -85,13 +85,13 @@ test("opens xz-compressed WPILOGs and Road Runner logs", async ({ page }) => {
   await openStudio(page);
 
   await page.getByLabel("Open log file").setInputFiles(file("match.wpilogxz", readFileSync(new URL("../tests/fixtures/xz/sample.wpilogxz", import.meta.url))));
-  await expect(page.getByRole("region", { name: "Current log" }).getByText("match.wpilogxz", { exact: true })).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "Signals" }).getByRole("status").filter({ hasText: "match.wpilogxz" })).toBeVisible();
   await expect(row(page, "Status")).toBeVisible();
   await row(page, "Drive").click();
   await expect(row(page, "Speed")).toBeVisible();
 
   await page.getByLabel("Open log file").setInputFiles(file("run.log", roadRunnerLog(1)));
-  await expect(page.getByRole("region", { name: "Current log" }).getByText("run.log", { exact: true })).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "Signals" }).getByRole("status").filter({ hasText: "run.log" })).toBeVisible();
   await expect(row(page, "POSE")).toContainText("Pose2d");
   await expect(row(page, "RUNNING")).toBeVisible();
   await row(page, "STATE").click();

@@ -21,7 +21,7 @@ test("opens Driver Station logs (merged .dslog + .dsevents), CSV logs, and expla
 
   // Both halves of a Driver Station log picked together open as one log.
   await page.getByLabel("Open log file").setInputFiles([file("2022_02_27 15_17_59 Sun.dslog", fixture("2022_02_27_151759.dslog.gz")), file("2022_02_27 15_17_59 Sun.dsevents", fixture("2022_02_27_151759.dsevents.gz"))]);
-  await expect(page.getByLabel("Library").getByText("2022_02_27 15_17_59 Sun.dslog")).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "Signals" }).getByRole("status").filter({ hasText: "2022_02_27 15_17_59 Sun.dslog" })).toBeVisible();
   await search(page).fill("BatteryVoltage");
   await expect(page.getByRole("treeitem", { name: /BatteryVoltage/ })).toBeVisible();
   await search(page).fill("DSEvents");
@@ -32,7 +32,7 @@ test("opens Driver Station logs (merged .dslog + .dsevents), CSV logs, and expla
   // An AdvantageScope CSV export.
   const csv = ["Timestamp,/Shooter/RPM,/Shooter/Ready", "0,1000,false", "0.5,2500,true", "1,3000,true"].join("\n");
   await page.getByLabel("Open log file").setInputFiles(file("shooter.csv", Buffer.from(csv)));
-  await expect(page.getByLabel("Library").getByText("shooter.csv")).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "Signals" }).getByRole("status").filter({ hasText: "shooter.csv" })).toBeVisible();
   await search(page).fill("RPM");
   await expect(page.getByRole("treeitem", { name: /RPM/ })).toBeVisible();
 

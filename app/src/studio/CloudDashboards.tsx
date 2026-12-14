@@ -1,17 +1,44 @@
-import { useEffect, useRef, useState } from "react";
-import { Cloud, CloudAlert, CloudCheck, X } from "lucide-react";
-import { activeDashboard, newId, type Dashboard } from "./core/layout";
+import { useEffect } from "react";
+import { create } from "zustand";
+import { newId, type Dashboard } from "./core/layout";
 import { useStudio } from "./store";
 
+/** Cloud dashboards: a local tab dragged into the tab bar's Cloud section syncs to 3256 Tools; dragged back out it stops. */
 export type DashboardRequest = (body: Record<string, unknown> | null) => Promise<unknown>;
-type Row = { id: string; revision: number; name: string; shared: boolean; mine: boolean };
-type Link = Pick<Row, "id" | "revision"> & { saved: string };
+export type CloudHost = { request: DashboardRequest; site: string };
+export type CloudRow = { id: string; revision: number; name: string; shared: boolean; mine: boolean };
+type Link = Pick<CloudRow, "id" | "revision"> & { saved: string };
+type Cloud = { links: Record<string, Link>; rows: CloudRow[]; error: string; busy: boolean; notice: string };
+
 const key = "mayhem.studio.sync.v1";
-const state = useStudio.getState;
+const studio = useStudio.getState;
 function readLinks(): Record<string, Link> {
   try { return JSON.parse(localStorage.getItem(key) || "{}") ?? {}; }
   catch { return {}; }
 }
+
+export const useCloud = create<Cloud>(() => ({ links: readLinks(), rows: [], error: "", busy: false, notice: "" }));
+const cloud = useCloud.getState;
+
+function setLinks(links: Record<string, Link>) {
+  useCloud.setState({ links });
+  localStorage.setItem(key, JSON.stringify(links));
+}
+function link(local: string, value?: Link) {
+  const next = { ...cloud().links };
+  if (value) next[local] = value;
+  else delete next[local];
+  setLinks(next);
+}
+const savedAs = (d: Dashboard) => JSON.stringify(d);
+/** The local tab synced to a cloud row, if any. */
+export const localFor = (rowId: string) => Object.keys(cloud().links).find((k) => cloud().links[k].id === rowId);
+export const rowFor = (localId: string) => {
+  const l = cloud().links[localId];
+  return l && cloud().rows.find((r) => r.id === l.id);
+};
+/** A synced dashboard with edits not yet in the cloud. */
+export const isDirty = (d: Dashboard, links = cloud().links) => !!links[d.id] && links[d.id].saved !== savedAs(d);
 
 async function call<T>(request: DashboardRequest, body: Record<string, unknown> | null): Promise<T> {
   const result = await request(body);
@@ -20,162 +47,153 @@ async function call<T>(request: DashboardRequest, body: Record<string, unknown> 
   return result as T;
 }
 
-export function CloudDashboards({ request, site }: { request: DashboardRequest; site: string }) {
-  const workspace = useStudio((s) => s.workspace);
-  const active = activeDashboard(workspace);
-  const [links, setLinks] = useState(readLinks);
-  const [rows, setRows] = useState<Row[]>([]);
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [show, setShow] = useState(() => new URLSearchParams(location.search).has("dashboard"));
-  const dialog = useRef<HTMLDialogElement>(null);
-  const running = useRef(false);
-  const linked = links[active.id];
-  const requested = new URLSearchParams(location.search).get("dashboard");
-  const change = (id: string, link?: Link) => {
-    const next = { ...links };
-    if (link) next[id] = link;
-    else delete next[id];
-    setLinks(next);
-    localStorage.setItem(key, JSON.stringify(next));
-  };
-  const run = async (action: () => Promise<void>) => {
-    if (running.current) return;
-    running.current = true;
-    setBusy(true);
-    setError("");
-    setNotice("");
-    try { await action(); }
-    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
-    finally { running.current = false; setBusy(false); }
-  };
-  const list = async () => {
-    const result = await call<{ dashboards: Row[] }>(request, null);
-    setRows(result.dashboards);
-    return result.dashboards;
-  };
-  const load = (id: string) => call<Row & { layout: Dashboard }>(request, { action: "open", id });
-  const save = async (layout: Dashboard, link?: Link) => {
-    const result = await call<Row>(request, link
-      ? { action: "save", id: link.id, revision: link.revision, layout }
-      : { action: "create", layout });
-    change(layout.id, { id: result.id, revision: result.revision, saved: JSON.stringify(layout) });
-    if (show) await list();
-  };
-  const open = async (id: string) => {
-    const remote = await load(id);
-    const w = state().workspace;
-    const existing = w.dashboards.find((d) => links[d.id]?.id === id);
-    // On conflict keep the unsent edits in their own local tab.
-    const clean = existing && JSON.stringify(existing) === links[existing.id].saved;
-    const layout = { ...remote.layout, id: clean ? existing.id : newId("dash") };
-    const dashboards = clean ? w.dashboards.map((d) => d === existing ? layout : d) : [...w.dashboards, layout];
-    state().setWorkspace({ ...w, dashboards, active: layout.id });
-    if (remote.mine) {
-      const next = { ...links };
-      if (existing) delete next[existing.id];
-      next[layout.id] = { id, revision: remote.revision, saved: JSON.stringify(layout) };
-      setLinks(next);
-      localStorage.setItem(key, JSON.stringify(next));
-    }
-    setShow(false);
-  };
-  useEffect(() => {
-    if (!show) return;
-    const el = dialog.current!;
-    el.showModal();
-    void run(async () => { await list(); });
-    return () => el.close();
-  }, [show]);
+// One request at a time, in order: a drop made while an edit is saving waits for it.
+let queue = Promise.resolve();
+let pending = 0;
+function run(action: () => Promise<void>) {
+  pending++;
+  useCloud.setState({ busy: true, error: "", notice: "" });
+  queue = queue.then(action).catch((e) => useCloud.setState({ error: e instanceof Error ? e.message : String(e) })).finally(() => {
+    if (--pending === 0) useCloud.setState({ busy: false });
+  });
+  return queue;
+}
 
-  // Each save is conditional on the revision this device last read. A stale tab never overwrites a newer edit.
+async function list(request: DashboardRequest) {
+  const { dashboards } = await call<{ dashboards: CloudRow[] }>(request, null);
+  useCloud.setState({ rows: dashboards });
+  return dashboards;
+}
+const load = (request: DashboardRequest, id: string) => call<CloudRow & { layout: Dashboard }>(request, { action: "open", id });
+
+async function save(request: DashboardRequest, layout: Dashboard) {
+  const was = cloud().links[layout.id];
+  const result = await call<CloudRow>(request, was
+    ? { action: "save", id: was.id, revision: was.revision, layout }
+    : { action: "create", layout });
+  link(layout.id, { id: result.id, revision: result.revision, saved: savedAs(layout) });
+}
+
+/** Start syncing a local dashboard: a private cloud copy only this account sees until it is shared. */
+export const syncDashboard = (request: DashboardRequest, id: string) => run(async () => {
+  const d = studio().workspace.dashboards.find((x) => x.id === id);
+  if (!d || cloud().links[id]) return;
+  await save(request, d);
+  await list(request);
+});
+
+/** Stop syncing: the tab stays on this device and its cloud copy is deleted. */
+export function stopSyncing(request: DashboardRequest, id: string) {
+  const was = cloud().links[id];
+  if (!was) return;
+  const row = rowFor(id);
+  if (row?.shared && !window.confirm("Your team can see this dashboard. Stop syncing it and remove it from the cloud? The tab stays on this device.")) return;
+  link(id);
+  return run(async () => {
+    await call(request, { action: "delete", id: was.id, revision: row?.revision ?? was.revision });
+    await list(request);
+  });
+}
+
+/** Open a cloud dashboard: yours comes back as a synced tab, a teammate's as a local copy. */
+export const openRow = (request: DashboardRequest, rowId: string) => run(async () => {
+  const remote = await load(request, rowId);
+  const w = studio().workspace;
+  const existing = w.dashboards.find((d) => cloud().links[d.id]?.id === rowId);
+  // On a conflict keep the unsent edits in their own local tab.
+  const clean = existing && !isDirty(existing);
+  const layout = { ...remote.layout, id: clean ? existing.id : newId("dash") };
+  const dashboards = clean ? w.dashboards.map((d) => (d === existing ? layout : d)) : [...w.dashboards, layout];
+  studio().setWorkspace({ ...w, dashboards, active: layout.id });
+  if (remote.mine) {
+    const next = { ...cloud().links };
+    if (existing) delete next[existing.id];
+    next[layout.id] = { id: rowId, revision: remote.revision, saved: savedAs(layout) };
+    setLinks(next);
+  }
+});
+
+export const shareRow = (request: DashboardRequest, row: CloudRow) => run(async () => {
+  const result = await call<CloudRow>(request, { action: "share", id: row.id, revision: row.revision, shared: !row.shared });
+  const local = localFor(row.id);
+  if (local && cloud().links[local].revision === row.revision) link(local, { ...cloud().links[local], revision: result.revision });
+  await list(request);
+});
+
+export const copyLink = (site: string, row: CloudRow) => run(async () => {
+  const url = new URL("/studio/index.html", site);
+  url.searchParams.set("dashboard", row.id);
+  const log = new URLSearchParams(location.search).get("log");
+  if (log) url.searchParams.set("log", log);
+  await navigator.clipboard.writeText(url.href);
+  useCloud.setState({ notice: "Team link copied." });
+});
+
+/** Delete a cloud dashboard that has no tab here (one synced from another device). */
+export function deleteRow(request: DashboardRequest, row: CloudRow) {
+  if (!window.confirm(`Delete “${row.name}” from the cloud?${row.shared ? " Your team will lose it too." : ""}`)) return;
+  return run(async () => {
+    await call(request, { action: "delete", id: row.id, revision: row.revision });
+    const local = localFor(row.id);
+    if (local) link(local);
+    await list(request);
+  });
+}
+
+/** Keeps synced tabs and the cloud in step: lists on start, saves edits, pulls newer copies from other devices. */
+export function CloudSync({ request }: { request: DashboardRequest }) {
+  const workspace = useStudio((s) => s.workspace);
+  const links = useCloud((s) => s.links);
+  const busy = useCloud((s) => s.busy);
+  const error = useCloud((s) => s.error);
+
+  useEffect(() => {
+    void run(async () => {
+      const rows = await list(request);
+      const requested = new URLSearchParams(location.search).get("dashboard");
+      if (!requested || localFor(requested)) return;
+      if (!rows.some((r) => r.id === requested)) throw new Error("This dashboard link is unavailable for this account.");
+      const remote = await load(request, requested);
+      const w = studio().workspace;
+      const layout = { ...remote.layout, id: newId("dash") };
+      studio().setWorkspace({ ...w, dashboards: [...w.dashboards, layout], active: layout.id });
+      if (remote.mine) link(layout.id, { id: requested, revision: remote.revision, saved: savedAs(layout) });
+    });
+  }, [request]);
+
+  // Each save is conditional on the revision this device last read, so a stale tab never overwrites a newer edit.
+  // After a conflict (error) saving stops and the edits stay local.
   useEffect(() => {
     if (busy || error) return;
-    const dirty = workspace.dashboards.find((d) => links[d.id] && links[d.id].saved !== JSON.stringify(d));
+    const dirty = workspace.dashboards.find((d) => isDirty(d, links));
     if (!dirty) return;
-    const timer = setTimeout(() => void run(() => save(dirty, links[dirty.id])), 900);
+    const timer = setTimeout(() => void run(() => save(request, dirty)), 900);
     return () => clearTimeout(timer);
-  }, [workspace, links, busy, error]);
+  }, [workspace, links, busy, error, request]);
 
   useEffect(() => {
-    if (!linked || busy || show || error || linked.saved !== JSON.stringify(active)) return;
+    if (!Object.keys(links).length) return;
     const refresh = () => {
-      if (document.hidden) return;
+      if (document.hidden || cloud().busy || cloud().error) return;
       void run(async () => {
-        const meta = (await list()).find((r) => r.id === linked.id && r.mine);
-        if (!meta || meta.revision <= linked.revision) return;
-        const remote = await load(meta.id);
-        const w = state().workspace;
-        if (w.dashboards.find((d) => d.id === active.id) !== active || !remote.mine) return;
-        const layout = { ...remote.layout, id: active.id };
-        state().setWorkspace({ ...w, dashboards: w.dashboards.map((d) => d === active ? layout : d) });
-        change(active.id, { id: meta.id, revision: remote.revision, saved: JSON.stringify(layout) });
+        for (const meta of await list(request)) {
+          const local = localFor(meta.id);
+          const l = local && cloud().links[local];
+          if (!local || !l || !meta.mine || meta.revision <= l.revision) continue;
+          const d = studio().workspace.dashboards.find((x) => x.id === local);
+          if (!d || isDirty(d)) continue;
+          const remote = await load(request, meta.id);
+          const w = studio().workspace;
+          if (w.dashboards.find((x) => x.id === local) !== d) continue;
+          const layout = { ...remote.layout, id: local };
+          studio().setWorkspace({ ...w, dashboards: w.dashboards.map((x) => (x === d ? layout : x)) });
+          link(local, { id: meta.id, revision: remote.revision, saved: savedAs(layout) });
+        }
       });
     };
     const timer = setInterval(refresh, 30000);
     window.addEventListener("focus", refresh);
     return () => { clearInterval(timer); window.removeEventListener("focus", refresh); };
-  }, [active, linked, busy, show, error, request]);
-
-  const Icon = error ? CloudAlert : linked && !busy && linked.saved === JSON.stringify(active) ? CloudCheck : Cloud;
-  return (
-    <>
-      <button className="st-icon-btn" title={error || (linked ? "Dashboard sync" : "Cloud dashboards")} aria-label="Cloud dashboards" onClick={() => setShow(true)}>
-        <Icon size={16} />
-      </button>
-      {show && (
-        <dialog ref={dialog} className="st-modal st-cloud" aria-label="Cloud dashboards" onCancel={() => setShow(false)} onKeyDown={(e) => e.stopPropagation()}>
-          <div className="st-modal-head">
-            <Cloud size={17} /><h2>3256 Tools dashboards</h2>
-            <button className="st-icon-btn" aria-label="Close cloud dashboards" onClick={() => setShow(false)}><X size={16} /></button>
-          </div>
-          <div className="st-modal-body">
-            <strong>{active.name}</strong>
-            <p className="st-lib-note">Sync saves the layout and signal names across your devices. Recordings stay separate. Only you can see new dashboards until you share them.</p>
-            <div className="st-cloud-actions">
-              {linked && <button className="st-btn" disabled={busy} onClick={() => { change(active.id); setError(""); }}>Stop syncing</button>}
-              <button className="st-btn st-btn-primary" disabled={busy} onClick={() => void run(() => save(active))}>{linked ? "Sync as new copy" : "Sync this dashboard"}</button>
-              <button className="st-btn" disabled={busy} onClick={() => void run(async () => { await list(); })}>Refresh</button>
-            </div>
-            {error && <span role="alert">{error}</span>}
-            {notice && <span role="status">{notice}</span>}
-            {requested && !busy && !error && !rows.some((r) => r.id === requested) && <span>This link is unavailable for this account.</span>}
-            {rows.slice().sort((a,b) => Number(b.id === requested) - Number(a.id === requested) || Number(b.mine) - Number(a.mine)).map((row) => (
-              <div className="st-cloud-row" key={row.id}>
-                <strong>{row.id === requested ? "Linked dashboard · " : ""}{row.name}</strong>
-                <span className="st-lib-note">{row.mine ? row.shared ? "Shared with team" : "Private" : "From your team"} · v{row.revision}</span>
-                <div className="st-cloud-actions">
-                  <button className="st-btn st-btn-sm" disabled={busy} onClick={() => void run(() => open(row.id))}>{row.mine ? "Open" : "Open a copy"}</button>
-                  {row.mine && <button className="st-btn st-btn-sm" disabled={busy} onClick={() => void run(async () => {
-                    const result = await call<Row>(request, { action: "share", id: row.id, revision: row.revision, shared: !row.shared });
-                    const local = Object.entries(links).find(([,link]) => link.id === row.id);
-                    if (local && local[1].revision === row.revision) change(local[0], { ...local[1], revision: result.revision });
-                    await list();
-                  })}>{row.shared ? "Make private" : "Share with team"}</button>}
-                  {row.shared && <button className="st-btn st-btn-sm" onClick={() => void run(async () => {
-                    const url = new URL("/studio/index.html", site);
-                    url.searchParams.set("dashboard", row.id);
-                    const log = new URLSearchParams(location.search).get("log");
-                    if (log) url.searchParams.set("log", log);
-                    await navigator.clipboard.writeText(url.href);
-                    setNotice("Team link copied.");
-                  })}>Copy link</button>}
-                  {row.mine && <button className="st-btn st-btn-sm" disabled={busy} onClick={() => {
-                    if (!window.confirm("Delete this cloud dashboard? Local tabs will stay on this device.")) return;
-                    void run(async () => {
-                      await call(request, { action: "delete", id: row.id, revision: row.revision });
-                      const local = Object.keys(links).find((k) => links[k].id === row.id);
-                      if (local) change(local);
-                      await list();
-                    });
-                  }}>Delete</button>}
-                </div>
-              </div>
-            ))}
-          </div>
-        </dialog>
-      )}
-    </>
-  );
+  }, [links, request]);
+  return null;
 }

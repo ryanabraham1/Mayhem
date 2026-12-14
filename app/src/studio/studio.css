@@ -2,7 +2,7 @@
 @import "../tokens.css";
 .st-app {
   --st-radius: var(--mx-r-lg);
-  --st-gap: 8px;
+  --st-gap: 4px;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -137,16 +137,28 @@ kbd { font-family: var(--mx-mono); font-size: 10.5px; padding: 1px 5px; border-r
 .st-pane { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--mx-surface); border: 1px solid var(--mx-line); border-radius: var(--st-radius); overflow: hidden; transition: border-color 0.12s; }
 .st-pane.is-focused { border-color: var(--mx-line-strong); box-shadow: 0 0 0 1px var(--mx-accent-line); }
 .st-pane:has(:focus-visible) { box-shadow: inset 0 0 0 2px var(--mx-accent-line); }
-.st-pane-head { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 6px 0 12px; border-bottom: 1px solid var(--mx-line); color: var(--mx-muted); flex: none; cursor: grab; user-select: none; }
+.st-pane-head { display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 4px 0 10px; border-bottom: 1px solid var(--mx-line); color: var(--mx-muted); flex: none; cursor: grab; user-select: none; }
 .st-pane-head h3 { margin: 0; font-size: 13px; font-weight: 600; color: var(--mx-ink); flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .st-pane-rename { flex: 1; min-width: 0; height: 24px; padding: 0 6px; border: 1px solid var(--mx-accent); border-radius: 6px; background: var(--mx-surface); font-size: 12px; outline: none; }
-.st-pane-actions { display: flex; gap: 2px; }
+.st-pane-actions { display: flex; gap: 0; cursor: default; }
+.st-pane-actions .st-icon-btn { width: 26px; height: 26px; }
+/* Studio's panes: the header names the view and holds its buttons (DogLog's widget header); the 2D/3D switch of a field. */
+.st-pane { container: panebox / inline-size; }
+.st-pane-seg { display: inline-flex; flex: none; padding: 2px; gap: 1px; border-radius: 7px; background: var(--mx-sunken); cursor: default; }
+.st-pane-seg button { height: 20px; padding: 0 7px; border: 0; border-radius: 5px; background: transparent; color: var(--mx-muted); font-size: 11px; font-weight: 600; }
+.st-pane-seg button:hover { color: var(--mx-ink); }
+.st-pane-seg button[aria-pressed="true"] { background: var(--mx-surface); color: var(--mx-ink); box-shadow: 0 0 0 1px var(--mx-line); }
+@container panebox (max-width: 300px) {
+  .st-pane-split { display: none; }
+}
+/* Sources hidden (the header's list button): the drawing takes the whole pane. */
+.st-pane.is-bare .st-pane-body > * > :is(.st-chips, .st-field-bar, .st-tools, .st-pane-options, .st-opts, .st-console-bar) { display: none; }
 .st-pane-body { position: relative; flex: 1; min-height: 0; display: flex; container: pane / inline-size; }
-.st-drop { position: absolute; pointer-events: none; background: var(--mx-accent); opacity: 0.16; border: 2px solid var(--mx-accent); border-radius: 8px; z-index: 20; inset: 36px 0 0 0; }
+.st-drop { position: absolute; pointer-events: none; background: var(--mx-accent); opacity: 0.16; border: 2px solid var(--mx-accent); border-radius: 8px; z-index: 20; inset: 32px 0 0 0; }
 .st-drop.is-left { right: 50%; }
 .st-drop.is-right { left: 50%; }
 .st-drop.is-top { bottom: 50%; }
-.st-drop.is-bottom { top: calc(50% + 18px); }
+.st-drop.is-bottom { top: calc(50% + 16px); }
 .st-tiles.is-empty, .st-welcome { align-items: center; justify-content: center; }
 .st-empty { display: flex; flex-direction: column; align-items: center; gap: 6px; color: var(--mx-muted); text-align: center; max-width: 460px; }
 .st-empty strong { color: var(--mx-ink); font-size: 15px; }
@@ -540,3 +552,24 @@ kbd { font-family: var(--mx-mono); font-size: 10.5px; padding: 1px 5px; border-r
 .st-app.st-app.st-app .st-three-fov { display: inline-flex; align-items: center; gap: 2px; color: var(--mx-ink-2); }
 .st-app.st-app.st-app .st-three-fov input { width: 4.4em; height: 26px; padding: 0; border: 0; background: transparent; box-shadow: none; font: inherit; color: var(--mx-ink); text-align: right; }
 .st-app.st-app.st-app .st-three-fov input[aria-invalid] { color: var(--mx-bad); }
+/* The right-hand panel before a log is open: open a file, or connect to a robot. */
+.st-source .st-lib-section { border-bottom: 0; }
+.st-source-btn { width: 100%; justify-content: center; }
+.st-pane.is-bare .st-three-bar { display: none; }
+/* The signal list's checkboxes put signals on the selected pane (DogLog's). */
+.st-entries-target { margin: -4px 14px 8px; font-size: 11.5px; color: var(--mx-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.st-entries-target strong { color: var(--mx-ink-2); font-weight: 600; }
+.st-app.st-app.st-app .st-entry-check { flex: none; width: 13px; height: 13px; margin: 0 1px; padding: 0; accent-color: var(--mx-accent); cursor: pointer; }
+.st-entries-log { margin: -6px 14px 8px; font-size: 11.5px; color: var(--mx-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* A signal the selected pane can't show: dimmed, its checkbox off limits (the reason is its tooltip). */
+.st-entry.is-unusable .st-entry-name, .st-entry.is-unusable .st-entry-value, .st-entry.is-unusable .st-entry-type { opacity: 0.42; }
+.st-app.st-app.st-app .st-entry.is-unusable .st-entry-check { cursor: not-allowed; opacity: 0.5; }
+/* The 3D field's camera bar: small, in the bottom corner, its less used choices behind one button. */
+.st-three-bar { top: auto; bottom: 8px; right: 8px; gap: 4px; }
+.st-three-seg { border-radius: 7px; }
+.st-three-seg button { height: 22px; padding: 0 8px; font-size: 11.5px; }
+.st-three-more { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 7px; border: 1px solid var(--mx-line); background: color-mix(in srgb, var(--mx-surface) 88%, transparent); color: var(--mx-muted); box-shadow: var(--mx-shadow-lift); backdrop-filter: blur(6px); }
+.st-three-more:hover, .st-three-more.is-on { color: var(--mx-ink); }
+.st-app.st-app.st-app .st-three-robot { height: 26px; font-size: 11.5px; border-radius: 7px; }
+/* Robot setup sits after the sources, small. */
+.st-field-bar .st-field-setup { order: 2; height: 26px; padding: 0 8px; font-size: 11.5px; }
