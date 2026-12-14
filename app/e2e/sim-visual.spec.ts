@@ -140,13 +140,24 @@ const report = (page: Page) => page.evaluate(() => (document.querySelector(".mx-
 /** Shows frame `i` and waits until the view has drawn it (its robot where the frame has it). */
 async function showFrame(page: Page, frames: Frame[], i: number) {
   await page.evaluate((i) => ((window as any).__visualFrame = i), i);
-  const [x, y] = frames[i].RobotPose;
-  await expect.poll(async () => {
-    const r = await report(page);
-    return !!r.robot && Math.hypot(r.robot.origin[0] - x, r.robot.origin[1] - y) < 0.005;
-  }, { timeout: 20_000 }).toBe(true);
-  const before = (await report(page)).frames;
-  await expect.poll(async () => (await report(page)).frames, { timeout: 10_000 }).toBeGreaterThan(before);
+  const f = frames[i];
+  const [x, y] = f.RobotPose;
+  // Drawn: the robot where the frame has it, and every one of its pieces.
+  const want: [string, V3[]][] = [
+    ["coral", poses(f.Coral).map((c) => c.p)],
+    ["algae", points(f.Algae)],
+    ["fuel", points([...f.Fuel, ...(f.Flying ?? [])])],
+  ];
+  await expect
+    .poll(
+      async () => {
+        const r = await report(page);
+        if (!r.robot || Math.hypot(r.robot.origin[0] - x, r.robot.origin[1] - y) > 0.005) return false;
+        return want.every(([kind, list]) => !r.pieces[kind] || (r.pieces[kind].length === list.length && list.every((p, k) => len(sub(r.pieces[kind][k].center, p)) < 0.005)));
+      },
+      { timeout: 20_000 },
+    )
+    .toBe(true);
   return report(page);
 }
 async function look(page: Page, eye: V3, at: V3) {
@@ -356,6 +367,17 @@ test("2025 REEFSCAPE: Pivotvator's live sim draws every coral and algae where it
   await look(page, [cx - 1.2, cy - 1.8, 1.8], [cx + 0.3, cy, 1.0]);
   await shot(page, "2025-carrying-coral");
 
+  // Scoring, as a sequence from one fixed camera: the coral leaves the end effector and goes onto the branch.
+  const onReef = (f: Frame) => poses(f.Coral).filter((c) => c.p[2] > 0.6 && Math.hypot(c.p[0] - 4.4893, c.p[1] - 4.0259) < 1.3 && !near(c.p, add(poses(f.RobotPose)[0].p, [0, 0, c.p[2]]), 0.9)).length;
+  const scoredAt = frames.findIndex((f) => onReef(f) > 0);
+  expect(scoredAt, "a coral gets onto the reef").toBeGreaterThan(0);
+  for (const [k, i] of [scoredAt - 6, scoredAt - 3, scoredAt, scoredAt + 3, scoredAt + 8].entries()) {
+    const at = Math.max(0, Math.min(frames.length - 1, i));
+    checkFrame(await showFrame(page, frames, at), frames[at], field, { coral: true, algae: true });
+    await look(page, [2.2, 2.9, 2.3], [3.72, 4.1, 1.45]);
+    await shot(page, `2025-scoring-${k + 1}`);
+  }
+
   // The end: four coral scored, each with its bore on a branch (L4 posts standing, L3 pipes at 35°).
   const last = frames.length - 1;
   r = await showFrame(page, frames, last);
@@ -403,6 +425,11 @@ test("2025 REEFSCAPE: Pivotvator's live sim draws every coral and algae where it
   await shot(page, "2025-apriltag-18-angle");
   await look(page, [-0.5, 4.03, 3.2], [6, 4.03, 0]);
   await shot(page, "2025-field-from-blue-wall");
+  // The blue coral stations (tags 12 and 13): chute, wall and floor where the field has them.
+  await look(page, [2.9, 1.9, 1.7], [0.6, 0.55, 0.7]);
+  await shot(page, "2025-coral-station-right");
+  await look(page, [2.9, 6.15, 1.7], [0.6, 7.5, 0.7]);
+  await shot(page, "2025-coral-station-left");
 });
 
 test("2026 REBUILT: the live sim draws every Fuel where the robot code's sim has it, the field's tags by their IDs", async ({ page }) => {
@@ -447,13 +474,13 @@ test("the robot close-up turns around the robot when dragged and zooms when scro
   const turned = await cameras();
   const flat = (v: V3) => Math.hypot(v[0] - robot[0], v[1] - robot[1]);
   expect(flat(turned.inset)).toBeCloseTo(flat(before.inset), 0);
-  expect(turned.main).toEqual(before.main);
+  expect(len(sub(turned.main, before.main)), "the field view did not move").toBeLessThan(1e-6);
   await shot(page, "inset-turned");
   // Scrolling over it zooms it in; the field view still stays.
   await page.mouse.move(box.x + box.width / 2, box.y + box.height * 0.4);
   await page.mouse.wheel(0, -400);
   await expect.poll(async () => len(sub((await cameras()).inset, robot))).toBeLessThan(len(sub(turned.inset, robot)) - 0.2);
-  expect((await cameras()).main).toEqual(before.main);
+  expect(len(sub((await cameras()).main, before.main)), "the field view did not move").toBeLessThan(1e-6);
   await shot(page, "inset-zoomed");
   // A preset puts it back.
   await inset.getByRole("button", { name: "3/4" }).click();
