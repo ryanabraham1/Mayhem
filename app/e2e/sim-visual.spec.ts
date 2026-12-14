@@ -509,6 +509,7 @@ test("the robot close-up orbits, pans and zooms by hand, resets on double-click,
   await page.reload();
   await page.getByRole("navigation", { name: "Suite tools" }).getByRole("button", { name: "Simulation" }).click();
   await page.getByRole("button", { name: "Start", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Field in 3D" })).toBeVisible();
   await expect(page.locator(".mx-live-3d-status")).toHaveCount(0, { timeout: 180_000 });
   await showFrame(page, frames, 0);
   await expect.poll(async () => len(sub((await cameras()).inset, kept.inset))).toBeLessThan(0.01);

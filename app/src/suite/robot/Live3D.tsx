@@ -71,6 +71,10 @@ export function clampInset(c: InsetCamera): InsetCamera {
   const d = look.length() || 1;
   look.multiplyScalar(Math.max(INSET_ZOOM.min, Math.min(INSET_ZOOM.max, d)) / d);
   eye.copy(target).add(look);
+  // Never inside the robot, wherever it was panned to: at least INSET_ZOOM.min from the robot's middle.
+  const centre = new THREE.Vector3(...INSET_TARGET);
+  const out = eye.clone().sub(centre);
+  if (out.length() < INSET_ZOOM.min) eye.copy(centre).add(out.lengthSq() ? out.setLength(INSET_ZOOM.min) : new THREE.Vector3(INSET_ZOOM.min, 0, 0));
   eye.z = Math.max(INSET_FLOOR, eye.z);
   return { ...c, eye: eye.toArray() as V3, target: target.toArray() as V3 };
 }

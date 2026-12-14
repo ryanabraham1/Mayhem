@@ -268,7 +268,7 @@ export async function fieldScene(field: Asset, season: Season): Promise<FieldSce
     print.position.copy(spot.position).addScaledVector(x, TAG_PRINT_LIFT);
     prints.push(print);
   });
-  model.add(...prints);
+  if (prints.length) model.add(...prints);
   for (const t of config.aprilTags ?? []) {
     const mesh = tagMesh(t.variant, t.id);
     mesh.position.set(...(t.position ?? [0, 0, 0]));
