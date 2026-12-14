@@ -54,8 +54,8 @@ for (const seed of SEEDS)
     const random = rng(seed);
     const steps: string[] = [];
     for (let i = 0; i < STEPS; i++) {
-      // Controls behind a modal remain visible but are inert until it closes.
-      const modal = page.locator("dialog:modal").last();
+      // Controls behind a modal (a <dialog> or an aria-modal overlay like the command palette) stay visible but are inert until it closes.
+      const modal = page.locator("dialog:modal, [role=dialog][aria-modal=true]").last();
       const surface = await modal.count() ? modal : page;
       const targets = await surface.locator("button:visible:enabled, [role=tab]:visible, input[type=checkbox]:visible:enabled, select:visible:enabled, input[type=text]:visible:enabled, input[type=number]:visible:enabled").all();
       const roll = random();
