@@ -54,7 +54,7 @@ test("adds a second log lined up by enabled time, and exports the merged data", 
   await expect(page.getByRole("treeitem", { name: "/Log1/Drive/Speed" })).toBeVisible();
 
   // Export: CSV (list) of just the added log's speed, downloaded in the browser build.
-  await page.getByRole("button", { name: "Export…" }).click();
+  await page.getByRole("button", { name: "Export log…" }).click();
   const dialog = page.getByRole("dialog", { name: "Export data" });
   await dialog.getByRole("radio", { name: "CSV (list)" }).check();
   await dialog.getByLabel("Prefixes").fill("Log1/Drive/Speed");
@@ -112,7 +112,8 @@ test("picks several signals, drags them together, shows their details, and resiz
   await mode.click({ modifiers: ["ControlOrMeta"] });
   await expect(speed).toHaveAttribute("aria-selected", "true");
   await expect(mode).toHaveAttribute("aria-selected", "true");
-  await page.getByRole("button", { name: "Table" }).first().click();
+  await page.getByRole("button", { name: "Add view" }).click();
+  await page.getByRole("menuitem", { name: "Table" }).click();
   const table = pane(page, "Table");
   await expect(table).toBeVisible();
   await speed.dragTo(table);
@@ -148,6 +149,8 @@ test("live: low bandwidth receives only fields in use, and tuning sends values t
     await expect(section).toContainText("Streaming from 127.0.0.1");
     await settings.click();
     await expect(section.getByLabel("Keep live data")).toHaveCount(0);
+    // Closed, the section names the settings that aren't the default.
+    await expect(section).toContainText("Settings: Fields in use · Keep 5 min");
     await settings.click();
     await expect(section.getByLabel("Keep live data")).toHaveValue("5");
 

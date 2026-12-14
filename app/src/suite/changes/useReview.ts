@@ -75,13 +75,22 @@ export function useReview() {
   const setRepo = (path: string) => {
     setRepoState(path);
     setImported(undefined);
-    if (path !== repo) {
-      // Another repo: its own default comparison.
-      chosen.current = false;
-      setBeforeState("HEAD");
-      setAfterState(WORKTREE);
-    }
   };
+  // Another repo (chosen here, or the open project switched): its own default comparison, and
+  // nothing of the last one's left on screen.
+  const [shownRepo, setShownRepo] = useState(repo);
+  if (shownRepo !== repo) {
+    setShownRepo(repo);
+    chosen.current = false;
+    setBeforeState("HEAD");
+    setAfterState(WORKTREE);
+    setInfo(undefined);
+    setSnapshots(undefined);
+    setImported(undefined);
+    setError(undefined);
+  }
+  const repoRef = useRef(repo);
+  repoRef.current = repo;
 
   const load = useCallback(async () => {
     if (!desktop || !repo) return;
@@ -93,9 +102,11 @@ export function useReview() {
         invoke<Snapshot>("review_snapshot", { repo, rev: before }),
         invoke<Snapshot>("review_snapshot", { repo, rev: after }),
       ]);
+      if (repoRef.current !== repo) return;
       setInfo(repoInfo);
       setSnapshots({ before: b, after: a });
     } catch (e) {
+      if (repoRef.current !== repo) return;
       setError(String(e));
       setSnapshots(undefined);
     } finally {

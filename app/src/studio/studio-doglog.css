@@ -4,7 +4,7 @@
 .st-toast > span { flex: 1; min-width: 0; }
 
 /* Values at the cursor in the signal list. */
-.st-entry-value { margin-left: auto; flex: none; max-width: 48%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mx-mono); font-size: 11px; color: var(--mx-muted); font-variant-numeric: tabular-nums; }
+.st-entry-value { margin-left: auto; flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mx-mono); font-size: 11px; color: var(--mx-muted); font-variant-numeric: tabular-nums; }
 .st-entry-value + .st-entry-type { margin-left: 6px; }
 .st-entry-value.is-true { color: var(--mx-good); }
 .st-entry-value.is-false { color: var(--mx-faint); }
@@ -13,7 +13,15 @@
 .st-entry-computed { flex: none; color: var(--mx-accent); }
 .st-entry-problem { flex: none; color: var(--mx-bad); }
 .st-entry.has-problem .st-entry-name { color: var(--mx-muted); text-decoration: underline wavy var(--mx-bad); text-decoration-thickness: 1px; text-underline-offset: 3px; }
-.st-entries-foot { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-top: 1px solid var(--mx-line); flex: none; }
+.st-entries-foot p { margin: 0 0 8px; }
+.st-entries-actions { display: flex; align-items: center; gap: 6px; }
+.st-entries-actions .st-lib-note { white-space: nowrap; }
+/* A value with its unit says what kind of signal it is, so the type makes room (a struct's fields don't say). */
+.st-entry:has(.st-entry-value:not(.is-struct)) .st-entry-type { display: none; }
+.st-entry:has(.st-entry-value) .st-entry-name { min-width: 30%; }
+.st-entry-value.is-struct { flex: 0 1 auto; min-width: 0; }
+/* The row's Add button takes the value's place while the row is focused. */
+.st-entry:has(.st-entry-add) .st-entry-value { display: none; }
 .st-tip-problem { color: var(--mx-bad); }
 .st-tip-formula { font-family: var(--mx-mono); font-size: 11px; white-space: pre-wrap; word-break: break-word; }
 

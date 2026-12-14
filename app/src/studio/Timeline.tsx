@@ -1,10 +1,13 @@
-import { useEffect, useMemo, useRef } from "react";
-import { Bookmark, ChevronsLeft, ChevronsRight, Lock, Maximize, Pause, Play, Power, Repeat, ZoomIn } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Bookmark, ChevronDown, ChevronsLeft, ChevronsRight, Lock, Pause, Play, Repeat, ZoomIn } from "lucide-react";
+import { openMenuAt } from "./Menu";
+import { formatLogTime } from "./prefs";
 import { useStudio } from "./store";
 import { matchPeriods } from "./core/match.ts";
 import { formatTime, useCanvas } from "./views/canvas";
 import { TimeReadout } from "./TimeReadout";
 import { TimelineAlerts } from "./TimelineAlerts";
+import { MOD } from "./shortcuts";
 
 const SPEEDS = [0.25, 0.5, 1, 2, 4, 8];
 
@@ -29,32 +32,46 @@ export function Timeline() {
       if (!s.log) return;
       const { start, end } = s.log;
       const span = Math.max(0.001, end - start);
+      // A 12 px strip of the robot's state in the middle of the 26 px track; the cursor is the only thing that
+      // marks where playback is, so the strip never reads as progress.
+      // Times map across the full width, as the pointer does; only the cursor is kept inside the edges.
+      const pad = 1;
       const x = (t: number) => ((t - start) / span) * w;
+      const top = Math.round(h / 2 - 6),
+        sh = 12;
       ctx.fillStyle = theme.canvas;
+      ctx.strokeStyle = theme.grid;
+      ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.roundRect(0, 4, w, h - 8, 5);
+      ctx.roundRect(pad + 0.5, top + 0.5, w - pad * 2 - 1, sh - 1, 4);
       ctx.fill();
+      ctx.stroke();
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(pad, top, w - pad * 2, sh, 4);
+      ctx.clip();
       for (const p of periods) {
-        ctx.fillStyle = p.mode === "auto" ? theme.green : p.mode === "test" ? theme.amber : theme.accent;
-        ctx.globalAlpha = 0.28;
-        ctx.fillRect(x(p.start), 4, Math.max(1, x(p.end) - x(p.start)), h - 8);
-        ctx.globalAlpha = 1;
+        ctx.fillStyle = p.mode === "test" ? theme.amber : theme.green;
+        ctx.globalAlpha = p.mode === "auto" ? 0.75 : 0.45;
+        ctx.fillRect(x(p.start), top, Math.max(1, x(p.end) - x(p.start)), sh);
       }
-      const [r0, r1] = s.range;
-      if (r1 - r0 < span * 0.98) {
-        ctx.strokeStyle = theme.accent;
-        ctx.lineWidth = 1.5;
-        ctx.fillStyle = theme.accent;
-        ctx.globalAlpha = 0.12;
-        ctx.fillRect(x(r0), 4, Math.max(2, x(r1) - x(r0)), h - 8);
-        ctx.globalAlpha = 0.9;
-        ctx.strokeRect(x(r0) + 0.75, 4.75, Math.max(2, x(r1) - x(r0)) - 1.5, h - 9.5);
-        ctx.globalAlpha = 1;
-      }
+      ctx.globalAlpha = 1;
       if (s.selection) {
         ctx.fillStyle = theme.accent;
-        ctx.globalAlpha = 0.3;
-        ctx.fillRect(x(s.selection[0]), 4, Math.max(1, x(s.selection[1]) - x(s.selection[0])), h - 8);
+        ctx.globalAlpha = 0.35;
+        ctx.fillRect(x(s.selection[0]), top, Math.max(1, x(s.selection[1]) - x(s.selection[0])), sh);
+        ctx.globalAlpha = 1;
+      }
+      ctx.restore();
+      const [r0, r1] = s.range;
+      if (r1 - r0 < span * 0.98) {
+        // The range the graphs show: brackets around the strip.
+        ctx.strokeStyle = theme.accentInk;
+        ctx.lineWidth = 1.5;
+        ctx.globalAlpha = 0.8;
+        ctx.beginPath();
+        ctx.roundRect(x(r0), top - 3.25, Math.max(3, x(r1) - x(r0)), sh + 6.5, 4);
+        ctx.stroke();
         ctx.globalAlpha = 1;
       }
       for (const b of s.bookmarks) {
@@ -64,10 +81,19 @@ export function Timeline() {
         ctx.lineTo(x(b.t) + 4, 0);
         ctx.lineTo(x(b.t), 6);
         ctx.fill();
-        ctx.fillRect(x(b.t) - 0.5, 4, 1, h - 8);
+        ctx.fillRect(x(b.t) - 0.5, top, 1, sh);
       }
-      ctx.fillStyle = theme.text;
-      ctx.fillRect(Math.round(x(s.time)) - 1, 1, 2, h - 2);
+      // The cursor: 3 × 22 px in the accent, with a 1 px halo so it shows over any color.
+      const cx = Math.round(Math.min(w - 4, Math.max(1, x(s.time) - 1.5)));
+      const cy = Math.round(h / 2 - 11);
+      ctx.fillStyle = theme.panel;
+      ctx.beginPath();
+      ctx.roundRect(cx - 1, cy - 1, 5, 24, 2.5);
+      ctx.fill();
+      ctx.fillStyle = theme.accentInk;
+      ctx.beginPath();
+      ctx.roundRect(cx, cy, 3, 22, 1.5);
+      ctx.fill();
     },
     (s) => [s.log, s.time, s.range, s.selection, s.bookmarks],
     [periods],
@@ -75,7 +101,13 @@ export function Timeline() {
   const timeAt = (clientX: number) => {
     const s = useStudio.getState();
     const r = ref.current!.getBoundingClientRect();
-    return s.log ? s.log.start + ((clientX - r.left) / r.width) * (s.log.end - s.log.start) : 0;
+    return s.log ? s.log.start + Math.min(1, Math.max(0, (clientX - r.left) / Math.max(1, r.width))) * (s.log.end - s.log.start) : 0;
+  };
+  // Hovering (or focusing) the track says which time that is and what the robot was doing.
+  const [peek, setPeek] = useState<{ x: number; t: number } | null>(null);
+  const stateAt = (t: number) => {
+    const p = periods.find((q) => t >= q.start && t <= q.end);
+    return p ? `${p.mode === "auto" ? "Auto" : p.mode === "test" ? "Test" : "Teleop"} enabled` : "Disabled";
   };
   const s = useStudio.getState;
   const zoomed = () => {
@@ -112,16 +144,16 @@ export function Timeline() {
   return (
     <footer className="st-timeline" aria-label="Timeline">
       <div className="st-transport">
-        <button className="st-icon-btn" aria-label="Back 5 seconds" title="Back 5 s (Shift+←)" disabled={!log} onClick={() => s().seek(s().time - 5)}>
+        <button className="st-icon-btn" aria-label="Back 5 seconds" data-tip="Back 5 s (Shift+←)" disabled={!log} onClick={() => s().seek(s().time - 5)}>
           <ChevronsLeft size={15} />
         </button>
         <button className="st-play" aria-label={playing ? "Pause" : "Play"} title={`${playing ? "Pause" : "Play"} (Space)`} disabled={!log} onClick={() => s().setPlaying(!playing)}>
           {playing ? <Pause size={15} /> : <Play size={15} />}
         </button>
-        <button className="st-icon-btn" aria-label="Forward 5 seconds" title="Forward 5 s (Shift+→)" disabled={!log} onClick={() => s().seek(s().time + 5)}>
+        <button className="st-icon-btn" aria-label="Forward 5 seconds" data-tip="Forward 5 s (Shift+→)" disabled={!log} onClick={() => s().seek(s().time + 5)}>
           <ChevronsRight size={15} />
         </button>
-        <select className="st-speed" aria-label="Playback speed" value={speed} onChange={(e) => s().setSpeed(Number(e.target.value))}>
+        <select className="st-speed" aria-label="Playback speed" title="Playback speed ([ and ])" value={speed} onChange={(e) => s().setSpeed(Number(e.target.value))}>
           {SPEEDS.map((v) => (
             <option key={v} value={v}>
               {v}×
@@ -135,7 +167,12 @@ export function Timeline() {
         </button>
       )}
       <TimeReadout time={time} log={log} />
-      <div className="st-track">
+      <div className="st-track" onPointerLeave={() => setPeek(null)}>
+        {peek && log && (
+          <span className="st-track-tip" role="tooltip" style={{ left: peek.x }}>
+            {formatLogTime(peek.t, log, 2)} · {stateAt(peek.t)}
+          </span>
+        )}
         <canvas
           ref={ref}
           className="st-canvas"
@@ -154,9 +191,17 @@ export function Timeline() {
               s().seek(t);
             }
           }}
+          tabIndex={log ? 0 : -1}
+          onFocus={(e) => {
+            if (!log || !e.currentTarget.matches(":focus-visible")) return;
+            const r = e.currentTarget.getBoundingClientRect();
+            setPeek({ x: ((s().time - log.start) / Math.max(0.001, log.duration)) * r.width, t: s().time });
+          }}
+          onBlur={() => setPeek(null)}
           onPointerMove={(e) => {
             const d = drag.current;
             const t = timeAt(e.clientX);
+            if (log) setPeek({ x: e.clientX - e.currentTarget.getBoundingClientRect().left, t });
             if (!d) {
               (e.target as HTMLElement).style.cursor = zoomed() && inRange(t) ? "grab" : "";
               return;
@@ -192,30 +237,41 @@ export function Timeline() {
         <TimelineAlerts />
       </div>
       <div className="st-transport">
-        <button className="st-icon-btn" aria-label="Bookmark this moment" title="Bookmark (B)" disabled={!log} onClick={() => s().addBookmark(s().time)}>
+        <button className="st-icon-btn" aria-label="Bookmark this moment" data-tip="Bookmark (B)" disabled={!log} onClick={() => s().addBookmark(s().time)}>
           <Bookmark size={14} />
         </button>
-        <button className={`st-icon-btn ${loop ? "is-on" : ""}`} aria-label="Loop playback" aria-pressed={loop} title={`Loop playback ${hasSelection ? "in the selection" : "in the visible range"} (R)`} disabled={!log} onClick={() => s().setLoop(!loop)}>
+        <button className={`st-icon-btn ${loop ? "is-on" : ""}`} aria-label="Loop playback" aria-pressed={loop} data-tip={`Loop ${hasSelection ? "the selection" : "the visible range"} (R)`} disabled={!log} onClick={() => s().setLoop(!loop)}>
           <Repeat size={14} />
         </button>
-        <button className="st-icon-btn" aria-label="Zoom to the selection" title="Zoom to the selection (Z, or double-click it)" disabled={!log || !hasSelection} onClick={() => s().zoomSelection()}>
-          <ZoomIn size={14} />
-        </button>
-        <button className="st-icon-btn" aria-label="Zoom to enabled" title="Zoom to when the robot was enabled (Ctrl+\)" disabled={!log || !periods.length} onClick={() => s().zoomEnabled()}>
-          <Power size={14} />
+        <button
+          className="st-tool-btn st-zoom-btn"
+          aria-haspopup="menu"
+          disabled={!log}
+          title="Zoom the graphs to part of the log"
+          onClick={(e) =>
+            openMenuAt(
+              e.currentTarget,
+              [
+                { heading: "Zoom to" },
+                { label: "Selection", hint: "Z", disabled: !hasSelection, title: "Zoom to the selection (Z, or double-click it). Shift-drag the timeline to select.", run: () => s().zoomSelection() },
+                { label: "Robot enabled", hint: `${MOD}+\\`, disabled: !periods.length, title: "Zoom to when the robot was enabled", run: () => s().zoomEnabled() },
+                { label: "Whole log", disabled: !zoomed(), title: "Zoom out to the whole log (double-click a graph)", run: () => s().zoomAll() },
+              ],
+              "right",
+            )
+          }
+        >
+          <ZoomIn size={14} aria-hidden /> Zoom <ChevronDown size={13} aria-hidden />
         </button>
         <button
           className={`st-icon-btn ${rangeLocked ? "is-on" : ""}`}
           aria-label="Lock the graphs' time range"
           aria-pressed={rangeLocked}
-          title={rangeLocked ? "The graphs' time range is locked: seeking and playback don't move it. Click to unlock." : "Lock the graphs' time range (seeking outside it, or playing past it, no longer moves it)"}
+          data-tip={rangeLocked ? "The graphs' time range is locked: seeking and playback don't move it. Click to unlock." : "Lock the graphs' time range (seeking outside it, or playing past it, no longer moves it)"}
           disabled={!log}
           onClick={() => s().setRangeLocked(!rangeLocked)}
         >
           <Lock size={14} />
-        </button>
-        <button className="st-icon-btn" aria-label="Show the whole log" title="Zoom to the whole log (double-click a graph)" disabled={!log} onClick={() => s().zoomAll()}>
-          <Maximize size={14} />
         </button>
       </div>
     </footer>

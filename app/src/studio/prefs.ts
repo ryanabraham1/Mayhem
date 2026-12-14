@@ -14,14 +14,14 @@ export interface StudioPrefs {
   liveMode: LiveMode;
   /** Minutes of live data kept; null keeps everything (up to the 1 GB recording limit). */
   discardMinutes: number | null;
-  /** Signal sidebar width, px. */
-  sidebarWidth: number;
+  /** Signal sidebar width, px, once the person has set one; null fits the window (256 px, 232 on a laptop). */
+  sidebarWidth: number | null;
   /** Where live data comes from: NetworkTables, or the robot's Phoenix Diagnostics server. */
   liveSource: "nt" | "phoenix";
 }
 
 const KEY = "mayhem.studio.prefs.v1";
-export const DEFAULT_PREFS: StudioPrefs = { timestamps: "zero", liveMode: "logging", discardMinutes: 20, sidebarWidth: 280, liveSource: "nt" };
+export const DEFAULT_PREFS: StudioPrefs = { timestamps: "zero", liveMode: "logging", discardMinutes: 20, sidebarWidth: null, liveSource: "nt" };
 export const DISCARD_CHOICES: (number | null)[] = [1, 5, 10, 20, 30, 60, null];
 
 function load(): StudioPrefs {

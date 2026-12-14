@@ -156,23 +156,16 @@ export function model(path: string) {
   return models.get(path)!;
 }
 
-/** The robot code folder the suite works on (robotRepo.ts), whose committed robot model comes first. */
-const robotRepo = () => {
-  try {
-    return localStorage.getItem("mayhem.review.repo") || null;
-  } catch {
-    return null;
-  }
-};
-let assetList: Promise<Asset[]> | undefined;
+const assetLists = new Map<string, Promise<Asset[]>>();
 /**
- * Every field and robot asset: on the desktop, this computer's (the robot repo's, AdvantageScope's folders
- * and Mayhem's downloads) first, then the app's own fields it has no copy of; on the web, the app's own.
+ * Every field and robot asset: on the desktop, this computer's (the robot repo's, `repo`, then
+ * AdvantageScope's folders and Mayhem's downloads) first, then the app's own fields it has no copy
+ * of; on the web, the app's own. Kept per robot repo, so another project's robot code is asked again.
  */
-export const assets = () => {
-  if (!assetList) {
+export const assets = (repo = "") => {
+  if (!assetLists.has(repo)) {
     const local = desktop
-      ? invoke<Asset[]>("ascope_assets", { repo: robotRepo() }).then((list) =>
+      ? invoke<Asset[]>("ascope_assets", { repo: repo || null }).then((list) =>
           // Older desktop builds don't say which are the team's own: AdvantageScope keeps those in userAssets.
           list.map((a) => ({ ...a, user: Boolean(a.team) || (a.user ?? /userAssets/.test(a.dir)) })),
         )
@@ -180,14 +173,14 @@ export const assets = () => {
     const loading: Promise<Asset[]> = Promise.allSettled([local, bundledAssets()]).then(([mine, ours]) => {
       if (mine.status === "rejected" && ours.status === "rejected") throw mine.reason;
       // A list missing a part is not kept: the next 3D view asks again.
-      if ((mine.status === "rejected" || ours.status === "rejected") && assetList === loading) assetList = undefined;
+      if ((mine.status === "rejected" || ours.status === "rejected") && assetLists.get(repo) === loading) assetLists.delete(repo);
       const have = mine.status === "fulfilled" ? mine.value : [];
       return [...have, ...(ours.status === "fulfilled" ? ours.value.filter((b) => !have.some((a) => a.name === b.name)) : [])];
     });
-    loading.catch(() => assetList === loading && (assetList = undefined));
-    assetList = loading;
+    loading.catch(() => assetLists.get(repo) === loading && assetLists.delete(repo));
+    assetLists.set(repo, loading);
   }
-  return assetList;
+  return assetLists.get(repo)!;
 };
 
 let downloadList: Promise<Downloadable[]> | undefined;
@@ -224,7 +217,7 @@ export function downloadAsset(name: string) {
     emit({ name, received: 0 });
     const run = invoke<Asset>("ascope_download", { name }).then(
       (asset) => {
-        assetList = undefined;
+        assetLists.clear();
         downloading.delete(name);
         emit({ name, done: true });
         return asset;
@@ -276,8 +269,12 @@ export const fieldFor = (list: Asset[], season: Season) =>
   list.find((a) => a.kind === "field" && season.advantageScopeField.test(a.name)) ?? list.find((a) => a.kind === "field" && !/FTC/.test(a.name));
 /** Only the season's own field. */
 export const seasonField = (list: Asset[], season: Season) => list.find((a) => a.kind === "field" && season.advantageScopeField.test(a.name));
-/** The team's robot (AdvantageScope userAssets), else any robot model. */
-export const robotFor = (list: Asset[]) => list.find((a) => a.kind === "robot" && a.user) ?? list.find((a) => a.kind === "robot");
+/**
+ * The open project's robot model: the one its robot code (`repo`) commits. Only with no robot code
+ * does one in AdvantageScope's userAssets stand in: that is whichever robot someone put there.
+ */
+export const projectRobot = (list: Asset[], repo: string) =>
+  list.find((a) => a.kind === "robot" && a.team) ?? (repo ? undefined : list.find((a) => a.kind === "robot" && a.user));
 
 /** Field size in metres (length along x, width along y) from its config, else the season's. */
 export function fieldSize(config: AssetConfig, season: Season) {

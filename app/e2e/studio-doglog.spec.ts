@@ -182,7 +182,8 @@ test("dashboards: undo and redo per dashboard, deleting says so and can be undon
   await expect(page.getByRole("tab", { name: /Shooter/ })).toBeVisible();
 
   // A locked dashboard doesn't change: undo says so and offers to unlock.
-  await page.getByRole("button", { name: "Add line graph" }).click();
+  await page.getByRole("button", { name: "Add view" }).click();
+  await page.getByRole("menu").getByRole("menuitem", { name: "Line graph" }).click();
   await page.getByRole("button", { name: "Shooter options" }).click();
   await page.getByRole("menuitem", { name: "Lock" }).click();
   await keys(page, "Control+z");

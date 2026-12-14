@@ -46,6 +46,10 @@ export function useLiveSim(repo: string, driving = true) {
 
   const session = useRef<string>(undefined);
   const run = useRef(0);
+  const statusRef = useRef(status);
+  statusRef.current = status;
+  /** How the program was last started, to start it again on another robot's code. */
+  const lastOptions = useRef<LiveOptions>(undefined);
   const keys = useRef(new Set<string>());
   const queue = useRef<{ label: string; steps: ProbeStep[] }[]>([]);
   const latest = useRef<LiveState>(undefined);
@@ -149,14 +153,18 @@ export function useLiveSim(repo: string, driving = true) {
     }
   };
 
-  /** Builds the robot code on this computer with the probe and starts it, disabled, on the field. */
-  const start = async (options: LiveOptions) => {
-    if (!repo || (status !== "idle" && status !== "error")) return;
+  /**
+   * Builds the robot code on this computer with the probe and starts it, disabled, on the field.
+   * `why` is noted first (a restart on another robot's code says so).
+   */
+  const start = async (options: LiveOptions, why?: string) => {
+    if (!repo || (!why && status !== "idle" && status !== "error")) return;
     const token = ++run.current;
+    lastOptions.current = options;
     setError(undefined);
     setLog(undefined);
     setTrail([]);
-    setEvents([]);
+    setEvents(why ? [{ time: 0, text: why, tone: "warn" }] : []);
     setHeld([]);
     setPaused(false);
     setSpeed(1);
@@ -204,15 +212,49 @@ export function useLiveSim(repo: string, driving = true) {
     setStatus("idle");
   }, []);
 
-  // Leaving the page ends the program.
+  // Leaving the page ends the program (and a build or start in progress). Coming back shows it
+  // stopped, ready to start again, instead of a program that no longer runs.
   useEffect(
     () => () => {
       const id = session.current;
+      const busy = statusRef.current === "building" || statusRef.current === "starting" || statusRef.current === "running";
       run.current++;
+      session.current = undefined;
       if (id) void invoke("sim_session_stop", { id });
+      if (busy) setStatus("idle");
     },
     [],
   );
+
+  // Another robot's code (the open project switched): the program running is the last robot's, so
+  // it ends, and starts again on this one when it was running.
+  const startRef = useRef(start);
+  startRef.current = start;
+  const ranFor = useRef(repo);
+  /** Start again once the new robot's code is known (a switch passes through "none" while it's looked up). */
+  const resume = useRef<LiveOptions>(undefined);
+  useEffect(() => {
+    if (ranFor.current === repo) return;
+    ranFor.current = repo;
+    const id = session.current;
+    if (lastOptions.current && (statusRef.current === "building" || statusRef.current === "starting" || statusRef.current === "running")) resume.current = lastOptions.current;
+    run.current++;
+    session.current = undefined;
+    if (id) void invoke("sim_session_stop", { id });
+    latest.current = undefined;
+    queue.current = [];
+    setState(undefined);
+    setTrail([]);
+    setHeld([]);
+    setDevices(undefined);
+    scene.current = liveScene(undefined);
+    setStatus("idle");
+    setEvents([]);
+    const again = resume.current;
+    if (!again || !repo) return;
+    resume.current = undefined;
+    void startRef.current(again, `Restarted on ${repo.replace(/[\\/]+$/, "").split(/[\\/]/).pop()}: the open project's robot code.`);
+  }, [repo]);
 
   /** Runs step lines (scenarios.ts) at the next tick, in order. Throws on a line it can't read. */
   const steps = (lines: string[], label = lines.join(", ")) => {

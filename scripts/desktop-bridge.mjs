@@ -272,7 +272,6 @@ function localLogs(directory) {
 /** `handle(cmd, args)` for one bridge. `state` from bridgeState(); see it for the fakes. */
 export function createBridge(state) {
   const repo = state.repo;
-  const git = (...args) => execFileSync("git", ["-C", repo, ...args], { stdio: "pipe" }).toString().trim();
   const library = join(state.dataDir, "recordings");
   const incoming = join(state.dataDir, "logs");
   const ascopeCache = join(state.dataDir, "advantagescope-assets");
@@ -292,6 +291,10 @@ export function createBridge(state) {
     return { kind: name.startsWith("Robot_") ? "robot" : "field", name, dir, user, config: readFileSync(join(dir, "config.json"), "utf8"), models: readdirSync(dir).filter((f) => /^model.*\.glb$/.test(f)).sort(), team };
   };
   return async function handle(cmd, args = {}) {
+    // The robot repo a command names (review_*, the sim), as the real app does: the open project's,
+    // which is not always the one the bridge started with.
+    const repo = typeof args.repo === "string" && args.repo ? args.repo : state.repo;
+    const git = (...a) => execFileSync("git", ["-C", repo, ...a], { stdio: "pipe" }).toString().trim();
     // Tauri plugins.
     if (cmd.startsWith("plugin:event|")) return 1;
     if (cmd === "plugin:dialog|open") return state.picks.shift() ?? repo;
@@ -449,12 +452,12 @@ export function createBridge(state) {
     // wrapper gets scripts/fake-sim.mjs instead, which plays the steps on a toy shooter.
     if (cmd === "review_sim_prepare") {
       if (existsSync(join(repo, "gradlew"))) return (await nodeRunner(repo)).prepare(args.rev);
-      const dir = join(state.dataDir, "fake-sim", String(args.rev).replace(/[^\w.-]/g, "_"));
+      const dir = join(state.dataDir, "fake-sim", basename(repo), String(args.rev).replace(/[^\w.-]/g, "_"));
       mkdirSync(dir, { recursive: true });
       return { dir, cached: false };
     }
     if (cmd === "review_sim_run") {
-      if (existsSync(join(repo, "gradlew"))) return (await nodeRunner(repo)).run(args.dir, args.id, args.scenario);
+      if (!String(args.dir).startsWith(join(state.dataDir, "fake-sim"))) return (await nodeRunner(repo)).run(args.dir, args.id, args.scenario);
       const { fakeRun } = await import("./fake-sim.mjs");
       const out = join(args.dir, args.id);
       mkdirSync(out, { recursive: true });
@@ -464,7 +467,7 @@ export function createBridge(state) {
     }
     // Live sim (review_sim.rs sim_session_*): the same probe session the CLI drives, on a real build.
     if (cmd === "sim_session_start") {
-      if (!existsSync(join(repo, "gradlew"))) throw new Error("The test app's toy robot (no Gradle build) has no live sim: open a real robot repo to drive one.");
+      if (String(args.dir).startsWith(join(state.dataDir, "fake-sim"))) throw new Error("The test app's toy robot (no Gradle build) has no live sim: open a real robot repo to drive one.");
       const session = await (await import("./review-sim.mjs")).openSession(args.dir, { alliance: args.alliance, field: args.field });
       (state.sessions ??= new Map()).set(session.id, session);
       return { id: session.id, folder: session.dir, state: JSON.stringify(session.first) };
