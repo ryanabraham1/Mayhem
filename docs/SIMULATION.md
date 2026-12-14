@@ -186,6 +186,12 @@ game.towerLevels = [&](bool red) { return std::vector<int>{red ? 0 : climber.Lev
 See the header comment for the per-step call order. Coral counts once it has slid down a branch
 pipe and come to rest; algae counts held up by the net or entering the processor.
 
+The coral stations' chutes (`Chutes(red)`) open along the station's face, 30 cm in from each end,
+and their floors slope into the station at 55 deg. `NearChute(p, within, red)` finds the opening
+nearest a robot's intake, and `DropFromChute(chute, red, at)` drops the human player's coral in
+line with it: it slides down the floor and off the lip, under gravity. The angle, the inset and the
+lip are estimates, not taken from the field drawings.
+
 Both games give `MechanismSolids()` for a robot's arm (next section). REEFSCAPE's options for it
 are in `reefscape2025::mechanism`: `kOpenChannel` (the part of an end effector where an L4 post may
 pass), `HeldCoral(a, b)` (the reef meets it by its bore over the L4 posts; it passes the coral

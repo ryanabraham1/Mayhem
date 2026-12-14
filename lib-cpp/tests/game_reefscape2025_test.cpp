@@ -11,6 +11,7 @@ using sim::Vec3;
 namespace {
 
 constexpr double kDt = 0.001;
+constexpr double kChute = station::kChuteHeight;
 
 /** One second of the game with nothing else on the field (coral first, then algae). */
 void Run(Game& game, double seconds) {
@@ -150,6 +151,48 @@ void HumanPlayer() {
   drops += game.StationReady(kDt, true, true, 0.35) ? 1 : 0;
   for (int k = 0; k < 20; ++k) drops += game.StationReady(kDt, true, true, 0.35);
   SIM_CHECK(drops == 2, "a second visit, a second coral: %d", drops);
+  // The opening runs along the face: a robot waiting 0.5 m along it from the middle is at it.
+  const auto chutes = Chutes(false);
+  const double mx = (chutes[1].a.x + chutes[1].b.x) / 2, my = (chutes[1].a.y + chutes[1].b.y) / 2;
+  const double ux = chutes[1].b.x - chutes[1].a.x, uy = chutes[1].b.y - chutes[1].a.y, ul = std::hypot(ux, uy);
+  SIM_CHECK(game.NearChute({mx + 0.5 * ux / ul, my + 0.5 * uy / ul, kChute}, 0.3, false) == 1,
+            "along the right chute's opening");
+}
+
+/**
+ * Nobody there: the coral slides down the chute, end first, out over the lip and onto the carpet in
+ * front of the station, in line with where it was dropped (each station, both alliances).
+ */
+void ChuteDrop() {
+  for (bool red : {false, true}) {
+    for (int k = 0; k < 2; ++k) {
+      Score score;
+      Game game(true, {}, score);
+      game.PlaceFieldPieces();
+      const auto chute = Chutes(red)[static_cast<std::size_t>(k)];
+      const double t = 0.3;  // along the opening
+      const Vec3 at{chute.a.x + t * (chute.b.x - chute.a.x), chute.a.y + t * (chute.b.y - chute.a.y),
+                    chute.a.z + 0.1};
+      const std::size_t before = game.Coral().Pieces().size();
+      const int piece = game.DropFromChute(k, red, at);
+      SIM_CHECK(game.Coral().Pieces().size() == before + 1, "one coral");
+      // Over the lip and falling within 0.4 s (it starts a coral length up the chute at 1.2 m/s).
+      Run(game, 0.4);
+      const auto& early = game.Coral().Pieces()[static_cast<std::size_t>(piece)];
+      const double past = (early.position[0] - at[0]) * chute.out[0] + (early.position[1] - at[1]) * chute.out[1];
+      SIM_CHECK(past > 0 && early.position[2] < kChute, "%s %d: out of the chute: %.3f m past the lip, z %.3f",
+                red ? "red" : "blue", k, past, early.position[2]);
+      Run(game, 1.6);
+      const auto& p = game.Coral().Pieces()[static_cast<std::size_t>(piece)];
+      // On the carpet (lying, or standing on an end), in front of the face, near the drop.
+      SIM_CHECK(p.position[2] < coral::kLengthM / 2 + 0.02, "%s %d: on the carpet, z %.3f", red ? "red" : "blue", k,
+                p.position[2]);
+      const double out = (p.position[0] - at[0]) * chute.out[0] + (p.position[1] - at[1]) * chute.out[1];
+      SIM_CHECK(out > 0.0 && out < 1.0, "%s %d: in front of the station: %.3f m out", red ? "red" : "blue", k, out);
+      const double along = std::hypot(p.position[0] - at[0] - out * chute.out[0], p.position[1] - at[1] - out * chute.out[1]);
+      SIM_CHECK(along < 0.15, "%s %d: in line with the drop: %.3f m off", red ? "red" : "blue", k, along);
+    }
+  }
 }
 
 }  // namespace
@@ -162,5 +205,6 @@ int main() {
   AlgaeInTheProcessor();
   Leave();
   HumanPlayer();
+  ChuteDrop();
   return SimResult("game_reefscape2025");
 }
