@@ -178,6 +178,8 @@ export const BUILTIN_SCHEMAS: Record<string, string> = {
   Transform2d: "Translation2d translation;Rotation2d rotation",
   Twist2d: "double dx;double dy;double dtheta",
   ChassisSpeeds: "double vx;double vy;double omega",
+  ChassisVelocities: "double vx;double vy;double omega",
+  SwerveModuleVelocity: "double velocity;Rotation2d angle",
   SwerveModuleState: "double speed;Rotation2d angle",
   SwerveModulePosition: "double distance;Rotation2d angle",
   Translation3d: "double x;double y;double z",

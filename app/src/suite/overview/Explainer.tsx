@@ -61,7 +61,9 @@ export function Explainer() {
 
   // Live state of this part's machines, from the robot when connected.
   const topics = useMemo(() => part?.machines.flatMap((m) => [`/Mayhem/States/${m.id}/state`, ...(m.stateChannel ? [`/AdvantageKit${m.stateChannel}`] : [])]) ?? [], [part]);
-  useEffect(() => robot.live.setTopics(topics), [topics, robot.live]);
+  useEffect(() => {
+    robot.live.setTopics(topics);
+  }, [topics, robot.live]);
   const liveTopics = useLive((l) => Object.fromEntries(topics.map((t) => [t, l.topics[t]])));
   const live = (id: string, channel?: string) => {
     const t = liveTopics[`/Mayhem/States/${id}/state`] ?? (channel ? liveTopics[`/AdvantageKit${channel}`] : undefined);

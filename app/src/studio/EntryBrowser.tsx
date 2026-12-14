@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight, Folder, Search, X } from "lucide-react";
+import { ChevronRight, Copy, Folder, Search, SlidersHorizontal, X } from "lucide-react";
 import type { LogData } from "./core/source.ts";
 import { PANE_LABEL, type PaneKind } from "./core/layout.ts";
 import { useStudio } from "./store";
 import { addSignalSmart } from "./actions";
 import { openMenu } from "./Menu";
+import { usePrefs } from "./prefs";
+import { setSidebarWanted } from "./liveControl";
+import { EntryTipBody, latestValue, ResizeHandle, sendTuned, setDragCount, SIGNALS_MIME, TuneBool, TuneInput, tunable, tunedText, tuner, useCanTune, useHoverCard, useTuning } from "./EntryExtras";
 
 export const SIGNAL_MIME = "application/x-mayhem-signal";
 
@@ -66,6 +69,15 @@ export function EntryBrowser() {
   const [scrollTop, setScrollTop] = useState(0);
   const [height, setHeight] = useState(400);
   const list = useRef<HTMLDivElement>(null);
+  const width = usePrefs((p) => p.sidebarWidth);
+  // Several signals can be picked (Ctrl/⌘-click, Shift-click) and dragged or added together.
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const anchor = useRef<number>(-1);
+  const hover = useHoverCard();
+  const canTune = useCanTune();
+  const tuning = useTuning();
+  const tuningOn = canTune && tuning.on;
+  const tuned = tuningOn ? (tuner()?.tuned() ?? new Map()) : new Map();
   const tree = useMemo(() => (log ? buildTree(log) : null), [log]);
   useEffect(() => {
     const el = list.current;
@@ -111,6 +123,13 @@ export function EntryBrowser() {
   const ROW = 26;
   const first = Math.max(0, Math.floor(scrollTop / ROW) - 8);
   const last = Math.min(rows.length, first + Math.ceil(height / ROW) + 16);
+  // Tunable signals on screen show the robot's value, so low-bandwidth mode receives them too.
+  const shownTunable = tuningOn && log ? rows.slice(first, last).flatMap((r) => (r.folder ? [] : (tunable(log, r.id)?.name ?? []))) : [];
+  const shownKey = shownTunable.join("\n");
+  useEffect(() => {
+    setSidebarWanted(shownKey ? shownKey.split("\n") : []);
+  }, [shownKey]);
+  useEffect(() => () => setSidebarWanted([]), []);
   const add = (id: string, kind?: PaneKind) => {
     try {
       addSignalSmart(id, kind ? { newPane: kind } : {});
@@ -118,8 +137,43 @@ export function EntryBrowser() {
       /* no log open */
     }
   };
+  /** The signals an action on row `r` applies to: the selection when `r` is in it, else just `r`. */
+  const targets = (r: Row) => (selected.has(r.id) && selected.size > 1 ? rows.filter((x) => selected.has(x.id) && !x.folder).map((x) => x.id) : [r.id]);
+  const addAll = (ids: string[], kind?: PaneKind) => {
+    if (!ids.length) return;
+    if (kind) {
+      // One new view with all of them.
+      add(ids[0], kind);
+      for (const id of ids.slice(1)) add(id);
+    } else for (const id of ids) add(id);
+  };
+  const pick = (e: React.MouseEvent, r: Row, index: number) => {
+    if (e.shiftKey && anchor.current >= 0) {
+      const [a, b] = [Math.min(anchor.current, index), Math.max(anchor.current, index)];
+      setSelected(new Set(rows.slice(a, b + 1).filter((x) => !x.folder).map((x) => x.id)));
+      return true;
+    }
+    if (e.ctrlKey || e.metaKey) {
+      setSelected((cur) => {
+        const n = new Set(cur);
+        if (n.has(r.id)) n.delete(r.id);
+        else n.add(r.id);
+        return n;
+      });
+      anchor.current = index;
+      return true;
+    }
+    anchor.current = index;
+    setSelected(r.folder ? new Set() : new Set([r.id]));
+    return false;
+  };
+  const copyTuned = () => {
+    const text = tunedText();
+    if (text) void navigator.clipboard?.writeText(text);
+  };
   return (
-    <aside className="st-entries" aria-label="Signals">
+    <aside className="st-entries" aria-label="Signals" style={{ "--st-entries-w": `${width}px` } as React.CSSProperties}>
+      <ResizeHandle />
       <div className="st-entries-head">
         <label className="st-search">
           <Search size={13} />
@@ -130,11 +184,38 @@ export function EntryBrowser() {
             </button>
           )}
         </label>
+        {canTune && (
+          <button
+            className={`st-icon-btn st-tune-toggle ${tuningOn ? "is-on" : ""}`}
+            aria-label="Tuning mode"
+            aria-pressed={tuningOn}
+            title={tuningOn ? "Stop tuning (values already sent stay sent)" : "Tuning mode: set values on the robot from this list"}
+            onClick={() => useTuning.getState().setOn(!tuning.on)}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              openMenu(e.clientX, e.clientY, [{ label: "Copy tuned values", run: copyTuned, disabled: !tuner()?.tuned().size }]);
+            }}
+          >
+            <SlidersHorizontal size={14} />
+          </button>
+        )}
       </div>
+      {tuningOn && (
+        <div className="st-tune-banner" role="note">
+          <span>
+            <strong>Tuning:</strong> values you set are sent to the robot.{tuned.size ? ` ${tuned.size} set.` : ""}
+          </span>
+          <button className="st-btn" onClick={copyTuned} disabled={!tuned.size} title="Copy every value you set, one per line">
+            <Copy size={11} /> Copy
+          </button>
+        </div>
+      )}
       <div className="st-entries-list" ref={list} role="tree" aria-label="Signal list" onScroll={(e) => setScrollTop((e.target as HTMLDivElement).scrollTop)}>
         <div style={{ height: rows.length * ROW, position: "relative" }}>
           {rows.slice(first, last).map((r, i) => {
             const index = first + i;
+            const tune = tuningOn && log && !r.folder ? tunable(log, r.id) : null;
+            const current = tune && log ? latestValue(log, r.id) : undefined;
             return (
               <div
                 key={`${r.id}:${index}`}
@@ -142,41 +223,75 @@ export function EntryBrowser() {
                 aria-expanded={r.expandable ? open.has(r.id) : undefined}
                 aria-label={r.label}
                 tabIndex={0}
-                className={`st-entry ${r.folder ? "is-folder" : ""}`}
+                aria-selected={selected.has(r.id)}
+                className={`st-entry ${r.folder ? "is-folder" : ""} ${selected.has(r.id) ? "is-selected" : ""}`}
                 style={{ top: index * ROW, paddingLeft: 8 + r.depth * 14 }}
                 draggable
                 onDragStart={(e) => {
-                  e.dataTransfer.setData(SIGNAL_MIME, r.id);
-                  e.dataTransfer.setData("text/plain", r.id);
+                  hover.leave();
+                  const ids = targets(r);
+                  e.dataTransfer.setData(SIGNAL_MIME, ids[0]);
+                  if (ids.length > 1) e.dataTransfer.setData(SIGNALS_MIME, JSON.stringify(ids));
+                  e.dataTransfer.setData("text/plain", ids.join("\n"));
                   e.dataTransfer.effectAllowed = "copy";
+                  setDragCount(e, ids.length);
                 }}
-                onClick={() => r.expandable && toggle(r.id)}
+                onClick={(e) => {
+                  if (pick(e, r, index)) return;
+                  if (r.expandable) toggle(r.id);
+                }}
                 onDoubleClick={() => !r.folder && add(r.id)}
+                onPointerEnter={(e) => hover.enter(e.currentTarget, r.id, r.label, r.type)}
+                onPointerLeave={hover.leave}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter") add(r.id);
+                  if (e.key === "Enter") addAll(targets(r));
+                  if (e.key === "Escape") setSelected(new Set());
+                  if (e.key === " " && !r.folder) {
+                    e.preventDefault();
+                    pick({ ctrlKey: true } as React.MouseEvent, r, index);
+                  }
                   if (e.key === "ArrowRight" && r.expandable && !open.has(r.id)) toggle(r.id);
                   if (e.key === "ArrowLeft" && open.has(r.id)) toggle(r.id);
                 }}
                 onContextMenu={(e) => {
                   e.preventDefault();
+                  hover.leave();
+                  const ids = targets(r);
+                  const many = ids.length > 1;
+                  const t = tuningOn && log && !many ? tunable(log, r.id) : null;
                   openMenu(e.clientX, e.clientY, [
-                    { label: "Add to dashboard", run: () => add(r.id), hint: "↵" },
+                    { label: many ? `Add ${ids.length} signals to dashboard` : "Add to dashboard", run: () => addAll(ids), hint: "↵" },
                     { separator: true },
-                    ...(["graph", "field2d", "field3d", "table", "stats", "swerve", "mechanism", "points", "console"] as PaneKind[]).map((k) => ({ label: `New ${PANE_LABEL[k].toLowerCase()}`, run: () => add(r.id, k) })),
+                    ...(["graph", "field2d", "field3d", "table", "stats", "swerve", "mechanism", "points", "console"] as PaneKind[]).map((k) => ({ label: `New ${PANE_LABEL[k].toLowerCase()}`, run: () => addAll(ids, k) })),
                     { separator: true },
-                    { label: "Copy name", run: () => void navigator.clipboard?.writeText(r.id.replace("\u0000", " ")) },
+                    { label: many ? "Copy names" : "Copy name", run: () => void navigator.clipboard?.writeText(ids.map((id) => id.replace("\u0000", " ")).join("\n")) },
+                    ...(t && tuned.has(t.name) ? [{ label: "Stop sending this value", run: () => void sendTuned(t.name, t.ntType, null) }] : []),
+                    ...(tuningOn ? [{ label: "Copy tuned values", run: copyTuned, disabled: !tuned.size }] : []),
                   ]);
                 }}
               >
                 <span className="st-entry-caret">{r.expandable && <ChevronRight size={12} className={open.has(r.id) ? "is-open" : ""} />}</span>
                 {r.folder && <Folder size={13} className="st-entry-folder" />}
                 <span className="st-entry-name">{r.label}</span>
-                {r.type && <span className="st-entry-type">{typeLabel(r.type)}</span>}
+                {tune ? (
+                  tune.ntType === "boolean" ? (
+                    <TuneBool name={tune.name} current={current} tuned={tuned.get(tune.name)} label={r.label} />
+                  ) : (
+                    <TuneInput name={tune.name} ntType={tune.ntType} current={current} tuned={tuned.get(tune.name)} label={r.label} />
+                  )
+                ) : (
+                  r.type && <span className="st-entry-type">{typeLabel(r.type)}</span>
+                )}
               </div>
             );
           })}
         </div>
         {!log && <div className="st-empty-hint is-static">Open a log to see its signals</div>}
+        {log && hover.card && (
+          <div className="st-entry-tip" role="tooltip" style={{ left: hover.card.x, top: hover.card.y, width: hover.card.width }}>
+            <EntryTipBody log={log} id={hover.card.id} label={hover.card.label} type={hover.card.type} />
+          </div>
+        )}
         {log && !rows.length && <div className="st-empty-hint is-static">No signals match “{query}”</div>}
       </div>
     </aside>

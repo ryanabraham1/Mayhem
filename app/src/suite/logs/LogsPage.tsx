@@ -9,7 +9,6 @@ import {
   Check,
   CheckCircle2,
   CloudDownload,
-  ExternalLink,
   FileChartColumn,
   FolderOpen,
   FolderSearch,
@@ -23,7 +22,10 @@ import {
   Trash2,
   UploadCloud,
   Waves,
+  ChartSpline,
+  LogIn,
 } from "lucide-react";
+import { openInStudio } from "../studio/studioLink";
 import { currentBreakdown, isDeviceCurrentSignal, parsePowerMapping, shortSignalName, type Finding } from "../core/analysis.ts";
 import { PoseReplay } from "../PoseReplay";
 import type { Season } from "../core/seasons.ts";
@@ -62,20 +64,8 @@ export function LogActions({
 }) {
   return (
     <>
-      <Button
-        icon={ExternalLink}
-        title={
-          !desktop
-            ? "Use the Mayhem desktop app to launch AdvantageScope"
-            : !log.nativePath
-              ? "Import this recording from a file in the desktop app first"
-              : "Open in AdvantageScope"
-        }
-        aria-label={`Open ${log.name} in AdvantageScope`}
-        disabled={!desktop || !log.nativePath}
-        onClick={() => openInViewer(log, notify)}
-      >
-        AdvantageScope
+      <Button icon={ChartSpline} title="Open in Studio: graphs, field, 3D and more" aria-label={`Open ${log.name} in Studio`} onClick={() => openInStudio(log.id)}>
+        Studio
       </Button>
       <Button
         icon={log.upload === "uploaded" ? Check : UploadCloud}
@@ -121,12 +111,6 @@ export function confirmDelete(targets: StoredLog[]) {
 const revealInFolder = (log: StoredLog, notify: (m: string) => void) => {
   if (!log.nativePath) return;
   void invoke("reveal_log_file", { path: log.nativePath }).catch((e) => notify(String(e)));
-};
-const openInViewer = (log: StoredLog, notify: (m: string) => void) => {
-  void invoke("open_log_viewer", {
-    path: log.nativePath,
-    viewer: loadSyncConfig().viewer || null,
-  }).catch((e) => notify(String(e)));
 };
 const queueUpload = (
   log: StoredLog,
@@ -191,14 +175,15 @@ export function TeamCloud({
   open: (log: StoredLog) => void;
   openRobot: () => void;
 }) {
-  const { cloud, token, refreshCloud } = sync;
+  const { cloud, signedIn, account, refreshCloud } = sync;
   useEffect(() => {
-    if (desktop && token.trim() && !cloud.loaded && !cloud.loading) void refreshCloud();
-  }, [token, cloud.loaded, cloud.loading, refreshCloud]);
+    if (desktop && signedIn && !cloud.loaded && !cloud.loading) void refreshCloud();
+  }, [signedIn, cloud.loaded, cloud.loading, refreshCloud]);
   const filter = query.trim().toLowerCase();
   const shown = cloud.logs.filter((l) => l.name.toLowerCase().includes(filter));
   const row = (l: TeamLog) => {
-    const local = logs.find((saved) => saved.id === l.sha256);
+    // A compacted cloud copy has its own id; the full recording it came from may be in the library.
+    const local = logs.find((saved) => saved.id === l.sha256 || (!!l.source && saved.id === l.source));
     const saving = sync.saving.includes(l.sha256);
     const uploaded = Date.parse(l.uploaded);
     return (
@@ -206,7 +191,7 @@ export function TeamCloud({
         <span>
           <strong title={l.name}>{l.name.replace(/\.wpilog$/i, "")}</strong>
           <small>
-            {Number.isFinite(uploaded) ? timeAgo(uploaded) : "uploaded"} · {formatBytes(l.size)}
+            {Number.isFinite(uploaded) ? timeAgo(uploaded) : "uploaded"} · {formatBytes(l.sourceSize ?? l.size)}
             {l.device && ` · ${l.device}`}
           </small>
         </span>
@@ -235,17 +220,33 @@ export function TeamCloud({
           label="Refresh team cloud"
           icon={RefreshCw}
           className={cloud.loading ? "is-spinning" : ""}
-          disabled={!desktop || !token.trim() || cloud.loading}
+          disabled={!desktop || !signedIn || cloud.loading}
           onClick={() => void refreshCloud()}
         />
       </div>
+      {desktop && account && (
+        <p className="mx-rail-note" title={account.email || undefined}>
+          Team {account.team} · {account.method === "token" ? "device token" : account.name || account.email}{" "}
+          <button className="mx-link" onClick={() => void sync.signOut()}>Sign out</button>
+        </p>
+      )}
       {!desktop ? (
         <p className="mx-rail-note">Team recordings are available in the desktop app.</p>
-      ) : !token.trim() ? (
-        <p className="mx-rail-note">
-          Add a device token from the team site&apos;s Connect Mayhem to see shared recordings.{" "}
-          <button className="mx-link" onClick={openRobot}>Add token</button>
-        </p>
+      ) : !signedIn ? (
+        sync.signingIn ? (
+          <p className="mx-rail-note" role="status">
+            Finish signing in in your browser.{" "}
+            <button className="mx-link" onClick={sync.cancelSignIn}>Cancel</button>
+          </p>
+        ) : (
+          <div className="mx-rail-note">
+            <p>Sign in with your team account to see and share team recordings.</p>
+            <Button size="sm" icon={LogIn} disabled={!sync.accountChecked} onClick={() => void sync.signIn()}>
+              Sign in with 3256 Tools
+            </Button>{" "}
+            <button className="mx-link" onClick={openRobot}>More options</button>
+          </div>
+        )
       ) : cloud.error ? (
         <p className="mx-rail-note" role="alert">{cloud.error}</p>
       ) : (
@@ -403,12 +404,7 @@ export function LogsPage({ notify, openRobot, season }: { notify: (m: string) =>
                     e,
                     [
                       l.id !== current?.id && { label: "Open report", icon: FileChartColumn, onSelect: () => void lib.open(l) },
-                      {
-                        label: "Open in AdvantageScope",
-                        icon: ExternalLink,
-                        disabled: !desktop || !l.nativePath,
-                        onSelect: () => openInViewer(l, notify),
-                      },
+                      { label: "Open in Studio", icon: ChartSpline, onSelect: () => openInStudio(l.id) },
                       {
                         label: l.upload === "uploaded" ? "Uploaded" : l.upload === "queued" ? "Upload queued" : "Upload to team storage",
                         icon: l.upload === "uploaded" ? Check : UploadCloud,

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { desktop, invoke, nativeRead, type RemoteLog } from "./native";
 import type { ReceiptOptions, StoredLog } from "./storage";
 
@@ -17,12 +17,16 @@ export interface SyncConfig {
   nameContains: string;
   autoUpload: boolean;
   site: string;
-  viewer: string;
   cloudPaused: boolean;
-  rememberToken: boolean;
+  /** How much detail team uploads keep (log_compact.rs): every value change, numbers capped at 100 Hz, or light. */
+  uploadDetail: UploadDetail;
+  /** Largest compacted upload, in MB. */
+  maxUploadMB: number;
 }
+export type UploadDetail = "full" | "standard" | "light";
 export const SYNC_KEY = "mayhem.log-transfer.v1";
-const TOKEN_KEY = "mayhem.upload-token.v1";
+/** Where pasted device tokens used to live (in the web view). Moved into Mayhem's private account file on start. */
+const LEGACY_TOKEN_KEY = "mayhem.upload-token.v1";
 export const syncDefaults: SyncConfig = {
   source: "robot",
   folder: "",
@@ -34,9 +38,9 @@ export const syncDefaults: SyncConfig = {
   nameContains: "",
   autoUpload: false,
   site: "https://www.warriorb.org",
-  viewer: "",
   cloudPaused: false,
-  rememberToken: true,
+  uploadDetail: "standard",
+  maxUploadMB: 50,
 };
 /** The team website moved; a site saved under its old address means the new one. */
 const MOVED_SITES: Record<string, string> = {
@@ -65,6 +69,8 @@ export function loadSyncConfig(): SyncConfig {
         Object.assign(result, { [key]: saved[key] });
     }
     result.site = teamSite(result.site);
+    if (!["full", "standard", "light"].includes(result.uploadDetail)) result.uploadDetail = syncDefaults.uploadDetail;
+    if (!(result.maxUploadMB > 0)) result.maxUploadMB = syncDefaults.maxUploadMB;
     return result;
   } catch {
     return syncDefaults;
@@ -104,7 +110,37 @@ export interface TeamLog {
   uploaded: string;
   /** Name of the device that uploaded it, if known. */
   device: string | null;
+  /** The full recording's SHA-256 (its id in a local library) when the site stores a compacted copy. */
+  source?: string | null;
+  /** The full recording's size, and what the website stores (compacted and gzipped). */
+  sourceSize?: number | null;
+  storedSize?: number | null;
 }
+/** Who this computer is signed in to the team website as (team_auth.rs). Never holds the token. */
+export interface TeamAccount {
+  site: string;
+  /** This computer, as the site's Connected devices lists it. */
+  device: string;
+  /** The teammate who approved it; empty for a pasted device token. */
+  name: string;
+  email: string;
+  team: string;
+  method: "sign-in" | "token";
+}
+/** What an upload sent (logs.rs upload_team_log). */
+export interface Uploaded {
+  url: string;
+  sha256: string;
+  size: number;
+  storedSize: number;
+  alreadyUploaded: boolean;
+}
+const isAccount = (value: unknown): value is TeamAccount =>
+  !!value && typeof value === "object" && typeof (value as TeamAccount).site === "string" && typeof (value as TeamAccount).device === "string";
+export const megabytes = (bytes: number) => {
+  const mb = bytes / 1e6;
+  return `${mb >= 10 ? mb.toFixed(0) : mb.toFixed(1)} MB`;
+};
 export interface TeamCloud {
   logs: TeamLog[];
   next: string | null;
@@ -140,15 +176,11 @@ export function useLogSync({
 }) {
   const [config, setConfig] = useState(loadSyncConfig);
   const site = teamSite(config.site);
-  const [token, setTokenState] = useState(() => {
-    try {
-      return loadSyncConfig().rememberToken
-        ? (localStorage.getItem(TOKEN_KEY) ?? "")
-        : "";
-    } catch {
-      return "";
-    }
-  });
+  // Signed in through the team website (or a pasted device token); the token itself stays in Rust.
+  const [account, setAccount] = useState<TeamAccount | null>(null);
+  const [accountChecked, setAccountChecked] = useState(false);
+  const [signingIn, setSigningIn] = useState(false);
+  const signedIn = !!account;
   const [remote, setRemote] = useState<RemoteLog[]>([]);
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -169,7 +201,6 @@ export function useLogSync({
         const next = { ...previous, ...change };
         try {
           localStorage.setItem(SYNC_KEY, JSON.stringify(next));
-          if (change.rememberToken === false) localStorage.removeItem(TOKEN_KEY);
         } catch (e) {
           notify(`Could not save collection preferences: ${String(e)}`);
         }
@@ -177,20 +208,74 @@ export function useLogSync({
       }),
     [notify],
   );
-  const setToken = (value: string) => {
-    setTokenState(value);
+  // Which account this computer uses for the team website. A token pasted in an older Mayhem
+  // (kept in the web view's storage) moves into the private account file once, then is removed.
+  useEffect(() => {
+    if (!desktop || !site) return;
+    let live = true;
+    setAccountChecked(false);
+    void (async () => {
+      let found: TeamAccount | null = null;
+      try {
+        const saved = await invoke<unknown>("team_account", { site });
+        found = isAccount(saved) ? saved : null;
+        let legacy = "";
+        try {
+          legacy = localStorage.getItem(LEGACY_TOKEN_KEY) ?? "";
+        } catch {}
+        if (!found && legacy.trim()) {
+          const moved = await invoke<unknown>("team_use_token", { site, token: legacy });
+          found = isAccount(moved) ? moved : null;
+        }
+        if (found) localStorage.removeItem(LEGACY_TOKEN_KEY);
+      } catch {
+        /* Not signed in; the Team cloud offers Sign in with 3256 Tools. */
+      }
+      if (!live) return;
+      setAccount(found);
+      setAccountChecked(true);
+    })();
+    return () => {
+      live = false;
+    };
+  }, [site]);
+
+  /** Sign in with 3256 Tools: the browser opens the team site, the teammate approves, Mayhem gets a token. */
+  const signIn = async () => {
+    if (signingIn) return;
+    setSigningIn(true);
     try {
-      if (config.rememberToken) localStorage.setItem(TOKEN_KEY, value);
-    } catch {
-      notify("Could not save the upload token. It will only be available until Mayhem closes. Check that app storage is available.");
+      const { url } = await invoke<{ url: string }>("team_sign_in_start", { site });
+      await (await import("@tauri-apps/plugin-shell")).open(url);
+      const signed = await invoke<TeamAccount>("team_sign_in_finish", {});
+      setAccount(signed);
+      notify(`Signed in to team ${signed.team}${signed.name ? ` as ${signed.name}` : ""}.`);
+    } catch (e) {
+      if (!/cancelled/i.test(String(e))) notify(`Could not sign in: ${String(e)}`);
+    } finally {
+      setSigningIn(false);
     }
   };
-  const setRemember = (remember: boolean) => {
-    update({ rememberToken: remember });
+  const cancelSignIn = () => void invoke("team_sign_in_cancel", {}).catch(() => {});
+  const signOut = async () => {
     try {
-      if (remember) localStorage.setItem(TOKEN_KEY, token);
-    } catch {
-      notify("Could not save the upload token. It will only be available until Mayhem closes. Check that app storage is available.");
+      await invoke("team_sign_out", {});
+      setAccount(null);
+      notify("Signed out. This computer can no longer read or upload team logs.");
+    } catch (e) {
+      notify(String(e));
+    }
+  };
+  /** Advanced: use a device token from the site (robots, CI). It is kept like a sign-in. */
+  const saveDeviceToken = async (token: string) => {
+    try {
+      const signed = await invoke<TeamAccount>("team_use_token", { site, token });
+      setAccount(signed);
+      notify("Device token saved for this computer.");
+      return true;
+    } catch (e) {
+      notify(String(e));
+      return false;
     }
   };
 
@@ -207,15 +292,17 @@ export function useLogSync({
     setRemote([]);
     setReach("unknown");
   }, [target]);
-  // A different website or token sees a different library.
-  useEffect(() => {
+  // A different website or account sees a different library. A layout effect, so the reset lands
+  // before the Team cloud's own effect starts loading the new library (not after, discarding it).
+  const accountKey = account ? `${account.site}|${account.device}|${account.email}` : "";
+  useLayoutEffect(() => {
     cloudRequest.current++;
     setCloud(cloudEmpty);
-  }, [site, token]);
+  }, [site, accountKey]);
 
   const refreshCloud = useCallback(
     async (more = false) => {
-      if (!token.trim()) {
+      if (!signedIn) {
         setCloud({ ...cloudEmpty, loaded: true });
         return;
       }
@@ -224,7 +311,6 @@ export function useLogSync({
       try {
         const page = await invoke<{ logs: TeamLog[]; next: string | null }>("list_team_logs", {
           site,
-          token,
           before: more ? cloud.next : null,
         });
         if (request !== cloudRequest.current) return;
@@ -243,7 +329,7 @@ export function useLogSync({
         setCloud((c) => ({ ...c, loading: false, loaded: true, error: String(e) }));
       }
     },
-    [site, token, cloud.next],
+    [site, signedIn, cloud.next],
   );
 
   /** Download a team recording, verify it, and add it to the local library. */
@@ -253,7 +339,6 @@ export function useLogSync({
     try {
       const path = await invoke<string>("download_team_log", {
         site,
-        token,
         sha256: log.sha256,
         name: log.name,
       });
@@ -416,7 +501,7 @@ export function useLogSync({
 
   // Upload queue: one file at a time with exponential retry.
   useEffect(() => {
-    if (!desktop || !token.trim() || config.cloudPaused) return;
+    if (!desktop || !signedIn || config.cloudPaused) return;
     const upload = async () => {
       if (uploadInFlight.current) return;
       const log = logs.find(
@@ -430,20 +515,23 @@ export function useLogSync({
       uploadInFlight.current = true;
       setUploading(true);
       try {
-        const cloudUrl = await invoke<string>("upload_team_log", {
+        const sent = await invoke<Uploaded>("upload_team_log", {
           path: log.nativePath,
           site,
-          token,
           name: log.name,
           expectedHash: log.id,
+          detail: config.uploadDetail,
+          maxBytes: Math.round(config.maxUploadMB * 1e6),
         });
         await updateLog(log.id, {
           upload: "uploaded",
           uploadSite: site,
-          cloudUrl,
+          cloudUrl: sent.url,
           uploadError: undefined,
           retryAt: undefined,
         });
+        if (!sent.alreadyUploaded)
+          notify(`Shared ${log.name} with the team: ${megabytes(sent.size)} → ${megabytes(sent.storedSize)} uploaded.`);
       } catch (e) {
         const attempts = (log.attempts ?? 0) + 1;
         await updateLog(log.id, {
@@ -463,7 +551,7 @@ export function useLogSync({
       void upload();
     }, 5000);
     return () => clearInterval(timer);
-  }, [logs, token, site, config.cloudPaused, updateLog, notify]);
+  }, [logs, signedIn, site, config.cloudPaused, config.uploadDetail, config.maxUploadMB, updateLog, notify]);
 
   const queued = logs.filter(
     (l) => l.upload === "queued" || l.upload === "error",
@@ -475,9 +563,14 @@ export function useLogSync({
     config,
     update,
     changeDirectory,
-    token,
-    setToken,
-    setRemember,
+    account,
+    accountChecked,
+    signedIn,
+    signingIn,
+    signIn,
+    cancelSignIn,
+    signOut,
+    saveDeviceToken,
     remote,
     busy,
     uploading,

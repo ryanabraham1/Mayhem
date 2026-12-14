@@ -10,6 +10,7 @@ interface Item {
   label: string;
   group: string;
   run: () => unknown;
+  keys?: string;
 }
 
 /** ⌘K: every palette command, every view, every dashboard and every signal in one search. */
@@ -29,7 +30,7 @@ export function CommandPalette({ open, close }: { open: boolean; close: () => vo
   const items = useMemo(() => {
     if (!open) return [];
     const out: Item[] = [];
-    for (const c of paletteCommands()) out.push({ id: c.name, label: c.palette!, group: "Commands", run: () => runCommand(c.name) });
+    for (const c of paletteCommands()) out.push({ id: c.name, label: c.palette!, group: "Commands", run: () => runCommand(c.name), keys: c.keys });
     for (const k of PANE_KINDS) out.push({ id: `pane:${k}`, label: `Add ${PANE_LABEL[k].toLowerCase()}`, group: "Views", run: () => useStudio.getState().addPane(k) });
     for (const d of workspace.dashboards) out.push({ id: `dash:${d.id}`, label: `Go to ${d.name}`, group: "Dashboards", run: () => useStudio.getState().selectDashboard(d.id) });
     out.push({ id: "dash:new", label: "New dashboard from this log", group: "Dashboards", run: () => useStudio.getState().newDashboard(undefined, true) });
@@ -88,6 +89,7 @@ export function CommandPalette({ open, close }: { open: boolean; close: () => vo
                 <button role="option" aria-selected={i === index} className={i === index ? "is-on" : ""} onPointerMove={() => setIndex(i)} onClick={() => choose(item)}>
                   {item.group === "Commands" && <CommandIcon size={13} />}
                   <span>{item.label}</span>
+                  {item.keys && <kbd className="st-palette-keys">{item.keys}</kbd>}
                 </button>
               </div>
             );

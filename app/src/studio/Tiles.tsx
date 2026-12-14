@@ -1,12 +1,16 @@
 import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
+import { CAMERAS, cameraOf } from "./views/cameraModes.ts";
 import { Activity, Box, Gamepad2, Info, Map as MapIcon, Maximize2, Minimize2, MoreHorizontal, ScatterChart, Sigma, Table2, Terminal, Video, Wrench, X, Move3d, Navigation2 } from "lucide-react";
 import { PANE_KINDS, PANE_LABEL, type Dashboard, type Pane, type PaneKind, type Side, type Tile } from "./core/layout.ts";
 import { useStudio } from "./store";
 import { SIGNAL_MIME } from "./EntryBrowser";
+import { droppedSignals } from "./EntryExtras";
 import { addSignalSmart, bestKind } from "./actions";
 import { openMenu, type MenuItem } from "./Menu";
+import { popOut } from "./popout";
+import { MOD } from "./shortcuts";
 import { LineGraph } from "./views/LineGraph";
-import { Field2D } from "./views/Field2D";
+import { Field2D, addFieldSource, field2dMenu } from "./views/Field2D";
 import { TableView } from "./views/TableView";
 import { ConsoleView } from "./views/ConsoleView";
 import { StatsView } from "./views/StatsView";
@@ -89,17 +93,28 @@ function sideOf(e: React.DragEvent, el: HTMLElement): Side | "center" {
   return d < 0.22 ? side : "center";
 }
 
-function paneMenu(pane: Pane, maximize: () => void, maximized: boolean, rename: () => void): MenuItem[] {
+function paneMenu(pane: Pane, maximize: () => void, maximized: boolean, rename: () => void, at: [number, number]): MenuItem[] {
   const s = useStudio.getState();
   const items: MenuItem[] = [
     { label: maximized ? "Restore" : "Maximize", run: maximize, hint: "F" },
     { label: "Rename", run: rename },
+    {
+      label: "Pop out into a window",
+      hint: `${MOD}+Shift+T`,
+      run: () => {
+        const dash = s.workspace.dashboards.find((d) => d.panes[pane.id]);
+        if (dash) popOut(dash.id, pane.id, pane.title ?? PANE_LABEL[pane.kind]).catch((e) => useStudio.setState({ error: e instanceof Error ? e.message : String(e) }));
+      },
+    },
   ];
   if (pane.kind === "field2d" || pane.kind === "field3d") {
     items.push({ separator: true });
-    for (const season of SEASONS) items.push({ label: `${season.year} field`, checked: String(pane.options?.season ?? SEASONS[0].year) === String(season.year), run: () => s.updatePane(pane.id, (p) => ({ ...p, options: { ...p.options, season: season.year } })) });
-    if (pane.kind === "field3d") items.push({ label: "Follow robot", checked: pane.options?.camera === "follow", run: () => s.updatePane(pane.id, (p) => ({ ...p, options: { ...p.options, camera: p.options?.camera === "follow" ? "orbit" : "follow" } })) });
-    if (pane.kind === "field2d") for (const trail of [0, 3, 10]) items.push({ label: trail ? `Trail ${trail} s` : "No trail", checked: Number(pane.options?.trail ?? 3) === trail, run: () => s.updatePane(pane.id, (p) => ({ ...p, options: { ...p.options, trail } })) });
+    if (pane.kind === "field2d") items.push(...field2dMenu(pane, at));
+    else for (const season of SEASONS) items.push({ label: `${season.year} field`, checked: String(pane.options?.season ?? SEASONS[0].year) === String(season.year), run: () => s.updatePane(pane.id, (p) => ({ ...p, options: { ...p.options, season: season.year } })) });
+    if (pane.kind === "field3d") {
+      items.push({ separator: true });
+      for (const c of CAMERAS) items.push({ label: `Camera: ${c.label.toLowerCase()}`, checked: cameraOf(pane) === c.id, run: () => s.updatePane(pane.id, (p) => ({ ...p, options: { ...p.options, camera: c.id } })) });
+    }
   }
   items.push({ separator: true });
   items.push(...PANE_KINDS.filter((k) => k !== pane.kind && k !== "metadata").map((k) => ({ label: `Show as ${PANE_LABEL[k].toLowerCase()}`, run: () => s.updatePane(pane.id, (p) => ({ ...p, kind: k })) })));
@@ -134,14 +149,18 @@ function PaneFrame({ pane, maximized, setMaximized, locked }: { pane: Pane; maxi
         e.preventDefault();
         const side = drop;
         setDrop(null);
-        const signal = e.dataTransfer.getData(SIGNAL_MIME);
+        // One signal, or several picked together in the sidebar.
+        const signals = droppedSignals(e.dataTransfer, SIGNAL_MIME);
         const moving = e.dataTransfer.getData(PANE_MIME);
         const s = useStudio.getState();
-        if (signal && s.log) {
-          const best = bestKind(s.log, signal);
-          if (pane.kind === "graph") s.addSignal(pane.id, { id: signal, ...(best.axis ? { axis: best.axis } : {}) });
-          else if (pane.kind === "field2d" || pane.kind === "field3d") s.addSignal(pane.id, { id: signal, role: best.role ?? "robot" });
-          else s.addSignal(pane.id, { id: signal });
+        if (signals.length && s.log) {
+          for (const signal of signals) {
+            const best = bestKind(s.log, signal);
+            if (pane.kind === "graph") s.addSignal(pane.id, { id: signal, ...(best.axis ? { axis: best.axis } : {}) });
+            else if (pane.kind === "field2d") addFieldSource(pane.id, signal);
+            else if (pane.kind === "field3d") s.addSignal(pane.id, { id: signal, role: best.role ?? "robot" });
+            else s.addSignal(pane.id, { id: signal });
+          }
         } else if (moving && side && side !== "center") s.movePane(moving, pane.id, side);
       }}
     >
@@ -179,7 +198,7 @@ function PaneFrame({ pane, maximized, setMaximized, locked }: { pane: Pane; maxi
           <button className="st-icon-btn" aria-label={maximized ? "Restore pane" : "Maximize pane"} title={maximized ? "Restore" : "Maximize"} onClick={toggleMax}>
             {maximized ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
           </button>
-          <button className="st-icon-btn" aria-label={`${pane.title ?? PANE_LABEL[pane.kind]} options`} onClick={(e) => openMenu(e.clientX, e.clientY, paneMenu(pane, toggleMax, maximized, () => setRenaming(true)))}>
+          <button className="st-icon-btn" aria-label={`${pane.title ?? PANE_LABEL[pane.kind]} options`} onClick={(e) => openMenu(e.clientX, e.clientY, paneMenu(pane, toggleMax, maximized, () => setRenaming(true), [e.clientX, e.clientY]))}>
             <MoreHorizontal size={14} />
           </button>
           {!locked && (
@@ -256,8 +275,7 @@ export function DashboardView({ d, maximized, setMaximized }: { d: Dashboard; ma
         className="st-tiles is-empty"
         onDragOver={(e) => e.dataTransfer.types.includes(SIGNAL_MIME) && e.preventDefault()}
         onDrop={(e) => {
-          const id = e.dataTransfer.getData(SIGNAL_MIME);
-          if (id && log) addSignalSmart(id);
+          if (log) for (const id of droppedSignals(e.dataTransfer, SIGNAL_MIME)) addSignalSmart(id);
         }}
       >
         <div className="st-empty">

@@ -1398,6 +1398,8 @@ async function main() {
         );
       }
     }
+    // The client hung up. A socket joined to another program's bridge hub would keep this process alive.
+    agentBridge?.close();
     return;
   }
   if (command === "cpp") {
@@ -1617,18 +1619,25 @@ async function main() {
     return;
   }
   if (command === "app") {
-    // app status | commands [prefix] | do <command> '<args JSON>' | snapshot | act <action> <target> [value]
-    const rest = process.argv.slice(4);
+    // app status | commands [prefix] | do <command> '<args JSON>' | snapshot | act <action> <target> [value], each with an optional --app <index>
+    const rest = process.argv.slice(5);
+    const at = rest.indexOf("--app");
+    // Which open window to drive when several are connected (`app status` lists them); the most recently connected by default.
+    const app = at >= 0 ? Number(rest.splice(at, 2)[1]) : undefined;
     const run = {
-      status: () => execute("app_status", {}),
-      commands: () => execute("app_commands", { prefix: path === "commands" ? json : undefined }),
-      do: () => execute("app_do", { command: json, args: rest[0] ? JSON.parse(rest[0]) : {} }),
-      snapshot: () => execute("ui_snapshot", {}),
-      act: () => execute("ui_act", { action: json, target: rest[0], value: rest[1] }),
+      status: () => execute("app_status", { app }),
+      commands: () => execute("app_commands", { app, prefix: path === "commands" ? json : undefined }),
+      do: () => execute("app_do", { app, command: json, args: rest[0] ? JSON.parse(rest[0]) : {} }),
+      snapshot: () => execute("ui_snapshot", { app }),
+      act: () => execute("ui_act", { app, action: json, target: rest[0], value: rest[1] }),
     }[path];
-    if (!run) throw new Error("Usage: node scripts/mayhem.mjs app status | commands [prefix] | do <command> '<args JSON>' | snapshot | act <action> [target] [value]");
-    console.log(JSON.stringify(await run(), null, 2));
-    agentBridge?.close();
+    if (!run) throw new Error("Usage: node scripts/mayhem.mjs app status | commands [prefix] | do <command> '<args JSON>' | snapshot | act <action> [target] [value]  (add --app <index> to pick a window)");
+    try {
+      console.log(JSON.stringify(await run(), null, 2));
+    } finally {
+      // The open bridge socket would keep the CLI alive, success or not.
+      agentBridge?.close();
+    }
     return;
   }
   if (command === "example") {

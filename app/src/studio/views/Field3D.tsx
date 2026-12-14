@@ -1,231 +1,1353 @@
-import { useEffect, useRef } from "react";
+// Studio's 3D field, as AdvantageScope's 3D Field tab draws it: the season's real field model and
+// the team's robot CAD (AdvantageScope's Field3d_/Robot_ assets, three/advantageScope.ts), and every
+// AdvantageScope 3D object type: robots and ghosts with what attaches to them (components, 2D
+// mechanisms, vision targets, swerve states, rotation overrides), trajectories, heatmaps, game pieces,
+// AprilTags with their IDs, axes, cones and a camera override. Each source's type is picked in the
+// same source list as the 2D field (fieldObjects.ts). World coordinates are WPILib's field
+// coordinates: metres, origin at the blue alliance's right corner, x down the field, z up.
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import type { Pane } from "../core/layout.ts";
-import { poses3, type Pose3 } from "../core/geometry.ts";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { Line2 } from "three/examples/jsm/lines/Line2.js";
+import { LineGeometry } from "three/examples/jsm/lines/LineGeometry.js";
+import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
+import { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js";
+import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeometry.js";
+import type { Pane, PaneSignal } from "../core/layout.ts";
+import { CAMERAS, cameraOf, fovOf, FOV_CHOICES, type CameraMode } from "./cameraModes.ts";
+import type { LogData } from "../core/source.ts";
+import { matchPeriods, type Period } from "../core/match.ts";
+import { moduleStates, poses3, type Pose3 } from "../core/geometry.ts";
 import { useStudio } from "../store";
-import { readTheme } from "./canvas";
-import { SignalChips } from "./SignalChips";
-import { seasonFor } from "./Field2D";
+import { readTheme, type Theme } from "./canvas";
+import { FieldSources, heatmapCanvas, inRange, seasonFor, timesBetween } from "./Field2D";
+import { mechanismOf } from "./MechanismView";
+import { APRILTAG_VARIANTS, SWERVE_ORDERS, objectOptions, parents, rotationOf, type3d, type FieldType } from "./fieldObjects";
+import type { Season } from "../../suite/core/seasons.ts";
+import { desktop } from "../../suite/native";
+import { tagCount, tagTexture, type TagFamily } from "../../three/aprilTags.ts";
+import {
+  IN,
+  assets,
+  disposeOwned,
+  downloadables,
+  downloadAsset,
+  fieldModel,
+  isDownloading,
+  onDownload,
+  paint,
+  parseConfig,
+  pieceModel,
+  robotModel,
+  rotations,
+  seasonField,
+  stagedPieces,
+  type Asset,
+  type AssetConfig,
+  type Downloadable,
+  type PieceShape,
+} from "../../three/advantageScope.ts";
 
-/** Field coordinates (x along the field, y to the left, z up) to three.js (y up). */
-const toThree = (x: number, y: number, z: number) => new THREE.Vector3(x, z, -y);
+/** Driver stations: AdvantageScope's order (blue 1-3, red 1-3), or "auto" from the log. Older panes said "blue"/"red". */
+const STATIONS = ["Blue 1", "Blue 2", "Blue 3", "Red 1", "Red 2", "Red 3"];
+const stationOf = (pane: Pane): number | "auto" => {
+  const s = pane.options?.station;
+  if (s !== undefined && s !== "auto" && Number.isInteger(Number(s)) && Number(s) >= 0 && Number(s) < 6) return Number(s);
+  if (s === undefined && pane.options?.camera === "blue") return 1;
+  if (s === undefined && pane.options?.camera === "red") return 4;
+  return "auto";
+};
+const fixedOf = (pane: Pane) => Math.max(0, Number(pane.options?.fixedCamera ?? 0) || 0);
 
-function buildField(pane: Pane, theme: ReturnType<typeof readTheme>) {
-  const season = seasonFor(pane);
+/** Which robot model: the team's CAD (default when there is one), another asset by name, or the simple box. */
+const BOX = "box";
+
+/** Changes whenever light/dark or the accent changes. */
+function useThemeKey() {
+  const [key, setKey] = useState(0);
+  useEffect(() => {
+    const mo = new MutationObserver(() => setKey((k) => k + 1));
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-accent", "class", "style"] });
+    return () => mo.disconnect();
+  }, []);
+  return key;
+}
+
+const MB = (bytes: number) => `${(bytes / 1e6).toFixed(bytes < 1e7 ? 1 : 0)} MB`;
+
+const isDark = (theme: Theme) => {
+  const hsl = { h: 0, s: 0, l: 0 };
+  new THREE.Color(theme.panel).getHSL(hsl);
+  return hsl.l < 0.5;
+};
+
+/** The field from the season's 2D drawing, for when the real model is not on this computer. */
+function simpleField(season: Season, theme: Theme) {
   const f = season.field;
   const group = new THREE.Group();
-  const carpet = new THREE.Mesh(new THREE.PlaneGeometry(f.length, f.width), new THREE.MeshStandardMaterial({ color: theme.canvas, roughness: 0.95 }));
-  carpet.rotation.x = -Math.PI / 2;
-  carpet.position.set(f.length / 2, 0, -f.width / 2);
-  carpet.receiveShadow = true;
+  group.name = "simple-field";
+  const dark = isDark(theme);
+  const carpet = new THREE.Mesh(new THREE.PlaneGeometry(f.length, f.width), new THREE.MeshStandardMaterial({ color: dark ? "#2c2f36" : "#d5d9e0", roughness: 0.95 }));
+  carpet.position.set(f.length / 2, f.width / 2, 0);
   group.add(carpet);
-  const structure = new THREE.MeshStandardMaterial({ color: theme.faint, roughness: 0.6, metalness: 0.05, transparent: true, opacity: 0.9 });
-  const blue = new THREE.MeshStandardMaterial({ color: theme.blue, transparent: true, opacity: 0.35 });
-  const red = new THREE.MeshStandardMaterial({ color: theme.redAlliance, transparent: true, opacity: 0.35 });
+  const structure = new THREE.MeshStandardMaterial({ color: dark ? "#5d6470" : "#9aa3b1", roughness: 0.7 });
+  const blue = new THREE.MeshStandardMaterial({ color: theme.blue, transparent: true, opacity: 0.45 });
+  const red = new THREE.MeshStandardMaterial({ color: theme.redAlliance, transparent: true, opacity: 0.45 });
   for (const d of f.decorations ?? []) {
     if ((d.kind === "polygon" || d.kind === "circle") && (d.style === "structure" || d.style === "blue" || d.style === "red")) {
       const shape = new THREE.Shape();
       if (d.kind === "circle") shape.absarc(d.center[0], d.center[1], d.radius, 0, Math.PI * 2, false);
       else d.points.forEach((p, i) => (i ? shape.lineTo(p[0], p[1]) : shape.moveTo(p[0], p[1])));
       const height = d.style === "structure" ? 0.55 : 0.02;
-      const geo = new THREE.ExtrudeGeometry(shape, { depth: height, bevelEnabled: false });
-      const mesh = new THREE.Mesh(geo, d.style === "blue" ? blue : d.style === "red" ? red : structure);
-      mesh.rotation.x = -Math.PI / 2;
-      mesh.castShadow = true;
-      group.add(mesh);
+      group.add(new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: height, bevelEnabled: false }), d.style === "blue" ? blue : d.style === "red" ? red : structure));
     } else if (d.kind === "line" && /tape/i.test(d.style)) {
-      const color = d.style === "blueTape" ? theme.blue : d.style === "redTape" ? theme.redAlliance : theme.border;
-      const pts = d.points.map((p) => toThree(p[0], p[1], 0.005));
-      group.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color })));
+      const color = d.style === "blueTape" ? theme.blue : d.style === "redTape" ? theme.redAlliance : dark ? "#e8ebf0" : "#ffffff";
+      group.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(d.points.map((p) => new THREE.Vector3(p[0], p[1], 0.005))), new THREE.LineBasicMaterial({ color })));
     }
   }
-  // Staged game pieces as one instanced mesh.
-  const pieces = (f.decorations ?? []).filter((d) => d.kind === "circle" && (d.style === "fuel" || d.style === "algae"));
-  if (pieces.length) {
-    const mesh = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 12, 8), new THREE.MeshStandardMaterial({ color: pieces[0].style === "fuel" ? "#e3b341" : "#2bb5a0", roughness: 0.7 }), pieces.length);
-    const m = new THREE.Matrix4();
-    pieces.forEach((d, i) => {
-      m.makeScale(d.radius, d.radius, d.radius).setPosition(toThree(d.center[0], d.center[1], d.radius));
-      mesh.setMatrixAt(i, m);
-    });
-    mesh.castShadow = true;
-    group.add(mesh);
-  }
-  // Walls.
-  const wall = new THREE.MeshStandardMaterial({ color: theme.border, transparent: true, opacity: 0.35 });
+  const wall = new THREE.MeshStandardMaterial({ color: dark ? "#8b95a5" : "#b7c0cc", transparent: true, opacity: 0.45 });
   const wallH = 0.5;
-  const walls: [number, number, number, number][] = [
+  for (const [x, y, lx, ly] of [
     [f.length / 2, 0, f.length, 0.05],
     [f.length / 2, f.width, f.length, 0.05],
     [0, f.width / 2, 0.05, f.width],
     [f.length, f.width / 2, 0.05, f.width],
-  ];
-  for (const [x, y, lx, ly] of walls) {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(lx, wallH, ly), wall);
-    m.position.copy(toThree(x, y, wallH / 2));
+  ]) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(lx, ly, wallH), x === 0 ? blue : x === f.length ? red : wall);
+    m.position.set(x, y, wallH / 2);
     group.add(m);
   }
-  return { group, season };
+  return group;
 }
 
-function robotMesh(color: string, size: number, ghost: boolean) {
+/** A clean bumper box: alliance-coloured bumpers, a dark frame and a white arrow at the front. */
+function boxRobot(size: number) {
   const g = new THREE.Group();
-  const bumperH = 0.13;
-  const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.5, transparent: ghost, opacity: ghost ? 0.35 : 1 });
-  const frame = new THREE.MeshStandardMaterial({ color: "#3a3a44", roughness: 0.4, metalness: 0.4, transparent: ghost, opacity: ghost ? 0.3 : 1 });
-  const bumper = new THREE.Mesh(new THREE.BoxGeometry(size, bumperH, size), mat);
-  bumper.position.y = bumperH / 2 + 0.03;
-  bumper.castShadow = true;
-  g.add(bumper);
-  const body = new THREE.Mesh(new THREE.BoxGeometry(size * 0.8, 0.35, size * 0.8), frame);
-  body.position.y = 0.3;
-  body.castShadow = true;
+  const bumper = new THREE.MeshStandardMaterial({ color: "#2d56d6", roughness: 0.6 });
+  const frame = new THREE.MeshStandardMaterial({ color: "#2b2e36", roughness: 0.55, metalness: 0.1 });
+  const mark = new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.5 });
+  const bh = 0.13,
+    bt = 0.085,
+    z0 = 0.02;
+  for (const [x, y, lx, ly] of [
+    [0, size / 2 - bt / 2, size, bt],
+    [0, -size / 2 + bt / 2, size, bt],
+    [size / 2 - bt / 2, 0, bt, size - 2 * bt],
+    [-size / 2 + bt / 2, 0, bt, size - 2 * bt],
+  ]) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(lx, ly, bh), bumper);
+    m.position.set(x, y, z0 + bh / 2);
+    g.add(m);
+  }
+  const inner = size - 2 * bt;
+  const body = new THREE.Mesh(new THREE.BoxGeometry(inner, inner, 0.16), frame);
+  body.position.z = z0 + 0.08 + 0.02;
   g.add(body);
-  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.2, 12), mat);
-  nose.rotation.z = -Math.PI / 2;
-  nose.position.set(size * 0.42, 0.52, 0);
-  g.add(nose);
-  return g;
+  const arrow = new THREE.Shape();
+  const a = inner * 0.32;
+  arrow.moveTo(a, 0);
+  arrow.lineTo(-a * 0.55, a * 0.62);
+  arrow.lineTo(-a * 0.25, 0);
+  arrow.lineTo(-a * 0.55, -a * 0.62);
+  arrow.closePath();
+  const tip = new THREE.Mesh(new THREE.ExtrudeGeometry(arrow, { depth: 0.012, bevelEnabled: false }), mark);
+  tip.position.z = z0 + 0.18 + 0.02;
+  g.add(tip);
+  return { obj: g, bumper };
 }
 
+const place = new THREE.Matrix4();
+const spot = new THREE.Vector3();
+const turn = new THREE.Quaternion();
+const ONE = new THREE.Vector3(1, 1, 1);
+const Z = new THREE.Vector3(0, 0, 1);
+
+const quat = (p: Pose3) => new THREE.Quaternion(p.q[1], p.q[2], p.q[3], p.q[0]).normalize();
+const poseMatrix = (p: Pose3, out = new THREE.Matrix4()) => out.compose(spot.set(p.x, p.y, p.z), turn.set(p.q[1], p.q[2], p.q[3], p.q[0]).normalize(), ONE);
 function applyPose(obj: THREE.Object3D, p: Pose3) {
-  obj.position.copy(toThree(p.x, p.y, p.z));
-  // Field quaternion (w, x, y, z) about field axes, mapped into three's axes.
-  const [w, x, y, z] = p.q;
-  obj.quaternion.set(x, z, -y, w);
+  obj.position.set(p.x, p.y, p.z);
+  obj.quaternion.copy(quat(p));
 }
+
+/** Instanced copies of a shape, growing as needed: at poses, or at any matrices (with colours). */
+class Instances {
+  meshes: THREE.InstancedMesh[] = [];
+  constructor(
+    private scene: THREE.Object3D,
+    private parts: { geometry: THREE.BufferGeometry; material: THREE.Material }[],
+    private base = new THREE.Matrix4(),
+  ) {}
+  private ensure(n: number) {
+    if (this.meshes.length && this.meshes[0].instanceMatrix.count >= n) return;
+    this.drop();
+    const capacity = Math.max(16, n * 2);
+    this.meshes = this.parts.map((p) => {
+      const m = new THREE.InstancedMesh(p.geometry, p.material, capacity);
+      m.frustumCulled = false;
+      this.scene.add(m);
+      return m;
+    });
+  }
+  set(poses: Pose3[], rotate: boolean) {
+    this.ensure(poses.length);
+    poses.forEach((p, i) => {
+      if (rotate) poseMatrix(p, place);
+      else place.makeTranslation(p.x, p.y, p.z);
+      place.multiply(this.base);
+      for (const m of this.meshes) m.setMatrixAt(i, place);
+    });
+    this.finish(poses.length);
+  }
+  setMatrices(matrices: THREE.Matrix4[], colors?: THREE.Color[]) {
+    this.ensure(matrices.length);
+    matrices.forEach((mat, i) => {
+      for (const m of this.meshes) {
+        m.setMatrixAt(i, mat);
+        if (colors) m.setColorAt(i, colors[i]);
+      }
+    });
+    for (const m of this.meshes) if (colors && m.instanceColor) m.instanceColor.needsUpdate = true;
+    this.finish(matrices.length);
+  }
+  private finish(n: number) {
+    for (const m of this.meshes) {
+      m.count = n;
+      m.instanceMatrix.needsUpdate = true;
+    }
+  }
+  drop() {
+    for (const m of this.meshes) {
+      this.scene.remove(m);
+      m.dispose();
+    }
+    this.meshes = [];
+  }
+}
+
+/** Thick line segments whose buffer is rewritten in place (a new one each frame would leak GPU memory). */
+class Segments {
+  line: LineSegments2;
+  private capacity = 0;
+  constructor(
+    private scene: THREE.Object3D,
+    material: LineMaterial,
+  ) {
+    this.line = new LineSegments2(new LineSegmentsGeometry(), material);
+    this.line.frustumCulled = false;
+    scene.add(this.line);
+  }
+  /** Six numbers per segment: from x, y, z to x, y, z. */
+  set(points: number[]) {
+    const n = points.length / 6;
+    if (!n && !this.capacity) {
+      this.line.visible = false;
+      return;
+    }
+    if (n > this.capacity) {
+      this.line.geometry.dispose();
+      this.capacity = Math.max(16, n * 2);
+      const g = new LineSegmentsGeometry();
+      g.setPositions(new Float32Array(this.capacity * 6));
+      this.line.geometry = g;
+    }
+    const attr = this.line.geometry.getAttribute("instanceStart") as THREE.InterleavedBufferAttribute;
+    (attr.data.array as Float32Array).set(points);
+    attr.data.needsUpdate = true;
+    this.line.geometry.instanceCount = n;
+    this.line.visible = n > 0;
+  }
+  drop() {
+    this.scene.remove(this.line);
+    this.line.geometry.dispose();
+  }
+}
+
+/** What the pane shows under the picture: which field and robot, and how to get the real ones. */
+interface Info {
+  loading: boolean;
+  /** The real field model is shown (its name), or the simple one (undefined). */
+  field?: string;
+  /** The season's field can be downloaded. */
+  offer?: Downloadable;
+  /** Why the download is not offered (offline, web build). */
+  why?: string;
+  /** Robot models on this computer (team's first). */
+  robots: Asset[];
+  /** Robot drawn as CAD (its name), or the simple box. */
+  robot?: string;
+  /** The robot model's fixed cameras (AdvantageScope's `cameras`). */
+  cameras: string[];
+}
+
+interface Handle {
+  retheme: () => void;
+  camera: (mode: CameraMode) => void;
+  robot: (choice: string | undefined) => void;
+  schedule: () => void;
+}
+
+const RED_ALLIANCE = [/^(NT:)?\/FMSInfo\/IsRedAlliance$/, /DriverStation\/IsRedAlliance$/];
+const AK_STATION = /(^|\/)DriverStation\/AllianceStation$/;
+const STATION_NUMBER = /FMSInfo\/StationNumber$/;
+const logKeys = new WeakMap<LogData, { red?: string; ak?: string; number?: string; periods: Period[] }>();
+/** The log's alliance and station signals (AdvantageScope's keys), found once per log. */
+function keysOf(log: LogData) {
+  let k = logKeys.get(log);
+  if (!k) {
+    const find = (re: RegExp) => log.entries.find((e) => re.test(e.name))?.key;
+    k = { red: RED_ALLIANCE.map(find).find(Boolean), ak: find(AK_STATION), number: find(STATION_NUMBER), periods: matchPeriods(log) };
+    logKeys.set(log, k);
+  }
+  return k;
+}
+/** Whether the robot is on the red alliance at `time`: AdvantageKit's station (1-3 red) or the FMS flag. */
+function redAt(log: LogData, time: number) {
+  const k = keysOf(log);
+  if (k.ak) {
+    const v = Number(log.valueAt(k.ak, time));
+    return v >= 1 && v <= 3;
+  }
+  return k.red ? log.valueAt(k.red, time) === true : false;
+}
+/** The driver station at `time` in AdvantageScope's order (blue 1-3 = 0-2, red 1-3 = 3-5), or -1. */
+function stationAt(log: LogData, time: number) {
+  const k = keysOf(log);
+  if (k.ak) {
+    const v = Number(log.valueAt(k.ak, time));
+    return v >= 1 && v <= 3 ? v + 2 : v >= 4 && v <= 6 ? v - 4 : -1;
+  }
+  if (k.number) {
+    const n = Number(log.valueAt(k.number, time));
+    if (n >= 1 && n <= 3) return redAt(log, time) ? n + 2 : n - 1;
+  }
+  return -1;
+}
+
+/** A rotation override: Rotation3d's full rotation, else the heading (Rotation2d or a number) as yaw. */
+function overrideRotation(value: unknown, degrees: boolean): [number, number, number, number] | undefined {
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    const q = ((value as Record<string, unknown>).q ?? value) as Record<string, unknown>;
+    if ([q.w, q.x, q.y, q.z].every((n) => typeof n === "number")) return [q.w, q.x, q.y, q.z] as [number, number, number, number];
+  }
+  const yaw = rotationOf(value, degrees);
+  return yaw === undefined ? undefined : [Math.cos(yaw / 2), 0, 0, Math.sin(yaw / 2)];
+}
+
+/** Each ligament of a Mechanism2d at `time`: start, end (mechanism metres), colour and weight; and the mechanism's width. */
+function mechanismLines(log: LogData, prefix: string, time: number, cache: Map<string, ReturnType<typeof mechanismOf>>) {
+  if (!cache.has(prefix)) cache.set(prefix, mechanismOf(log, prefix));
+  const m = cache.get(prefix);
+  if (!m) return undefined;
+  const value = (path: string) => log.valueAt(`${prefix}/${path}`, time);
+  const dims = value("dims");
+  const width = Array.isArray(dims) && typeof dims[0] === "number" ? dims[0] : 3;
+  const lines: { start: [number, number]; end: [number, number]; color: string; weight: number }[] = [];
+  type Ligament = { path: string; children: Ligament[] };
+  const walk = (lig: Ligament, x: number, y: number, base: number) => {
+    const angle = base + (Number(log.valueAt(`${prefix}/${lig.path}/angle`, time)) || 0);
+    const length = Number(log.valueAt(`${prefix}/${lig.path}/length`, time)) || 0;
+    const color = log.valueAt(`${prefix}/${lig.path}/color`, time);
+    const weight = Number(log.valueAt(`${prefix}/${lig.path}/weight`, time)) || 6;
+    const ex = x + Math.cos((angle * Math.PI) / 180) * length,
+      ey = y + Math.sin((angle * Math.PI) / 180) * length;
+    lines.push({ start: [x, y], end: [ex, ey], color: typeof color === "string" && color ? color : "#c0c4cc", weight });
+    for (const c of lig.children) walk(c, ex, ey, angle);
+  };
+  for (const r of m.roots) {
+    const x = Number(value(`${r.path}/x`)) || 0,
+      y = Number(value(`${r.path}/y`)) || 0;
+    for (const lig of r.ligaments) walk(lig, x, y, 0);
+  }
+  return { width, lines };
+}
+
+const CORNERS: Record<string, [number, number]> = { FL: [1, 1], FR: [1, -1], BL: [-1, 1], BR: [-1, -1] };
+/** The camera looks down its -z with y up; AdvantageScope's camera poses look down x with z up. */
+const CAMERA_TURN = rotations([
+  { axis: "z", degrees: -90 },
+  { axis: "y", degrees: -90 },
+]);
+const is2d = (type: string | undefined) => /2d/.test(type ?? "");
 
 export default function Field3D({ pane }: { pane: Pane }) {
   const host = useRef<HTMLDivElement>(null);
   const paneRef = useRef(pane);
   paneRef.current = pane;
+  const season = seasonFor(pane);
+  const mode = cameraOf(pane);
+  const station = stationOf(pane);
+  const fixedIndex = fixedOf(pane);
+  const robotChoice = pane.options?.robot as string | undefined;
+  const log = useStudio((s) => s.log);
+  const themeKey = useThemeKey();
+  const [version, setVersion] = useState(0);
+  const [info, setInfo] = useState<Info>({ loading: true, robots: [], cameras: [] });
+  const [progress, setProgress] = useState<{ received?: number; total?: number; error?: string } | undefined>();
+  const [hideNote, setHideNote] = useState(false);
+  const handle = useRef<Handle>(undefined);
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+  const robotRef = useRef(robotChoice);
+  robotRef.current = robotChoice;
+
   useEffect(() => {
+    let disposed = false;
+    setInfo({ loading: true, robots: [], cameras: [] });
     const el = host.current!;
-    const theme = readTheme(el);
+    let theme = readTheme(el);
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
-    renderer.shadowMap.enabled = true;
-    el.appendChild(renderer.domElement);
-    renderer.domElement.setAttribute("aria-label", "3D field view");
+    renderer.toneMapping = THREE.NeutralToneMapping;
+    renderer.domElement.setAttribute("aria-label", "3D field view. Drag to turn, right-drag to move, scroll to zoom.");
+    renderer.domElement.setAttribute("role", "img");
+    el.prepend(renderer.domElement);
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(50, 1, 0.05, 200);
-    const { group, season } = buildField(paneRef.current, theme);
-    scene.add(group);
-    scene.add(new THREE.HemisphereLight(0xffffff, 0x666677, 1.4));
-    const sun = new THREE.DirectionalLight(0xffffff, 1.6);
-    sun.position.set(season.field.length / 2 - 4, 12, -season.field.width / 2 + 6);
-    sun.castShadow = true;
-    sun.shadow.mapSize.set(1024, 1024);
-    Object.assign(sun.shadow.camera, { left: -12, right: 12, top: 12, bottom: -12 });
-    sun.target.position.set(season.field.length / 2, 0, -season.field.width / 2);
-    scene.add(sun, sun.target);
-    camera.position.set(season.field.length / 2, 11, 6);
+    // CAD materials are physically based: without something to reflect they render black.
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environmentIntensity = 0.35;
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x3c3f4a, 1.9));
+    const sun = new THREE.DirectionalLight(0xffffff, 1.35);
+    sun.position.set(3, -5, 12);
+    const fill = new THREE.DirectionalLight(0xdfe6ff, 0.45);
+    fill.position.set(-6, 5, 8);
+    scene.add(sun, fill);
+
+    const camera = new THREE.PerspectiveCamera(fovOf(pane), 1, 0.05, 250);
+    camera.up.set(0, 0, 1);
     const controls = new OrbitControls(camera, renderer.domElement);
-    controls.target.set(season.field.length / 2, 0, -season.field.width / 2);
     controls.enableDamping = true;
-    controls.maxPolarAngle = Math.PI / 2 - 0.05;
-    controls.update();
-    const objects = new Map<string, THREE.Object3D[]>();
-    const lines = new Map<string, THREE.Line>();
+    controls.zoomToCursor = true;
+    controls.maxPolarAngle = Math.PI / 2 - 0.02;
+    controls.maxDistance = 60;
+    controls.minDistance = 0.3;
+
+    let size = { length: season.field.length, width: season.field.width };
+    // Until the person moves the camera, the field view keeps the whole field framed whatever the pane's shape.
+    let framed = modeRef.current === "orbit";
+    // The person has turned or moved the camera since the last preset.
+    let moved = false;
+    let tween: { p0: THREE.Vector3; t0: THREE.Vector3; p1: THREE.Vector3; t1: THREE.Vector3; start: number } | undefined;
+    // Orbit robot: where the robot was (and its heading) when the camera last moved with it.
+    let following: { at: THREE.Vector3; yaw: number } | undefined;
+    let wantFollow = modeRef.current === "follow";
+    let shownStation = -2;
     let frame = 0;
+    const schedule = () => {
+      if (!frame && !disposed) frame = requestAnimationFrame(render);
+    };
+    const go = (p: THREE.Vector3, t: THREE.Vector3, animate: boolean) => {
+      if (!animate) {
+        camera.position.copy(p);
+        controls.target.copy(t);
+        tween = undefined;
+      } else tween = { p0: camera.position.clone(), t0: controls.target.clone(), p1: p, t1: t, start: performance.now() };
+      schedule();
+    };
+    // The field seen from the scoring-table side at 50°, as close as it can be with all of it in view
+    // (walls and driver stations too), whatever the pane's shape: found by projecting its corners.
+    const probe = camera.clone();
+    const corner = new THREE.Vector3();
+    const fieldView = () => {
+      const { length, width } = size;
+      const pitch = (50 * Math.PI) / 180;
+      const target = new THREE.Vector3(length / 2, width / 2, 0);
+      const dir = new THREE.Vector3(0, -Math.cos(pitch), Math.sin(pitch));
+      probe.copy(camera);
+      probe.fov = fovOf(paneRef.current);
+      probe.updateProjectionMatrix();
+      const fits = (dist: number) => {
+        probe.position.copy(target).addScaledVector(dir, dist);
+        probe.lookAt(target);
+        probe.updateMatrixWorld();
+        for (const x of [-0.6, length + 0.6])
+          for (const y of [-0.3, width + 0.3])
+            for (const z of [0, 1.2]) {
+              corner.set(x, y, z).project(probe);
+              if (Math.abs(corner.x) > 0.96 || Math.abs(corner.y) > 0.9 || corner.z > 1) return false;
+            }
+        return true;
+      };
+      let lo = 2,
+        hi = 120;
+      for (let i = 0; i < 22; i++) {
+        const mid = (lo + hi) / 2;
+        if (fits(mid)) hi = mid;
+        else lo = mid;
+      }
+      return { p: target.clone().addScaledVector(dir, hi), t: target };
+    };
+    // Driver stations in field coordinates, AdvantageScope's order (blue 1-3, red 1-3): from the field
+    // model's config (its frame has blue at +x, turned half a turn like the model), else along each wall.
+    let stations: [number, number][] = [];
+    const stationView = (index: number) => {
+      const { length, width } = size;
+      const red = index >= 3;
+      const k = index % 3;
+      const [sx, sy] = stations[index] ?? [red ? length : 0, width / 2 + (red ? 1 : -1) * (k - 1) * (width / 4)];
+      // A driver's eyes (62 in) 1.5 m back from the station, looking at the field centre (AdvantageScope's view).
+      const away = new THREE.Vector2(sx - length / 2, sy - width / 2).normalize().multiplyScalar(1.5);
+      return { p: new THREE.Vector3(sx + away.x, sy + away.y, 1.57), t: new THREE.Vector3(length / 2, width / 2, 0.5) };
+    };
+    /** The station a driver-station camera shows now: the chosen one, or the log's (blue 2 when the log does not say). */
+    const stationNow = () => {
+      const chosen = stationOf(paneRef.current);
+      if (chosen !== "auto") return chosen;
+      const s = useStudio.getState();
+      const at = s.log ? stationAt(s.log, s.time) : -1;
+      return at >= 0 ? at : 1;
+    };
+    const setCamera = (m: CameraMode, animate: boolean) => {
+      following = undefined;
+      moved = false;
+      wantFollow = m === "follow";
+      framed = m === "orbit";
+      if (m === "orbit") {
+        const v = fieldView();
+        go(v.p, v.t, animate);
+      } else if (m === "ds") {
+        shownStation = stationNow();
+        const v = stationView(shownStation);
+        go(v.p, v.t, animate);
+      } else schedule();
+    };
+    controls.addEventListener("start", () => {
+      framed = false;
+      moved = true;
+      tween = undefined;
+    });
+    controls.addEventListener("change", schedule);
+
+    // The field: the real model once loaded, the simple one meanwhile and when there is none.
+    const fieldHolder = new THREE.Group();
+    scene.add(fieldHolder);
+    let simple: THREE.Group | undefined;
+    let staged: THREE.Object3D[] = [];
+    let piece: PieceShape | undefined;
+    // A plain ball until the field model's own piece is loaded (ours to free, unlike the model's materials).
+    let ball: PieceShape | undefined;
+    const freeBall = () => {
+      for (const part of ball?.parts ?? []) (part.geometry.dispose(), part.material.dispose());
+      ball = undefined;
+    };
+    void pieceModel(undefined, season.gamePiece).then((p) => {
+      ball = p;
+      if (disposed || piece) freeBall();
+      else {
+        piece = p;
+        schedule();
+      }
+    });
+    const showSimple = () => {
+      if (simple) {
+        fieldHolder.remove(simple);
+        disposeOwned(simple);
+      }
+      simple = simpleField(season, theme);
+      fieldHolder.add(simple);
+    };
+
+    // Robots: the chosen CAD model, cloned per pose, or the box.
+    let robotAssets: Asset[] = [];
+    interface Template {
+      root: THREE.Group;
+      name: string;
+      config: AssetConfig;
+      /** Where each component sits with no pose (the robot's own transform) and with one (its zeroed transform). */
+      base: { p: THREE.Vector3; q: THREE.Quaternion };
+      zeroed: { p: THREE.Vector3; q: THREE.Quaternion }[];
+      /** Half length and width to the swerve modules (AdvantageScope: the model's extent less 0.15 m). */
+      modules: [number, number];
+    }
+    let template: Template | undefined;
+    let templateFor: string | undefined = "\0";
+    const pickRobot = (choice: string | undefined) =>
+      choice === BOX ? undefined : (robotAssets.find((a) => a.name === choice) ?? (choice ? undefined : robotAssets.find((a) => a.user)));
+    const loadRobot = (choice: string | undefined) => {
+      const asset = pickRobot(choice);
+      const key = asset?.name;
+      if (key === templateFor) return;
+      templateFor = key;
+      clearRobots();
+      template = undefined;
+      setInfo((i) => ({ ...i, robot: undefined, cameras: [] }));
+      if (!asset) return schedule();
+      robotModel(asset)
+        .then((r) => {
+          if (disposed || templateFor !== key) return;
+          const config = parseConfig(asset);
+          const box = new THREE.Box3().setFromObject(r.root.children[0]);
+          const half = (lo: number, hi: number) => (Number.isFinite(lo) && Number.isFinite(hi) ? Math.max(0.1, Math.min(hi, -lo) - 0.15) : 0.3);
+          template = {
+            root: r.root,
+            name: config.name ?? asset.name.replace(/^Robot_/, ""),
+            config,
+            base: { p: new THREE.Vector3(...(config.position ?? [0, 0, 0])), q: rotations(config.rotations) },
+            zeroed: (config.components ?? []).map((c) => ({ p: new THREE.Vector3(...(c.zeroedPosition ?? [0, 0, 0])), q: rotations(c.zeroedRotations) })),
+            modules: [half(box.min.x, box.max.x), half(box.min.y, box.max.y)],
+          };
+          clearRobots();
+          setInfo((i) => ({ ...i, robot: template!.name, cameras: (config.cameras ?? []).map((c, k) => c.name ?? `Camera ${k + 1}`) }));
+          schedule();
+        })
+        .catch(() => {
+          if (!disposed) setInfo((i) => ({ ...i, robot: undefined }));
+        });
+    };
+
+    interface Robot {
+      obj: THREE.Object3D;
+      components: THREE.Object3D[];
+      bumper?: THREE.MeshStandardMaterial;
+    }
+    const robots = new Map<string, Robot[]>();
+    const lines = new Map<string, { line: Line2; sig: string }>();
+    const instances = new Map<string, Instances>();
+    const segments = new Map<string, Segments>();
+    const tags = new Map<string, THREE.Mesh[]>();
+    const heat = new Map<string, { mesh: THREE.Mesh; key: string }>();
+    const mechanismCache = new WeakMap<LogData, Map<string, ReturnType<typeof mechanismOf>>>();
+    const markerGeometry = new THREE.SphereGeometry(0.06, 14, 10);
+    const boxGeometry = new THREE.BoxGeometry(1, 1, 1).translate(0.5, 0, 0);
+    // AdvantageScope's cone: 0.25 m long pointing along x, the pose at its centre, front or back.
+    const cones = {
+      center: new THREE.ConeGeometry(0.06, 0.25, 16).rotateZ(-Math.PI / 2),
+      front: new THREE.ConeGeometry(0.06, 0.25, 16).rotateZ(-Math.PI / 2).translate(-0.125, 0, 0),
+      back: new THREE.ConeGeometry(0.06, 0.25, 16).rotateZ(-Math.PI / 2).translate(0.125, 0, 0),
+    };
+    // AdvantageScope's axes: x red, y green, z blue, 1 m long.
+    const axisParts = [
+      { geometry: new THREE.SphereGeometry(0.02, 8, 4), material: new THREE.MeshStandardMaterial({ color: 0xffffff }) },
+      { geometry: new THREE.CylinderGeometry(0.02, 0.02, 1, 8).rotateZ(Math.PI / 2).translate(0.5, 0, 0), material: new THREE.MeshStandardMaterial({ color: 0xff0000 }) },
+      { geometry: new THREE.CylinderGeometry(0.02, 0.02, 1, 8).translate(0, 0.5, 0), material: new THREE.MeshStandardMaterial({ color: 0x00ff00 }) },
+      { geometry: new THREE.CylinderGeometry(0.02, 0.02, 1, 8).rotateX(Math.PI / 2).translate(0, 0, 0.5), material: new THREE.MeshStandardMaterial({ color: 0x2020ff }) },
+    ];
+    const materials = new Map<string, THREE.Material>();
+    const solidMaterial = (color: string) => {
+      let m = materials.get(`solid|${color}`);
+      if (!m) materials.set(`solid|${color}`, (m = new THREE.MeshStandardMaterial({ color, roughness: 0.6, emissive: color, emissiveIntensity: 0.25 })));
+      return m;
+    };
+    const mechanismMaterial = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6 });
+    const ghostMaterials = new Map<string, THREE.MeshStandardMaterial>();
+    const ghostMaterial = (key: string, color: string) => {
+      let m = ghostMaterials.get(key);
+      if (!m) ghostMaterials.set(key, (m = new THREE.MeshStandardMaterial({ color, transparent: true, opacity: 0.35, depthWrite: false, roughness: 0.8 })));
+      m.color.set(color);
+      return m;
+    };
+    // AprilTags: one box per tag (each has its own picture), its face textured from the tag's bits.
+    const tagGeometries = new Map<string, THREE.BoxGeometry>();
+    const tagFaces = new Map<string, THREE.MeshStandardMaterial>();
+    const tagWhite = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8 });
+    const tagMaterial = (family: TagFamily, id: number | undefined) => {
+      const key = `${family}|${id ?? ""}`;
+      let m = tagFaces.get(key);
+      if (!m) tagFaces.set(key, (m = new THREE.MeshStandardMaterial({ map: tagTexture(family, id), roughness: 0.8 })));
+      return [m, tagWhite, tagWhite, tagWhite, tagWhite, tagWhite];
+    };
+    const tagMesh = (variant: string | undefined, id: number | undefined) => {
+      const [family, inches] = (variant ?? APRILTAG_VARIANTS[0].id).split("-");
+      const fam: TagFamily = family === "16h5" ? "16h5" : "36h11";
+      const key = `${fam}-${inches}`;
+      let g = tagGeometries.get(key);
+      if (!g) {
+        // The printed size is the black square: the whole tag, white margin included, is 10/8 (36h11) or 8/6 (16h5) of it.
+        const side = (parseFloat(inches) || 6.5) * IN * (fam === "36h11" ? 10 / 8 : 8 / 6);
+        tagGeometries.set(key, (g = new THREE.BoxGeometry(0.01, side, side).translate(-0.005 + 1e-6, 0, 0).rotateX(Math.PI / 2)));
+      }
+      const tagId = id === undefined ? undefined : Math.max(0, Math.min(tagCount(fam) - 1, Math.floor(id)));
+      return new THREE.Mesh(g, tagMaterial(fam, tagId));
+    };
+    const lineMaterials = new Set<LineMaterial>();
+    const lineMaterial = (color: string, width: number) => {
+      const m = new LineMaterial({ color, linewidth: width, worldUnits: false });
+      m.resolution.set(el.clientWidth, el.clientHeight);
+      lineMaterials.add(m);
+      return m;
+    };
+    function clearRobots() {
+      for (const list of robots.values())
+        for (const r of list) {
+          scene.remove(r.obj);
+          disposeOwned(r.obj);
+        }
+      robots.clear();
+    }
+    const makeRobot = (): Robot => {
+      if (template) {
+        const obj = template.root.clone(true);
+        // robotModel(): child 0 holds the base, the rest are the articulated components.
+        return { obj, components: obj.children.slice(1) };
+      }
+      const b = boxRobot(Number(paneRef.current.options?.robotSize ?? 0.9));
+      return { obj: b.obj, components: [], bumper: b.bumper };
+    };
+    const segmentsFor = (key: string, color: string, width: number) => {
+      let s = segments.get(key);
+      if (!s) segments.set(key, (s = new Segments(scene, lineMaterial(color, width))));
+      const m = s.line.material as LineMaterial;
+      m.color.set(color);
+      m.linewidth = width;
+      return s;
+    };
+    const instancesFor = (key: string, parts: { geometry: THREE.BufferGeometry; material: THREE.Material }[], base?: THREE.Matrix4) => {
+      let inst = instances.get(key);
+      if (!inst) instances.set(key, (inst = new Instances(scene, parts, base)));
+      return inst;
+    };
+    const dropHeat = (h: { mesh: THREE.Mesh }) => {
+      scene.remove(h.mesh);
+      h.mesh.geometry.dispose();
+      const m = h.mesh.material as THREE.MeshBasicMaterial;
+      m.map?.dispose();
+      m.dispose();
+    };
+    const logIds = new WeakMap<LogData, number>();
+    let nextLogId = 0;
+
     const render = () => {
       frame = 0;
       const s = useStudio.getState();
       const p = paneRef.current;
+      const log = s.log;
+      const time = s.time;
       const seen = new Set<string>();
-      let follow: Pose3 | undefined;
-      if (s.log)
-        for (const sig of p.signals) {
-          if (sig.hidden) continue;
-          const key = `${sig.id}:${sig.role ?? ""}`;
-          seen.add(key);
-          const poses = poses3(s.log.valueAt(sig.id, s.time));
-          const role = sig.role ?? "robot";
-          if (role === "trajectory") {
-            let line = lines.get(key);
-            if (!line) {
-              line = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: sig.color ?? theme.accent }));
-              lines.set(key, line);
-              scene.add(line);
+      const red = log ? redAt(log, time) : false;
+      const typeFn = (sig: PaneSignal) => type3d(p, sig, log ?? undefined, season.gamePiece);
+      const typed = p.signals.filter((sig) => !sig.hidden).map((sig) => ({ sig, type: typeFn(sig), opts: objectOptions(p, sig) }));
+      const parentOf = parents(p, typeFn);
+      const kidsOf = (sig: PaneSignal, type: FieldType) => typed.filter((c) => c.type === type && parentOf.get(c.sig) === sig);
+      const posesOf = (sig: PaneSignal) => (log ? poses3(log.valueAt(sig.id, time)) : []);
+      const colorOf = (sig: PaneSignal) => sig.color ?? theme.accent;
+      let lead: Pose3 | undefined;
+      let cameraOverride: Pose3 | undefined;
+      let piecesLogged = false;
+      if (log)
+        for (const { sig, type, opts } of typed) {
+          const key = `${sig.id}:${sig.role ?? ""}:${type}`;
+          const color = colorOf(sig);
+          if (type === "robot" || type === "ghost") {
+            seen.add(key);
+            let poses = posesOf(sig);
+            // Rotation overrides: the heading (or whole rotation) of every pose.
+            for (const c of kidsOf(sig, "rotation")) {
+              const q = overrideRotation(log.valueAt(c.sig.id, time), !!c.opts.degrees);
+              if (q) poses = poses.map((x) => ({ ...x, q }));
             }
-            line.geometry.setFromPoints(poses.map((q) => toThree(q.x, q.y, q.z + 0.03)));
+            let fade = 1;
+            if (type === "ghost" && opts.fade) {
+              const times = log.times(sig.id.split("#")[0]);
+              const i = log.indexAt(sig.id.split("#")[0], time);
+              fade = i < 0 ? 0 : Math.max(0, Math.min(1, (1.5 - (time - times[i])) / 1.5));
+            }
+            const ghost = type === "ghost" ? ghostMaterial(key, color) : undefined;
+            if (ghost) ghost.opacity = 0.35 * fade;
+            let list = robots.get(key);
+            if (!list) robots.set(key, (list = []));
+            while (list.length < poses.length) {
+              const r = makeRobot();
+              if (ghost) paint(r.obj, ghost);
+              scene.add(r.obj);
+              list.push(r);
+            }
+            const parts = kidsOf(sig, "component").flatMap((c) => posesOf(c.sig));
+            list.forEach((r, i) => {
+              r.obj.visible = i < poses.length;
+              if (i >= poses.length) return;
+              applyPose(r.obj, poses[i]);
+              r.bumper?.color.set(red ? theme.redAlliance : theme.blue);
+              // Articulated parts (AdvantageScope's components): at the logged robot-relative pose with
+              // the zeroed transform, or with no pose where the robot model has them.
+              r.components.forEach((c, k) => {
+                const mesh = c.children[0];
+                const pose = parts[k];
+                const at = pose ? template?.zeroed[k] : template?.base;
+                if (mesh && at) {
+                  mesh.position.copy(at.p);
+                  mesh.quaternion.copy(at.q);
+                }
+                if (pose) applyPose(c, pose);
+                else {
+                  c.position.set(0, 0, 0);
+                  c.quaternion.identity();
+                }
+              });
+            });
+            const matrices = poses.map((x) => poseMatrix(x));
+            // 2D mechanisms: a box per ligament on the robot's XZ (side) or YZ (front) plane, the robot's
+            // origin at the middle of the mechanism's bottom edge.
+            for (const c of kidsOf(sig, "mechanism")) {
+              let cache = mechanismCache.get(log);
+              if (!cache) mechanismCache.set(log, (cache = new Map()));
+              const m = mechanismLines(log, c.sig.id, time, cache);
+              const k = `${key}|mech|${c.sig.id}`;
+              seen.add(k);
+              const inst = instancesFor(k, [{ geometry: boxGeometry, material: ghost ?? mechanismMaterial }]);
+              const mats: THREE.Matrix4[] = [];
+              const cols: THREE.Color[] = [];
+              for (const rm of matrices)
+                for (const l of m?.lines ?? []) {
+                  const len = Math.hypot(l.end[0] - l.start[0], l.end[1] - l.start[1]);
+                  const w = l.weight * 0.01;
+                  if (len < 1e-3 || w < 1e-3) continue;
+                  const angle = Math.atan2(l.end[1] - l.start[1], l.end[0] - l.start[0]);
+                  const local = new THREE.Matrix4().compose(
+                    new THREE.Vector3(l.start[0] - m!.width / 2, 0, l.start[1]),
+                    new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -angle),
+                    new THREE.Vector3(len, w, w),
+                  );
+                  const plane = c.opts.plane === "yz" ? new THREE.Matrix4().makeRotationZ(Math.PI / 2) : new THREE.Matrix4();
+                  mats.push(rm.clone().multiply(plane).multiply(local));
+                  cols.push(new THREE.Color(ghost ? "#ffffff" : l.color));
+                }
+              inst.setMatrices(mats, cols);
+            }
+            // Vision targets: a line from the robot (0.5 m up) to each; 2D targets float at 0.5 m too.
+            if (poses[0])
+              for (const c of kidsOf(sig, "vision")) {
+                const k = `${key}|vision|${c.sig.id}`;
+                seen.add(k);
+                const flat = is2d(log.signal(c.sig.id)?.type);
+                const pts: number[] = [];
+                for (const t of posesOf(c.sig)) pts.push(poses[0].x, poses[0].y, poses[0].z + 0.5, t.x, t.y, flat ? 0.5 : t.z);
+                segmentsFor(k, colorOf(c.sig), c.opts.bold ? 3.5 : 1.5).set(pts);
+              }
+            // Swerve states: an arrow per module from its corner (5 m/s is 36 in), in the chosen order.
+            for (const c of kidsOf(sig, "swerve")) {
+              const k = `${key}|swerve|${c.sig.id}`;
+              seen.add(k);
+              const states = moduleStates(log.valueAt(c.sig.id, time), c.sig.id);
+              const order = (c.opts.order ?? SWERVE_ORDERS[0].id).split(",").map((x) => CORNERS[x.trim()] ?? [0, 0]);
+              const [hx, hy] = template?.modules ?? [Number(p.options?.robotSize ?? 0.9) / 2 - 0.15, Number(p.options?.robotSize ?? 0.9) / 2 - 0.15];
+              const pts: number[] = [];
+              const v = new THREE.Vector3();
+              const push = (rm: THREE.Matrix4, x: number, y: number) => {
+                v.set(x, y, 0.2).applyMatrix4(rm);
+                pts.push(v.x, v.y, v.z);
+              };
+              for (const rm of matrices)
+                states.slice(0, order.length).forEach((st, i) => {
+                  let speed = st.speed / 5,
+                    angle = st.angle;
+                  if (speed < 0) {
+                    speed = -speed;
+                    angle += Math.PI;
+                  }
+                  if (speed < 0.05) return;
+                  const len = 36 * IN * speed;
+                  const [cx, cy] = [order[i][0] * hx, order[i][1] * hy];
+                  const [dx, dy] = [Math.cos(angle), Math.sin(angle)];
+                  const [fx, fy] = [cx + dx * len, cy + dy * len];
+                  const back = (s: number) => [fx - dx * 0.1 - dy * 0.1 * s, fy - dy * 0.1 + dx * 0.1 * s] as const;
+                  push(rm, cx, cy);
+                  push(rm, fx, fy);
+                  push(rm, ...back(1));
+                  push(rm, fx, fy);
+                  push(rm, ...back(-1));
+                  push(rm, fx, fy);
+                });
+              segmentsFor(k, colorOf(c.sig), 3).set(pts);
+            }
+            if (type === "robot" && poses[0] && !lead) lead = poses[0];
             continue;
           }
-          let list = objects.get(key);
-          if (!list) objects.set(key, (list = []));
-          while (list.length < poses.length) {
-            const obj =
-              role === "robot" || role === "ghost"
-                ? robotMesh(sig.color ?? theme.accent, Number(p.options?.robotSize ?? 0.9), role === "ghost")
-                : new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.15, 0.15), new THREE.MeshStandardMaterial({ color: sig.color ?? theme.accent }));
-            scene.add(obj);
-            list.push(obj);
+          if (type === "trajectory") {
+            seen.add(key);
+            const poses = posesOf(sig);
+            const width = opts.bold ? 6 : 3;
+            const sigKey = `${poses.length}|${poses[0]?.x}|${poses[0]?.y}|${poses.at(-1)?.x}|${poses.at(-1)?.y}|${color}|${width}`;
+            let entry = lines.get(key);
+            if (!entry || entry.sig !== sigKey) {
+              if (entry) {
+                scene.remove(entry.line);
+                entry.line.geometry.dispose();
+                (entry.line.material as LineMaterial).dispose();
+                lineMaterials.delete(entry.line.material as LineMaterial);
+              }
+              const geometry = new LineGeometry();
+              const flat = poses.length >= 2 ? poses.flatMap((q) => [q.x, q.y, q.z + 0.04]) : [0, 0, -10, 0, 0, -10];
+              geometry.setPositions(flat);
+              const line = new Line2(geometry, lineMaterial(color, width));
+              line.frustumCulled = false;
+              scene.add(line);
+              lines.set(key, (entry = { line, sig: sigKey }));
+            }
+            continue;
           }
-          list.forEach((obj, i) => {
-            obj.visible = i < poses.length;
-            if (i < poses.length) applyPose(obj, poses[i]);
-          });
-          if (role === "robot" && poses[0] && !follow) follow = poses[0];
+          if (type === "heatmap") {
+            seen.add(key);
+            const range = opts.range ?? "enabled";
+            if (!logIds.has(log)) logIds.set(log, nextLogId++);
+            const heatKey = `${logIds.get(log)}|${range}|${range === "visible" ? s.range.join(",") : ""}|${size.length}|${size.width}`;
+            const old = heat.get(key);
+            if (old?.key === heatKey) continue;
+            if (old) dropHeat(old);
+            const pts: number[] = [];
+            const periods = keysOf(log).periods;
+            for (const t of timesBetween(log, sig.id.split("#")[0], -Infinity, Infinity, 20000)) {
+              if (!inRange(range, periods, t, s.range)) continue;
+              for (const q of poses3(log.valueAt(sig.id, t))) if (Number.isFinite(q.x) && Number.isFinite(q.y)) pts.push(q.x, q.y);
+            }
+            const texture = new THREE.CanvasTexture(heatmapCanvas(pts, size.length, size.width));
+            // Canvas row 0 is the field's y = 0 edge.
+            texture.flipY = false;
+            texture.magFilter = THREE.LinearFilter;
+            const mesh = new THREE.Mesh(new THREE.PlaneGeometry(size.length, size.width), new THREE.MeshBasicMaterial({ map: texture, transparent: true, depthWrite: false }));
+            mesh.position.set(size.length / 2, size.width / 2, 0.03);
+            mesh.renderOrder = 1;
+            scene.add(mesh);
+            heat.set(key, { mesh, key: heatKey });
+            continue;
+          }
+          if (type === "arrow") {
+            const k = `${key}|${opts.position ?? "center"}|${color}`;
+            seen.add(k);
+            instancesFor(k, [{ geometry: cones[opts.position ?? "center"], material: solidMaterial(color) }]).set(posesOf(sig), true);
+            continue;
+          }
+          if (type === "axes") {
+            seen.add(key);
+            instancesFor(key, axisParts).set(posesOf(sig), true);
+            continue;
+          }
+          if (type === "gamePiece") {
+            piecesLogged = true;
+            if (!piece) continue;
+            seen.add(key);
+            instancesFor(key, piece.parts, piece.base).set(posesOf(sig), true);
+            continue;
+          }
+          if (type === "aprilTag") {
+            seen.add(key);
+            const poses = posesOf(sig);
+            // AprilTag IDs number the tags in order; the rest have no number (a blank tag).
+            const ids = kidsOf(sig, "aprilTagIds").flatMap((c) => {
+              const v = log.valueAt(c.sig.id, time);
+              return Array.isArray(v) ? v.filter((n): n is number => typeof n === "number") : [];
+            });
+            const want = poses.map((_, i) => `${opts.variant ?? ""}|${ids[i] ?? ""}`).join(";");
+            let list = tags.get(key);
+            if (!list || list.map((m) => m.userData.tag).join(";") !== want) {
+              for (const m of list ?? []) scene.remove(m);
+              list = poses.map((_, i) => {
+                const m = tagMesh(opts.variant, ids[i]);
+                m.userData.tag = `${opts.variant ?? ""}|${ids[i] ?? ""}`;
+                scene.add(m);
+                return m;
+              });
+              tags.set(key, list);
+            }
+            list.forEach((m, i) => applyPose(m, poses[i]));
+            continue;
+          }
+          if (type === "camera") {
+            cameraOverride ??= posesOf(sig)[0];
+            continue;
+          }
+          if (type === "points" || type === "vision") {
+            // Vision targets attached to a robot are its sight lines; on their own, dots.
+            if (type === "vision" && parentOf.get(sig)) continue;
+            seen.add(key);
+            instancesFor(key, [{ geometry: markerGeometry, material: solidMaterial(color) }]).set(posesOf(sig), false);
+          }
         }
-      for (const [key, list] of objects)
+      // The field's own staged pieces are hidden while the log draws every piece where it really is.
+      for (const o of staged) o.visible = !piecesLogged;
+      for (const [key, list] of robots)
         if (!seen.has(key)) {
-          for (const o of list) scene.remove(o);
-          objects.delete(key);
+          for (const r of list) {
+            scene.remove(r.obj);
+            disposeOwned(r.obj);
+          }
+          robots.delete(key);
         }
-      for (const [key, line] of lines)
+      for (const [key, entry] of lines)
         if (!seen.has(key)) {
-          scene.remove(line);
+          scene.remove(entry.line);
+          entry.line.geometry.dispose();
+          (entry.line.material as LineMaterial).dispose();
+          lineMaterials.delete(entry.line.material as LineMaterial);
           lines.delete(key);
         }
-      if (follow && p.options?.camera === "follow") {
-        const target = toThree(follow.x, follow.y, 0.3);
-        camera.position.add(target.clone().sub(controls.target));
-        controls.target.copy(target);
+      for (const [key, inst] of instances)
+        if (!seen.has(key)) {
+          inst.drop();
+          instances.delete(key);
+        }
+      for (const [key, seg] of segments)
+        if (!seen.has(key)) {
+          seg.drop();
+          (seg.line.material as LineMaterial).dispose();
+          lineMaterials.delete(seg.line.material as LineMaterial);
+          segments.delete(key);
+        }
+      for (const [key, list] of tags)
+        if (!seen.has(key)) {
+          for (const m of list) scene.remove(m);
+          tags.delete(key);
+        }
+      for (const [key, h] of heat)
+        if (!seen.has(key)) {
+          dropHeat(h);
+          heat.delete(key);
+        }
+      for (const [key, m] of ghostMaterials)
+        if (!seen.has(key)) {
+          m.dispose();
+          ghostMaterials.delete(key);
+        }
+
+      const m = modeRef.current;
+      // Robot camera: the model's fixed camera on the lead robot (or the camera override pose), at the
+      // camera's own aspect and field of view, letterboxed in the pane.
+      const fixedCam = template?.config.cameras?.[Math.min(fixedOf(p), (template?.config.cameras?.length ?? 1) - 1)];
+      const fixedPose =
+        m !== "fixed"
+          ? undefined
+          : cameraOverride
+            ? poseMatrix(cameraOverride)
+            : lead && fixedCam
+              ? poseMatrix(lead).multiply(new THREE.Matrix4().compose(new THREE.Vector3(...(fixedCam.position ?? [0, 0, 0])), rotations(fixedCam.rotations), ONE))
+              : undefined;
+      const w = el.clientWidth,
+        h = el.clientHeight;
+      if (fixedPose) {
+        const res = fixedCam?.resolution ?? [4, 3];
+        const aspect = res[0] / res[1];
+        camera.fov = fixedCam?.fov ? fixedCam.fov / aspect : fovOf(paneRef.current);
+        camera.aspect = aspect;
+        camera.updateProjectionMatrix();
+        fixedPose.decompose(camera.position, camera.quaternion, spot);
+        camera.quaternion.multiply(CAMERA_TURN);
+        const [vw, vh] = aspect > w / h ? [w, w / aspect] : [h * aspect, h];
+        renderer.setScissorTest(true);
+        renderer.setViewport((w - vw) / 2, (h - vh) / 2, vw, vh);
+        renderer.setScissor((w - vw) / 2, (h - vh) / 2, vw, vh);
+        controls.enabled = false;
+        renderer.render(scene, camera);
+        return;
       }
-      controls.update();
+      const orbitFov = fovOf(paneRef.current);
+      if (!controls.enabled || camera.fov !== orbitFov) {
+        // Back from a robot camera, or a new field of view: the full pane and the orbit camera's lens.
+        controls.enabled = true;
+        renderer.setScissorTest(false);
+        renderer.setViewport(0, 0, w, h);
+        camera.fov = orbitFov;
+        camera.aspect = w / Math.max(1, h);
+        camera.updateProjectionMatrix();
+        controls.update();
+      }
+      // Driver station "auto": the log's station, moving the camera when it changes.
+      if (m === "ds" && !moved && stationNow() !== shownStation) setCamera("ds", true);
+      // Orbit robot: the camera moves and turns with the robot, keeping the angle the person chose.
+      if (wantFollow && lead) {
+        const at = new THREE.Vector3(lead.x, lead.y, lead.z + 0.35);
+        const yaw = new THREE.Euler().setFromQuaternion(quat(lead), "ZYX").z;
+        if (!following) {
+          // Behind and above the robot, looking past it toward the middle of the field (never from inside a wall).
+          const toCenter = new THREE.Vector2(size.length / 2 - lead.x, (size.width / 2 - lead.y) * 0.4);
+          if (toCenter.lengthSq() < 0.01) toCenter.set(-1, 0);
+          toCenter.normalize().multiplyScalar(3.4);
+          go(new THREE.Vector3(lead.x + toCenter.x, lead.y + toCenter.y, 2.6), at, true);
+        } else if (!tween) {
+          const spin = yaw - following.yaw;
+          camera.position.sub(following.at).applyAxisAngle(Z, spin).add(at);
+          controls.target.sub(following.at).applyAxisAngle(Z, spin).add(at);
+        } else tween.t1.copy(at);
+        following = { at, yaw };
+      }
+      if (tween) {
+        const k = Math.min(1, (performance.now() - tween.start) / 420);
+        const e = 1 - (1 - k) ** 3;
+        camera.position.lerpVectors(tween.p0, tween.p1, e);
+        controls.target.lerpVectors(tween.t0, tween.t1, e);
+        if (k < 1) schedule();
+        else tween = undefined;
+      }
+      if (controls.update()) schedule();
       renderer.render(scene, camera);
     };
-    const schedule = () => {
-      if (!frame) frame = requestAnimationFrame(render);
-    };
+
     const resize = () => {
       const w = el.clientWidth,
         h = el.clientHeight;
+      if (!w || !h) return;
       renderer.setSize(w, h, false);
-      camera.aspect = w / Math.max(1, h);
+      renderer.setViewport(0, 0, w, h);
+      camera.aspect = w / h;
       camera.updateProjectionMatrix();
+      for (const m of lineMaterials) m.resolution.set(w, h);
+      if (framed && !tween) {
+        const v = fieldView();
+        go(v.p, v.t, false);
+      }
       schedule();
     };
     const ro = new ResizeObserver(resize);
     ro.observe(el);
-    controls.addEventListener("change", schedule);
     const unsubscribe = useStudio.subscribe((s, prev) => {
-      if (s.time !== prev.time || s.log !== prev.log || s.workspace !== prev.workspace) schedule();
+      if (s.time !== prev.time || s.log !== prev.log || s.workspace !== prev.workspace || s.range !== prev.range) schedule();
     });
+    showSimple();
     resize();
+    setCamera(modeRef.current, false);
+
+    (async () => {
+      let list: Asset[] = [];
+      try {
+        list = desktop ? await assets() : [];
+      } catch {
+        list = [];
+      }
+      if (disposed) return;
+      robotAssets = list.filter((a) => a.kind === "robot").sort((a, b) => Number(!!b.user) - Number(!!a.user));
+      setInfo((i) => ({ ...i, robots: robotAssets }));
+      loadRobot(robotRef.current);
+      const field = seasonField(list, season);
+      if (field) {
+        try {
+          const real = await fieldModel(field, season);
+          if (disposed) return;
+          const holder = new THREE.Group();
+          holder.position.set(real.offset.x, real.offset.y, 0);
+          holder.add(real.root);
+          // The field's own AprilTags (AdvantageScope draws them from the config: the models have none).
+          for (const t of real.config.aprilTags ?? []) {
+            const mesh = tagMesh(t.variant, t.id);
+            mesh.position.set(...(t.position ?? [0, 0, 0]));
+            mesh.quaternion.copy(rotations(t.rotations));
+            real.root.add(mesh);
+          }
+          if (simple) {
+            fieldHolder.remove(simple);
+            disposeOwned(simple);
+            simple = undefined;
+          }
+          fieldHolder.add(holder);
+          size = real.size;
+          stations = (real.config.driverStations ?? []).map(([x, y]) => [real.offset.x - x, real.offset.y - y]);
+          staged = stagedPieces(real.root, real.config);
+          if (!moved) setCamera(modeRef.current, false);
+          setInfo((i) => ({ ...i, loading: false, field: real.config.name ?? field.name }));
+          schedule();
+          const fieldPiece = await pieceModel(field, season.gamePiece);
+          if (disposed) return;
+          for (const [key, inst] of instances)
+            if (key.endsWith(":gamePiece")) {
+              inst.drop();
+              instances.delete(key);
+            }
+          piece = fieldPiece;
+          freeBall();
+          schedule();
+          return;
+        } catch {
+          // The simple field stays.
+        }
+      }
+      if (!desktop) {
+        setInfo((i) => ({ ...i, loading: false, why: "web" }));
+        return;
+      }
+      try {
+        const offered = (await downloadables()).filter((d) => season.advantageScopeField.test(d.name));
+        // 2025 had two field builds; the welded one is the common one.
+        const offer = offered.find((d) => !/AndyMark/.test(d.name)) ?? offered[0];
+        if (!disposed) setInfo((i) => ({ ...i, loading: false, offer, why: offer ? undefined : "none" }));
+      } catch (e) {
+        if (!disposed) setInfo((i) => ({ ...i, loading: false, why: String(e instanceof Error ? e.message : e) }));
+      }
+    })();
+
+    handle.current = {
+      retheme: () => {
+        theme = readTheme(el);
+        if (simple) showSimple();
+        clearRobots();
+        schedule();
+      },
+      camera: (m) => setCamera(m, true),
+      robot: (choice) => loadRobot(choice),
+      schedule,
+    };
+
     return () => {
+      disposed = true;
+      handle.current = undefined;
       cancelAnimationFrame(frame);
       ro.disconnect();
       unsubscribe();
       controls.dispose();
-      scene.traverse((o) => {
-        const m = o as THREE.Mesh;
-        m.geometry?.dispose();
-        const mat = m.material as THREE.Material | THREE.Material[] | undefined;
-        if (Array.isArray(mat)) mat.forEach((x) => x.dispose());
-        else mat?.dispose();
-      });
+      clearRobots();
+      for (const inst of instances.values()) inst.drop();
+      for (const seg of segments.values()) seg.drop();
+      for (const h of heat.values()) dropHeat(h);
+      for (const { line } of lines.values()) line.geometry.dispose();
+      for (const m of [...lineMaterials, ...ghostMaterials.values(), ...materials.values(), ...tagFaces.values(), tagWhite, mechanismMaterial]) m.dispose();
+      for (const t of tagFaces.values()) t.map?.dispose();
+      for (const g of tagGeometries.values()) g.dispose();
+      for (const part of axisParts) (part.geometry.dispose(), part.material.dispose());
+      for (const g of [markerGeometry, boxGeometry, ...Object.values(cones)]) g.dispose();
+      if (piece && piece !== ball) for (const part of piece.parts) part.geometry.dispose();
+      freeBall();
+      disposeOwned(fieldHolder);
+      scene.environment?.dispose();
+      pmrem.dispose();
       renderer.dispose();
+      // Give the GL context back now: browsers allow only a few at once.
+      renderer.forceContextLoss();
       renderer.domElement.remove();
     };
-  }, [pane.options?.season]);
+  }, [season.year, version]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (themeKey) handle.current?.retheme();
+  }, [themeKey]);
+  const firstMode = useRef(true);
+  useEffect(() => {
+    if (firstMode.current) firstMode.current = false;
+    else handle.current?.camera(mode);
+  }, [mode, station]);
+  useEffect(() => {
+    handle.current?.robot(robotChoice);
+  }, [robotChoice]);
+  useEffect(() => {
+    handle.current?.schedule();
+  }, [pane]);
+
+  // Downloads are shared by every 3D pane: show one that another pane started.
+  const offer = info.offer;
+  useEffect(() => {
+    if (!offer) return;
+    if (isDownloading(offer.name)) setProgress({});
+    return onDownload((d) => {
+      if (d.name !== offer.name) return;
+      if (d.done) {
+        setProgress(undefined);
+        setVersion((v) => v + 1);
+      } else if (d.error) setProgress({ error: d.error });
+      else setProgress({ received: d.received, total: d.total ?? offer.size });
+    });
+  }, [offer]);
+
+  const setOption = (patch: Record<string, string | number | boolean>) => useStudio.getState().updatePane(pane.id, (p) => ({ ...p, options: { ...p.options, ...patch } }));
+  const busy = !!progress && !progress.error;
+  const pct = progress?.received && progress.total ? Math.min(99, Math.round((progress.received / progress.total) * 100)) : undefined;
+  const types = pane.signals.filter((s) => !s.hidden).map((s) => type3d(pane, s, log ?? undefined, season.gamePiece));
+  const hasRobotSignal = types.includes("robot");
+  const hasOverride = types.includes("camera");
+  const showRobotNote = hasRobotSignal && !info.loading && !info.robots.some((r) => r.user) && robotChoice !== BOX;
+  const fieldNote = !info.loading && !info.field;
+  const fixedChoices = info.cameras.length ? info.cameras : hasOverride ? ["Camera override"] : [];
+  const cameraModes = CAMERAS.filter((c) => c.id !== "fixed" || fixedChoices.length || mode === "fixed");
+  const fixedOff = mode === "fixed" && !fixedChoices.length;
+
   return (
     <div className="st-graph">
-      <SignalChips pane={pane} roles />
+      <div className="st-field-bar">
+        <FieldSources pane={pane} dim="3d" />
+      </div>
       <div className="st-graph-plot st-three" ref={host}>
         {!pane.signals.length && <div className="st-empty-hint">Drag Pose2d or Pose3d signals here</div>}
+        <div className="st-three-bar">
+          <div className="st-three-seg" role="group" aria-label="Camera">
+            {cameraModes.map((c) => (
+              <button key={c.id} type="button" className={mode === c.id ? "is-on" : ""} aria-pressed={mode === c.id} title={c.title} onClick={() => (mode === c.id ? handle.current?.camera(c.id) : setOption({ camera: c.id }))}>
+                {c.label}
+              </button>
+            ))}
+          </div>
+          {mode === "ds" && (
+            <select className="st-three-robot" aria-label="Driver station" value={String(station)} onChange={(e) => setOption({ camera: "ds", station: e.target.value })}>
+              <option value="auto">Auto (from the log)</option>
+              {STATIONS.map((name, i) => (
+                <option key={name} value={i}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          )}
+          {mode === "fixed" && fixedChoices.length > 1 && (
+            <select className="st-three-robot" aria-label="Robot camera" value={Math.min(fixedIndex, fixedChoices.length - 1)} onChange={(e) => setOption({ fixedCamera: Number(e.target.value) })}>
+              {fixedChoices.map((name, i) => (
+                <option key={`${name}${i}`} value={i}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          )}
+          {(mode === "orbit" || mode === "follow" || mode === "ds") && (
+            <select className="st-three-robot" aria-label="Field of view" title="The camera's vertical field of view" value={fovOf(pane)} onChange={(e) => setOption({ fov: Number(e.target.value) })}>
+              {[...new Set([...FOV_CHOICES, fovOf(pane)])]
+                .sort((x, y) => x - y)
+                .map((f) => (
+                  <option key={f} value={f}>
+                    {f}° view
+                  </option>
+                ))}
+            </select>
+          )}
+          {info.robots.length > 0 && (
+            <select className="st-three-robot" aria-label="Robot model" value={robotChoice ?? ""} onChange={(e) => setOption({ robot: e.target.value })}>
+              <option value="">{info.robots.some((r) => r.user) ? "Team robot" : "Simple robot"}</option>
+              {info.robots.map((r) => (
+                <option key={r.name} value={r.name}>
+                  {parseConfig(r).name ?? r.name.replace(/^Robot_/, "")}
+                </option>
+              ))}
+              <option value={BOX}>Simple box</option>
+            </select>
+          )}
+        </div>
+        {info.loading && <div className="st-three-note is-quiet">Loading the 3D field…</div>}
+        {fixedOff && !info.loading && (
+          <div className="st-three-note is-quiet" role="status">
+            This robot model has no cameras. Add a camera override pose, or pick a robot model with cameras.
+          </div>
+        )}
+        {!hideNote && (fieldNote || showRobotNote) && (
+          <div className="st-three-note" role="status" aria-label="3D field notes">
+            <button type="button" className="st-three-close" aria-label="Hide note" onClick={() => setHideNote(true)}>
+              ×
+            </button>
+            {fieldNote && (
+              <p>
+                <strong>Simple field.</strong>{" "}
+                {info.offer
+                  ? `Get the real ${season.year} field from AdvantageScope's model library.`
+                  : info.why === "web"
+                    ? "The real field model downloads in the Mayhem desktop app."
+                    : info.why === "none"
+                      ? `AdvantageScope's asset library has no ${season.year} field model.`
+                      : `The real field model could not be listed: ${info.why}`}
+              </p>
+            )}
+            {fieldNote && info.offer && (
+              <div className="st-three-actions">
+                <button type="button" className="st-btn st-btn-sm st-btn-primary" disabled={busy} onClick={() => downloadAsset(info.offer!.name).catch(() => undefined)}>
+                  {busy ? (pct !== undefined ? `Downloading… ${pct}%` : "Downloading…") : `Download ${season.year} field (${MB(info.offer.size)})`}
+                </button>
+                {busy && <span className="st-three-progress" style={{ "--p": `${pct ?? 0}%` } as CSSProperties} data-indeterminate={pct === undefined || undefined} aria-hidden />}
+              </div>
+            )}
+            {progress?.error && <p className="st-three-error">{progress.error}</p>}
+            {fieldNote && info.why && info.why !== "web" && info.why !== "none" && (
+              <button type="button" className="st-btn st-btn-sm" onClick={() => setVersion((v) => v + 1)}>
+                Try again
+              </button>
+            )}
+            {showRobotNote && (
+              <p className="st-three-muted">
+                Simple robot shown. Put your robot's CAD in AdvantageScope's <code>userAssets</code> folder (Help › Show Assets Folder) to see it here.
+              </p>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );
 }
+

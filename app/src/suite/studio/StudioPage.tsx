@@ -2,37 +2,78 @@ import { useEffect, useMemo } from "react";
 import { StudioApp } from "../../studio/StudioApp";
 import type { StudioHost } from "../../studio/commands";
 import { useStudio } from "../../studio/store";
-import { useLogLibrary } from "../logLibrary";
-import { readLog } from "../storage";
+import { readStoredLog, useLogLibrary } from "../logLibrary";
 import { desktop, nativeRead } from "../native";
 import { useStudioLink } from "./studioLink";
+import { useRobot } from "../robot";
+import { robotAddress } from "../../studio/core/nt4";
+import { dsPartner } from "../../studio/core/convert";
+import { convertHootOnDesktop, CtreLicenseDialog } from "./hoot";
+import { desktopVideoHost, openDesktopWindow } from "./desktopStudio";
 
 /** Studio inside the app: logs from the app's library and, on the desktop, from disk. */
 export default function StudioPage() {
   const { logs } = useLogLibrary();
   const pending = useStudioLink((s) => s.pending);
+  const { host: robot, update: updateRobot } = useRobot();
   const host = useMemo<StudioHost>(
     () => ({
+      robot,
+      // Studio's shorthands (a team number, "sim") become a plain address the Robot page can connect to.
+      // The same robot under another spelling changes nothing, so the Robot page's connection stays up.
+      setRobot: (address) => {
+        const same = (a: string, b: string) => {
+          const x = robotAddress(a),
+            y = robotAddress(b);
+          return x.host === y.host && x.port === y.port;
+        };
+        if (same(address, robot)) return;
+        const at = robotAddress(address);
+        const shorthand = /^(\d{1,5}|sim|simulator)(:\d+)?$/i.test(address.trim());
+        updateRobot({ address: !shorthand ? address.trim() : at.port === 5810 ? at.host : `${at.host}:${at.port}` });
+      },
       library: () => logs.filter((l) => !l.archived).map((l) => ({ id: l.id, name: l.name, duration: l.summary?.duration, importedAt: new Date(l.added).toISOString() })),
       openLibraryLog: async (id) => {
         const log = logs.find((l) => l.id === id);
         if (!log) throw new Error(`No log ${id} in the library.`);
-        await useStudio.getState().openBuffer(log.name, await readLog(id));
+        await useStudio.getState().openBuffer(log.name, await readStoredLog(log));
+      },
+      readLibraryLog: async (id) => {
+        const log = logs.find((l) => l.id === id);
+        if (!log) throw new Error(`No log ${id} in the library.`);
+        return { name: log.name, buffer: await readStoredLog(log) };
       },
       ...(desktop
         ? {
+            convertHoot: convertHootOnDesktop,
+            video: desktopVideoHost,
+            openWindow: openDesktopWindow,
+            // A file on disk with its Driver Station partner, if any: the files of one log.
+            readPath: async (path: string) => {
+              const partner = dsPartner(path);
+              const extra = partner ? await nativeRead(partner).then((buffer) => [{ name: partner.split(/[\\/]/).pop() ?? partner, buffer }], () => []) : [];
+              return [{ name: path.split(/[\\/]/).pop() ?? path, buffer: await nativeRead(path) }, ...extra];
+            },
             openPath: async (path: string) => {
-              await useStudio.getState().openBuffer(path.split(/[\\/]/).pop() ?? path, await nativeRead(path));
+              // A Driver Station .dslog opens with its .dsevents beside it (and the reverse), as AdvantageScope does.
+              const partner = dsPartner(path);
+              const extra = partner ? await nativeRead(partner).then((buffer) => [{ name: partner.split(/[\\/]/).pop() ?? partner, buffer }], () => []) : [];
+              await useStudio.getState().openBuffer(path.split(/[\\/]/).pop() ?? path, await nativeRead(path), extra);
             },
           }
         : {}),
     }),
-    [logs],
+    [logs, robot, updateRobot],
   );
   useEffect(() => {
     if (!pending) return;
     useStudioLink.setState({ pending: null });
     host.openLibraryLog?.(pending).catch(() => undefined);
   }, [pending, host]);
-  return <StudioApp host={host} />;
+  return (
+    <>
+      <StudioApp host={host} />
+      <CtreLicenseDialog />
+    </>
+  );
 }

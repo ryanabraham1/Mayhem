@@ -15,6 +15,8 @@ export interface Command {
   params?: Record<string, ParamSpec>;
   /** Shown in the command palette (commands that need arguments are agent-only). */
   palette?: string;
+  /** The keyboard shortcut that does the same, shown beside it in the palette. */
+  keys?: string;
   run: (args: Record<string, unknown>) => unknown | Promise<unknown>;
 }
 

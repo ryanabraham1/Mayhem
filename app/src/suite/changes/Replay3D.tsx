@@ -1,75 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { sampleAt, track3D, type Track3D } from "./sim3d.ts";
-import { invoke, nativeRead } from "../native";
+import { nativeRead } from "../native";
+import { assets, fieldFor, fieldModel, pieceModel, robotModel, paint, stagedPieces, type Asset, type PieceShape } from "../../three/advantageScope.ts";
 import { DEFAULT_SEASON, type Season } from "../core/seasons.ts";
-
-/** Robot and field models from AdvantageScope's asset folders (the team's CAD robot, the season field). */
-interface Asset {
-  kind: "robot" | "field";
-  name: string;
-  dir: string;
-  config: string;
-  models: string[];
-}
-
-const loader = new GLTFLoader();
-const models = new Map<string, Promise<THREE.Group>>();
-function model(path: string) {
-  if (!models.has(path)) {
-    const loading = invoke<ArrayBuffer | number[]>("ascope_model", { path })
-      .then((raw) => (raw instanceof ArrayBuffer ? raw : Uint8Array.from(raw).buffer))
-      .then((bytes) => new Promise<THREE.Group>((done, fail) => loader.parse(bytes, "", (g) => done(g.scene), fail)));
-    // A failed load is not remembered: the next replay tries again instead of failing forever.
-    loading.catch(() => models.get(path) === loading && models.delete(path));
-    models.set(path, loading);
-  }
-  return models.get(path)!;
-}
-let assetList: Promise<Asset[]> | undefined;
-const assets = () => {
-  if (!assetList) {
-    const loading = invoke<Asset[]>("ascope_assets", {});
-    loading.catch(() => assetList === loading && (assetList = undefined));
-    assetList = loading;
-  }
-  return assetList;
-};
 
 export async function loadTrack3D(path: string) {
   return track3D(await nativeRead(path));
-}
-
-const IN = 0.0254;
-const axis = (a: string) => (a === "x" ? new THREE.Vector3(1, 0, 0) : a === "y" ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(0, 0, 1));
-/** AdvantageScope's `rotations` list (applied in order) as one quaternion. */
-const rotations = (list: { axis: string; degrees: number }[] | undefined) =>
-  (list ?? []).reduce((q, r) => new THREE.Quaternion().setFromAxisAngle(axis(r.axis), (r.degrees * Math.PI) / 180).multiply(q), new THREE.Quaternion());
-
-/**
- * CAD and field exports come in as polished metal (the 2026 field: metalness 1, roughness 0.2),
- * which reads as glare and black patches. Make them matte, and on the field deepen the mid greys
- * (the carpet) so robots stand out. The field's staged game pieces are hidden: the simulation logs
- * every piece itself (Sim/Fuel), where it really is.
- */
-function matte(root: THREE.Object3D, field: boolean, hide?: RegExp) {
-  const seen = new Set<THREE.Material>();
-  const hsl = { h: 0, s: 0, l: 0 };
-  root.traverse((o) => {
-    if (hide && hide.test(o.name)) o.visible = false;
-    if (!(o instanceof THREE.Mesh)) return;
-    for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
-      if (seen.has(m) || !(m instanceof THREE.MeshStandardMaterial)) continue;
-      seen.add(m);
-      m.metalness = Math.min(m.metalness, 0.1);
-      m.roughness = Math.max(m.roughness, 0.75);
-      m.color.getHSL(hsl);
-      if (field && hsl.s < 0.08 && hsl.l > 0.2 && hsl.l < 0.6 && !m.transparent) m.color.setHSL(0.62, 0.06, hsl.l * 0.55);
-    }
-  });
 }
 
 /** One instanced mesh per part of the game piece model, so hundreds of pieces draw in a few calls. */
@@ -79,34 +18,7 @@ interface PieceMesh {
   base: THREE.Matrix4;
 }
 
-/**
- * The season's game piece from the field asset (AdvantageScope's model_N.glb for each entry in
- * `gamePieces`; Fuel in 2026, Algae or Coral in 2025), or a plain ball when the field has none.
- */
-async function pieceModel(field: Asset | undefined, name: RegExp): Promise<{ parts: { geometry: THREE.BufferGeometry; material: THREE.Material }[]; base: THREE.Matrix4 }> {
-  const config = field ? JSON.parse(field.config) : {};
-  const index = Math.max(0, (config.gamePieces ?? []).findIndex((g: { name?: string }) => name.test(g.name ?? "")));
-  const piece = config.gamePieces?.[index];
-  const file = `model_${index}.glb`;
-  if (field && piece && field.models.includes(file)) {
-    try {
-      const scene = await model(`${field.dir}/${file}`);
-      scene.updateMatrixWorld(true);
-      const parts: { geometry: THREE.BufferGeometry; material: THREE.Material }[] = [];
-      scene.traverse((o) => {
-        if (o instanceof THREE.Mesh) parts.push({ geometry: (o.geometry as THREE.BufferGeometry).clone().applyMatrix4(o.matrixWorld), material: o.material as THREE.Material });
-      });
-      matte(scene, false);
-      const base = new THREE.Matrix4().compose(new THREE.Vector3(...((piece.position as [number, number, number]) ?? [0, 0, 0])), rotations(piece.rotations), new THREE.Vector3(1, 1, 1));
-      if (parts.length) return { parts, base };
-    } catch {
-      // fall through to a plain ball
-    }
-  }
-  return { parts: [{ geometry: new THREE.SphereGeometry(0.075, 16, 12), material: new THREE.MeshStandardMaterial({ color: 0xf2a20e, roughness: 0.8 }) }], base: new THREE.Matrix4() };
-}
-
-function pieceMesh(shape: Awaited<ReturnType<typeof pieceModel>>, capacity: number): PieceMesh {
+function pieceMesh(shape: PieceShape, capacity: number): PieceMesh {
   const meshes = shape.parts.map((p) => {
     const m = new THREE.InstancedMesh(p.geometry, p.material, Math.max(1, capacity));
     m.count = 0;
@@ -132,49 +44,12 @@ interface Rig {
   drawn: { fuel?: unknown; flying?: unknown; coral?: unknown; algae?: unknown };
 }
 
-/** A robot (base plus articulated components) from an AdvantageScope robot asset. */
-async function robotModel(asset: Asset) {
-  const config = JSON.parse(asset.config);
-  const root = new THREE.Group();
-  const holder = new THREE.Group();
-  holder.quaternion.copy(rotations(config.rotations));
-  if (Array.isArray(config.position)) holder.position.set(...(config.position as [number, number, number]));
-  root.add(holder);
-  holder.add((await model(`${asset.dir}/model.glb`)).clone(true));
-  const parts: THREE.Group[] = [];
-  const componentFiles = asset.models.filter((m) => /^model_\d+\.glb$/.test(m)).sort((a, b) => Number(a.slice(6, -4)) - Number(b.slice(6, -4)));
-  for (const [i, file] of componentFiles.entries()) {
-    const group = new THREE.Group();
-    const mesh = (await model(`${asset.dir}/${file}`)).clone(true);
-    // AdvantageScope: the zeroed rotations and position move the part so its joint sits at the component origin.
-    const zeroed = config.components?.[i]?.zeroedPosition ?? [0, 0, 0];
-    mesh.quaternion.copy(rotations(config.components?.[i]?.zeroedRotations));
-    mesh.position.set(zeroed[0], zeroed[1], zeroed[2]);
-    group.add(mesh);
-    root.add(group);
-    parts.push(group);
-  }
-  matte(root, false);
-  // Keep each mesh's own material; overlay mode swaps the before robot to a see-through ghost.
-  root.traverse((o) => {
-    if (o instanceof THREE.Mesh) o.userData.solid = o.material;
-  });
-  return { root, components: parts };
-}
-
 const GHOST = new THREE.MeshBasicMaterial({ color: 0x9a92b8, transparent: true, opacity: 0.35, depthWrite: false });
 /** AdvantageScope's default ghost colour. */
 const ESTIMATE = new THREE.MeshBasicMaterial({ color: 0x2fd36b, transparent: true, opacity: 0.3, depthWrite: false });
-function paint(root: THREE.Object3D, material: THREE.Material | undefined) {
-  if (root.userData.paint === material) return;
-  root.userData.paint = material;
-  root.traverse((o) => {
-    if (o instanceof THREE.Mesh) o.material = material ?? o.userData.solid;
-  });
-}
 const setGhost = (rig: Rig, ghost: boolean) => paint(rig.root, ghost ? GHOST : undefined);
 
-type Shape = Awaited<ReturnType<typeof pieceModel>>;
+type Shape = PieceShape;
 const pieceMeshes = (rig: Rig) => [...rig.pieces.meshes, ...(rig.posed ? [...rig.posed.coral.meshes, ...rig.posed.algae.meshes] : [])];
 
 async function buildRig(asset: Asset, shape: Shape, track: Track3D, posed?: { coral: Shape; algae: Shape }): Promise<Rig> {
@@ -356,17 +231,12 @@ export function Replay3D({
     (async () => {
       try {
         const list = await assets();
-        const field = list.find((a) => a.kind === "field" && season.advantageScopeField.test(a.name)) ?? list.find((a) => a.kind === "field" && !/FTC/.test(a.name));
-        const robot = list.find((a) => a.kind === "robot" && a.dir.includes("userAssets")) ?? list.find((a) => a.kind === "robot");
+        const field = fieldFor(list, season);
+        const robot = list.find((a) => a.kind === "robot" && a.user) ?? list.find((a) => a.kind === "robot");
         if (!field || !robot) throw new Error("Install AdvantageScope and add the team's robot model (tools/sim/cad-to-advantagescope.py) to see 3D replays.");
-        const fieldConfig = JSON.parse(field.config);
-        const offset = new THREE.Vector2(((fieldConfig.widthInches ?? (season.field.length / IN)) * IN) / 2, ((fieldConfig.heightInches ?? (season.field.width / IN)) * IN) / 2);
+        const { root: fieldRoot, config: fieldConfig, offset } = await fieldModel(field, season, season.simLogsPieces ? season.gamePiece : undefined);
         state.current!.offset = offset;
-        const fieldModel = (await model(`${field.dir}/model.glb`)).clone(true);
-        fieldModel.applyQuaternion(rotations(fieldConfig.rotations));
-        if (Array.isArray(fieldConfig.position)) fieldModel.position.set(...(fieldConfig.position as [number, number, number]));
-        matte(fieldModel, true, season.simLogsPieces ? season.gamePiece : undefined);
-        scene.add(fieldModel);
+        scene.add(fieldRoot);
         refresh();
         const [before, after] = await Promise.all([logs.before ? loadTrack3D(logs.before) : undefined, logs.after ? loadTrack3D(logs.after) : undefined]);
         if (cancelled) return;
@@ -377,10 +247,7 @@ export function Replay3D({
         const posedRun = (track?: Track3D) => season.year === 2025 && !!track?.coral.length;
         const posed = posedRun(before) || posedRun(after) ? { coral: await pieceModel(field, /coral/i), algae: await pieceModel(field, /algae/i) } : undefined;
         // Those runs log every piece themselves, so the field's staged ones would be drawn twice.
-        if (posed) {
-          const staged = new Set(((fieldConfig.gamePieces ?? []) as { stagedObjects?: string[] }[]).flatMap((g) => g.stagedObjects ?? []).map((n) => THREE.PropertyBinding.sanitizeNodeName(n)));
-          fieldModel.traverse((o) => void (staged.has(o.name) && (o.visible = false)));
-        }
+        if (posed) for (const o of stagedPieces(fieldRoot, fieldConfig)) o.visible = false;
         for (const [side, track] of [["before", before], ["after", after]] as const) {
           if (!track) continue;
           const rig = await buildRig(robot, shape, track, posedRun(track) ? posed : undefined);

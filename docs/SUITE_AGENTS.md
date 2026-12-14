@@ -457,6 +457,10 @@ Findings are grouped by `id` (kind plus channels, never times), so the same prob
 
 Typical loop: diagnose → run each finding's `next` → read the code → fix → compare. Without a finding to start from: anomalies → what changed at that time → table of the suspects → events for the state that was active. Findings are symptoms to verify, not proven causes. Struct arrays (swerve module states/positions, Pose3d lists) are decoded into per-element channels, capped at 32 elements.
 
+## Driving Studio
+
+With the app open, every Studio action is an app command: `node scripts/mayhem.mjs app commands studio` lists them, and `app do <command> '<args JSON>'` runs one (MCP: `app_commands`, `app_do`). For example `studio.status` (what is open and where the playhead is), `studio.connect` / `studio.disconnect` (live robot), `studio.dashboard` and `studio.series` (build views), `studio.seek` / `studio.zoom` / `studio.play`, `studio.values` / `studio.stats` / `studio.table` (read numbers), and `studio.capture` (a PNG of a pane or the window, saved to a file for you to read). `ui_snapshot` and `ui_act` reach anything else on screen. With several windows open, add `--app <index>` (`app status` lists them).
+
 ## State-machine visibility without architectural constraints
 
 `examples/suite/intake.machine.json` demonstrates the `mayhem-machine` v1 format. It lists state IDs, typed inputs, transitions/conditions, optional code references, and optional existing channel names. Import it in State machines, store it under project `extensions.machines`, or publish its JSON at `/Mayhem/Schema/<machine>`.

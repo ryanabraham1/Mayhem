@@ -12,12 +12,13 @@ What works, and what has not been verified yet. Release notes on [GitHub Release
 | Robot | Build stamp on the robot vs `main`, every value editable, SFTP and folder log collection, team upload with retry | Stamp download, "Put main back on the robot" deploy and SFTP collection against a physical roboRIO |
 | Agents | Node CLI and MCP (`scripts/mayhem.mjs`), project brief, file link, `behavior_diff`, `run_scenarios`, log tools | Schema version migration policy |
 | C++ (`lib-cpp/`) | Header-only controller, executor, WPILib command, log/NT observers, `mayhem::sim` physics; CMake/CTest on three platforms; MayhemCpp vendordep | Physical robot testing |
-| Team cloud | 3256-Tools `/logs` library, private storage (uploads gzipped, about a third of the size), hosted AdvantageScope Lite with selected-log handoff | Real match log validation, storage retention controls |
+| Studio | Recorded and live (NT4, Phoenix tuning) log viewing: graphs, 2D/3D field, swerve, mechanism, tables, statistics, console, video sync, pop-out windows; WPILOG, DS logs, CSV, RLOG, REV and CTRE hoot (converted with CTRE's owlet); live sessions kept on disk; every action available to agents as `studio.*` app commands | A real match with the robot on the field; hoot logs from other teams' devices |
+| Team cloud | 3256-Tools `/logs` library, sign-in with 3256 Tools, private storage (logs compacted and compressed before upload), web Studio with selected-log handoff | Real match log validation, storage retention controls |
 | Release | Desktop installers for macOS (arm64, x64), Windows and Linux from the Release workflow; self-update | Apple notarization and Windows code signing; Windows/Linux packages installed and used by hand |
 
 ## Operating boundaries
 
-- Browser imports and playback work without the desktop app. SFTP collection, external viewers, the robot repo review, the sim proof and file-linked agent work need the desktop build.
+- Browser imports and playback work without the desktop app. SFTP collection, hoot conversion, video download, the robot repo review, the sim proof and file-linked agent work need the desktop build.
 - NT4 connections from a hosted HTTPS website may be blocked by browser local-network or mixed-content rules; the desktop app or localhost is the intended direct robot connection.
 - The preview does not run custom robot code or check physical avoidance. The sim proof does, in the robot's own simulation.
 

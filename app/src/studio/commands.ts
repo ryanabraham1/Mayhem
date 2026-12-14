@@ -4,12 +4,31 @@ import { activeDashboard, PANE_KINDS, paneOrder, parseWorkspace, type Dashboard,
 import { decimate, formatValue, rangeStats, type LogData } from "./core/source.ts";
 import { useStudio } from "./store";
 import { addSignalSmart, openUrl } from "./actions";
+import { moreStudioCommands } from "./moreCommands";
+import { analysisCommands } from "./analysisCommands";
+import { viewCommands } from "./viewCommands";
+import type { HootConverter } from "./hoot";
+import type { WindowOpener } from "./popout";
+import type { VideoHost } from "./video/videoHost";
 
 /** Where Studio is hosted can add ways to open logs (the app's library, files on disk). */
 export interface StudioHost {
   openLibraryLog?: (id: string) => Promise<void>;
   openPath?: (path: string) => Promise<void>;
+  /** "Add log": the bytes of a library log or a file on disk, to merge into the open log. */
+  readLibraryLog?: (id: string) => Promise<{ name: string; buffer: ArrayBuffer }>;
+  readPath?: (path: string) => Promise<{ name: string; buffer: ArrayBuffer }[]>;
   library?: () => { id: string; name: string; duration?: number; importedAt?: string }[];
+  /** The robot address the app is set up for, as the live connection's default. */
+  robot?: string;
+  /** Makes an address the app's robot address (the host keeps one for every page); without it Studio remembers its own. */
+  setRobot?: (address: string) => void;
+  /** Converts a CTRE Hoot log to WPILOG (the desktop app runs CTRE's owlet); without it Studio can't open Hoot logs. */
+  convertHoot?: HootConverter;
+  /** Opens a pop-out window (the desktop app makes a native window); without it Studio uses window.open. */
+  openWindow?: WindowOpener;
+  /** Downloads YouTube and The Blue Alliance match videos (the desktop app runs yt-dlp); without it only local files load. */
+  video?: VideoHost;
 }
 
 const need = (): LogData => {
@@ -47,6 +66,7 @@ export function studioStatus() {
   return {
     log: log ? { name: log.name, duration: rel(log.end, log), signals: log.entries.length, sizeMB: Math.round(log.sizeBytes / 1e5) / 10, openedInMs: Math.round(s.loadMs ?? 0), ...(log.truncated ? { warning: log.truncated } : {}) } : null,
     status: s.status,
+    ...(s.live ? { live: { address: s.live.address, host: s.live.host, state: s.live.state, following: s.live.following, ...(s.live.detail ? { detail: s.live.detail } : {}) } } : {}),
     ...(s.error ? { error: s.error } : {}),
     time: log ? rel(s.time, log) : 0,
     playing: s.playing,
@@ -107,6 +127,26 @@ export function studioCommands(host: StudioHost): Command[] {
     },
     { name: "studio.close_log", description: "Closes the open log.", palette: "Close log", run: () => st().closeLog() },
     {
+      name: "studio.connect",
+      description: "Streams a robot's NetworkTables live into Studio (every view works on it). address: team number (10.TE.AM.2), \"sim\" for a simulator on this computer, or host[:port]. source \"phoenix\" reads the robot's Phoenix Diagnostics server (port 1250) instead: Phoenix 6 devices' signals as Phoenix6/<device>/<signal>. What's received (logging / low bandwidth) and how much is kept: studio.preferences.",
+      params: {
+        address: { type: "string", description: "Team number, sim, or host[:port] (default: the app's robot address)" },
+        source: { type: "string", enum: ["nt", "phoenix"], description: "nt (NetworkTables, default) or phoenix (Phoenix Diagnostics)" },
+      },
+      run: (a) => {
+        const address = a.address === undefined || a.address === "" ? (host.robot ?? "sim") : String(a.address);
+        st().connectLive(address, { source: a.source === "phoenix" ? "phoenix" : "nt" });
+        return studioStatus().live;
+      },
+    },
+    { name: "studio.disconnect", description: "Stops streaming from the robot. What was recorded stays open.", palette: "Disconnect from robot", run: () => st().disconnectLive() },
+    {
+      name: "studio.follow_live",
+      description: "Makes the cursor and graphs follow the newest live data again (on: false stops following).",
+      params: { on: { type: "boolean", description: "Follow (default true)" } },
+      run: (a) => st().followLive(a.on !== false),
+    },
+    {
       name: "studio.list_signals",
       description: "Signals in the open log with type and sample count. filter: words that must all appear in the name.",
       params: { filter: { type: "string", description: "Words to match" }, limit: { type: "number", description: "Default 200" }, offset: { type: "number", description: "Skip this many" }, fields: { type: "boolean", description: "Also list struct fields and array elements of matches" } },
@@ -150,7 +190,7 @@ export function studioCommands(host: StudioHost): Command[] {
           return { id };
         });
         const pane = st().addPane(kind, { signals, title: a.title as string | undefined, target: a.target as string | undefined, side: a.side as "left" | undefined });
-        return { pane: pane.id, ...studioStatus() };
+        return { pane: pane.id, kind: pane.kind, signals: pane.signals.map((x) => x.id) };
       },
     },
     { name: "studio.remove_pane", description: "Closes a pane.", params: { pane: { type: "string", description: "Pane id", required: true } }, run: (a) => st().removePane(String(a.pane)) },
@@ -185,7 +225,7 @@ export function studioCommands(host: StudioHost): Command[] {
     },
     {
       name: "studio.configure_pane",
-      description: "Changes a pane: title, kind, or options (field: season 2025|2026, robotSize m, trail s, camera orbit|follow; swerve: maxSpeed; joysticks: joystick 0-5; video: offset s).",
+      description: "Changes a pane: title, kind, or options (field: season 2025|2026, robotSize m, trail s, camera orbit|follow|ds|fixed, station auto|0-5 (blue 1-3, red 1-3), fixedCamera index, fov degrees, robot model name; swerve: maxSpeed m/s, sizeX/sizeY m (frame), orientation 0|90|180|270 (where the robot front points, degrees counterclockwise from right; 90 = up); points: width/height (camera resolution px, 0 = fit to the points), orientation xr,yd|xr,yu|xu,yl, origin ul|ur|ll|lr|c (per-signal settings: studio.signal_options); joysticks: joystick 0-5; video: offset s, locked).",
       params: { pane: { type: "string", description: "Pane id", required: true }, title: { type: "string", description: "New title" }, kind: { type: "string", description: "New view type", enum: PANE_KINDS }, options: { type: "object", description: "Options to merge" } },
       run: (a) =>
         st().updatePane(String(a.pane), (p) => ({
@@ -314,6 +354,7 @@ export function studioCommands(host: StudioHost): Command[] {
         switch (a.action) {
           case "new":
           case "auto":
+            if (a.action === "auto") need();
             return { id: st().newDashboard(a.name as string | undefined, a.action === "auto").id };
           case "select":
             return st().selectDashboard(find().id);
@@ -382,5 +423,7 @@ export function studioCommands(host: StudioHost): Command[] {
 }
 
 export function useStudioCommands(host: StudioHost) {
-  useEffect(() => registerCommands(studioCommands(host)), [host]);
+  useEffect(() => {
+    return registerCommands([...studioCommands(host), ...moreStudioCommands(host), ...analysisCommands({ need, resolveSignal }), ...viewCommands()]);
+  }, [host]);
 }

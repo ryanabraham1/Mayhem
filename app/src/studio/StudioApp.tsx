@@ -1,15 +1,27 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Command, FilePlus2, FolderOpen, LayoutGrid, Lock, MoreHorizontal, PanelLeft, PanelRight, Plus, TriangleAlert, Upload, X } from "lucide-react";
+import { Command, Download, FilePlus2, FolderOpen, Keyboard, LayoutGrid, Lock, MoreHorizontal, PanelLeft, PanelRight, PictureInPicture2, Plus, Radio, Search, TriangleAlert, Unplug, X } from "lucide-react";
 import { useStudio } from "./store";
 import { activeDashboard, PANE_KINDS, PANE_LABEL, PALETTE, parseWorkspace, type Dashboard } from "./core/layout.ts";
 import { EntryBrowser } from "./EntryBrowser";
 import { DashboardView, PANE_ICON } from "./Tiles";
 import { Timeline } from "./Timeline";
+import { LiveSessions } from "./LiveSessions";
 import { CommandPalette } from "./CommandPalette";
 import { MenuHost, openMenu, type MenuItem } from "./Menu";
 import { useStudioCommands, type StudioHost } from "./commands";
-import { openFile } from "./actions";
+import { addFiles, openFiles } from "./actions";
+import { addLibraryLog, OpenLogTools } from "./LogTools";
+import { LiveOptions } from "./LiveOptions";
+import { usePrefs } from "./prefs";
+import { ExportDialog } from "./ExportDialog";
+import { LOG_FILE_ACCEPT } from "./core/convert.ts";
+import { setHootConverter } from "./hoot";
+import { HootNotice } from "./HootNotice";
 import { formatTime } from "./views/canvas";
+import { useShortcuts, useShortcutCommands, type ShortcutHost } from "./shortcuts";
+import { ShortcutsHelp } from "./ShortcutsHelp";
+import { popOut, setWindowOpener, useHubSync } from "./popout";
+import { setVideoHost } from "./video/videoHost";
 import "./studio.css";
 
 function download(name: string, text: string) {
@@ -20,23 +32,49 @@ function download(name: string, text: string) {
   URL.revokeObjectURL(a.href);
 }
 
-function DashboardList({ editing, setEditing }: { editing: string | null; setEditing: (id: string | null) => void }) {
+const LIBRARY_KEY = "mayhem.studio.library";
+const remembered = (key: string, fallback: boolean) => {
+  try {
+    const v = localStorage.getItem(key);
+    return v === null ? fallback : v === "open";
+  } catch {
+    return fallback;
+  }
+};
+const remember = (key: string, open: boolean) => {
+  try {
+    localStorage.setItem(key, open ? "open" : "closed");
+  } catch {
+    /* storage blocked */
+  }
+};
+
+const DASHBOARD_MIME = "application/x-mayhem-dashboard";
+
+/** One tab per dashboard, grouped by folder; right-click or ⋯ for rename, lock, folder, color, delete; drag to reorder. */
+function DashboardTabs({ editing, setEditing, importDashboards }: { editing: string | null; setEditing: (id: string | null) => void; importDashboards: () => void }) {
   const workspace = useStudio((s) => s.workspace);
+  const hasLog = useStudio((s) => !!s.log);
   const s = useStudio.getState;
-  const groups = useMemo(() => {
-    const map = new Map<string, Dashboard[]>();
-    for (const d of workspace.dashboards) {
-      const key = d.folder ?? "";
-      if (!map.has(key)) map.set(key, []);
-      map.get(key)!.push(d);
-    }
-    return [...map.entries()].sort(([a], [b]) => (a === "" ? -1 : b === "" ? 1 : a.localeCompare(b)));
-  }, [workspace]);
+  const ordered = useMemo(() => [...workspace.dashboards].sort((a, b) => (a.folder ?? "").localeCompare(b.folder ?? "")), [workspace]);
+  // Dragging a tab moves it before or after the tab it is dropped on (into that tab's folder).
+  const [drag, setDrag] = useState<{ id: string; over?: string; after?: boolean } | null>(null);
+  const dropTab = (target: Dashboard, after: boolean) => {
+    const id = drag?.id;
+    setDrag(null);
+    if (!id || id === target.id) return;
+    const st = s();
+    if ((st.workspace.dashboards.find((x) => x.id === id)?.folder ?? undefined) !== (target.folder ?? undefined)) st.changeDashboard((x) => ({ ...x, folder: target.folder }), id);
+    const rest = s().workspace.dashboards.filter((x) => x.id !== id);
+    const at = rest.findIndex((x) => x.id === target.id);
+    s().moveDashboard(id, at + (after ? 1 : 0));
+  };
+  const rename = (d: Dashboard, name: string) => s().setWorkspace({ ...s().workspace, dashboards: s().workspace.dashboards.map((x) => (x.id === d.id ? { ...x, name } : x)) });
   const menu = (d: Dashboard, x: number, y: number) => {
     const folders = [...new Set(workspace.dashboards.map((x) => x.folder).filter(Boolean))] as string[];
     const items: MenuItem[] = [
       { label: "Rename", run: () => setEditing(d.id) },
-      { label: d.locked ? "Unlock" : "Lock", run: () => s().setWorkspace({ ...s().workspace, dashboards: s().workspace.dashboards.map((x) => (x.id === d.id ? { ...x, locked: !d.locked } : x)) }) },
+      { label: d.locked ? "Unlock" : "Lock", run: () => s().changeDashboard((x) => ({ ...x, locked: !d.locked }), d.id) },
       { label: "Duplicate", run: () => s().setWorkspace({ ...s().workspace, dashboards: [...s().workspace.dashboards, { ...structuredClone(d), id: `dash-${Date.now().toString(36)}`, name: `${d.name} copy`, locked: false }] }) },
       { label: "Export…", run: () => download(`${d.name}.dashboard.json`, JSON.stringify({ version: 1, dashboards: [d], active: d.id }, null, 2)) },
       { separator: true },
@@ -54,80 +92,323 @@ function DashboardList({ editing, setEditing }: { editing: string | null; setEdi
       { separator: true },
       ...PALETTE.slice(0, 8).map((c) => ({ label: "Color", swatch: c, checked: d.color === c, run: () => s().changeDashboard((x) => ({ ...x, color: c }), d.id) })),
       { separator: true },
-      { label: "Delete", danger: true, run: () => s().deleteDashboard(d.id) },
+      { label: "Delete", danger: true, disabled: workspace.dashboards.length < 2, run: () => s().deleteDashboard(d.id) },
     ];
     openMenu(x, y, items);
   };
   return (
-    <nav className="st-dashboards" aria-label="Dashboards">
-      {groups.map(([folder, list]) => (
-        <div key={folder || "-"} className="st-dash-group">
-          {folder && <div className="st-dash-folder">{folder}</div>}
-          {list.map((d) =>
-            editing === d.id ? (
-              <input
-                key={d.id}
-                className="st-dash-edit"
-                defaultValue={d.name}
-                autoFocus
-                aria-label="Dashboard name"
-                onFocus={(e) => e.target.select()}
-                onBlur={(e) => {
-                  const name = e.target.value.trim();
-                  if (name) s().setWorkspace({ ...s().workspace, dashboards: s().workspace.dashboards.map((x) => (x.id === d.id ? { ...x, name } : x)) });
-                  setEditing(null);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-                  if (e.key === "Escape") setEditing(null);
-                }}
-              />
-            ) : (
-              <button
-                key={d.id}
-                className={`st-dash ${d.id === workspace.active ? "is-active" : ""}`}
-                aria-current={d.id === workspace.active ? "page" : undefined}
-                onClick={() => s().selectDashboard(d.id)}
-                onDoubleClick={() => setEditing(d.id)}
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                  menu(d, e.clientX, e.clientY);
-                }}
-              >
-                <i style={{ background: d.color ?? "var(--faint)" }} />
-                <span>{d.name}</span>
-                {d.locked && <Lock size={11} aria-label="Locked" />}
-                <span
-                  className="st-dash-more"
-                  role="button"
-                  tabIndex={-1}
-                  aria-label={`${d.name} options`}
-                  onClick={(e) => {
-                    e.stopPropagation();
+    <div className="st-tabs">
+      <div className="st-tab-list" role="tablist" aria-label="Dashboards">
+        {ordered.map((d, i) => {
+          const folderStart = d.folder && d.folder !== ordered[i - 1]?.folder;
+          return (
+            <div
+              key={d.id}
+              className={`st-tab-wrap ${drag?.id === d.id ? "is-dragging" : ""} ${drag && drag.over === d.id && drag.id !== d.id ? (drag.after ? "is-drop-after" : "is-drop-before") : ""}`}
+              draggable={editing !== d.id}
+              onDragStart={(e) => {
+                e.dataTransfer.setData(DASHBOARD_MIME, d.id);
+                e.dataTransfer.effectAllowed = "move";
+                setDrag({ id: d.id });
+              }}
+              onDragOver={(e) => {
+                if (!drag || !e.dataTransfer.types.includes(DASHBOARD_MIME)) return;
+                e.preventDefault();
+                const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                const after = e.clientX > r.left + r.width / 2;
+                if (drag.over !== d.id || drag.after !== after) setDrag({ ...drag, over: d.id, after });
+              }}
+              onDrop={(e) => {
+                if (!drag) return;
+                e.preventDefault();
+                const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                dropTab(d, e.clientX > r.left + r.width / 2);
+              }}
+              onDragEnd={() => setDrag(null)}
+            >
+              {folderStart && <span className="st-tab-folder">{d.folder}</span>}
+              {editing === d.id ? (
+                <input
+                  className="st-tab-edit"
+                  defaultValue={d.name}
+                  autoFocus
+                  aria-label="Dashboard name"
+                  onFocus={(e) => e.target.select()}
+                  onBlur={(e) => {
+                    const name = e.target.value.trim();
+                    if (name) rename(d, name);
+                    setEditing(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+                    if (e.key === "Escape") setEditing(null);
+                  }}
+                />
+              ) : (
+                <button
+                  role="tab"
+                  className="st-tab"
+                  aria-selected={d.id === workspace.active}
+                  title={d.folder ? `${d.folder} / ${d.name}` : d.name}
+                  onClick={() => s().selectDashboard(d.id)}
+                  onDoubleClick={() => setEditing(d.id)}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
                     menu(d, e.clientX, e.clientY);
                   }}
                 >
-                  <MoreHorizontal size={13} />
-                </span>
-              </button>
-            ),
-          )}
-        </div>
-      ))}
-    </nav>
+                  {d.color && <i style={{ background: d.color }} />}
+                  <span>{d.name}</span>
+                  {d.locked && <Lock size={11} aria-label="Locked" />}
+                  <span
+                    className="st-tab-more"
+                    role="button"
+                    tabIndex={-1}
+                    aria-label={`${d.name} options`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      menu(d, e.clientX, e.clientY);
+                    }}
+                  >
+                    <MoreHorizontal size={13} />
+                  </span>
+                </button>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      <button
+        className="st-icon-btn"
+        aria-label="New dashboard"
+        title="New dashboard"
+        onClick={(e) =>
+          openMenu(e.clientX, e.clientY, [
+            { label: "Empty dashboard", run: () => setEditing(useStudio.getState().newDashboard().id) },
+            { label: "Built from this log", disabled: !hasLog, run: () => useStudio.getState().newDashboard(undefined, true) },
+            { separator: true },
+            { label: "Import dashboards…", run: importDashboards },
+            { label: "Export all dashboards", run: () => download("mayhem-dashboards.json", JSON.stringify(useStudio.getState().workspace, null, 2)) },
+          ])
+        }
+      >
+        <Plus size={15} />
+      </button>
+    </div>
   );
 }
 
-export function StudioApp({ host = {}, brand, extraSidebar }: { host?: StudioHost; brand?: ReactNode; extraSidebar?: ReactNode }) {
+/** The open log and the logs it can switch to: the app's library, plus whatever the host adds (team cloud). */
+const ROBOT_KEY = "mayhem.studio.robot";
+/** Live NetworkTables: where to connect, the connection's state, and saving what was recorded. */
+function RobotSection({ defaultAddress, setRobot }: { defaultAddress?: string; setRobot?: (address: string) => void }) {
+  const live = useStudio((s) => s.live);
+  const log = useStudio((s) => s.log);
+  // In the app the robot address is the app's (the Robot page shows the same one); on its own Studio remembers one.
+  const [address, setAddress] = useState(() => {
+    if (setRobot) return defaultAddress ?? "";
+    try {
+      return localStorage.getItem(ROBOT_KEY) ?? defaultAddress ?? "";
+    } catch {
+      return defaultAddress ?? "";
+    }
+  });
+  useEffect(() => {
+    if (setRobot && defaultAddress !== undefined) setAddress(defaultAddress);
+  }, [setRobot, defaultAddress]);
+  const insecure = typeof location !== "undefined" && location.protocol === "https:";
+  const connect = () => {
+    const a = address.trim() || defaultAddress || "sim";
+    if (setRobot) setRobot(a);
+    else
+      try {
+        localStorage.setItem(ROBOT_KEY, a);
+      } catch {
+        /* storage blocked */
+      }
+    useStudio.getState().connectLive(a, { source: usePrefs.getState().liveSource });
+  };
+  const save = () => {
+    const bytes = useStudio.getState().liveBytes();
+    if (!bytes) return;
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: "application/octet-stream" }));
+    a.download = `live_${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}.wpilog`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+  return (
+    <section className="st-lib-section" aria-label="Live robot">
+      <div className="st-lib-head">
+        <h2>Live robot</h2>
+        {live && <span className={`st-live-dot is-${live.state}`} title={live.state} />}
+      </div>
+      {live ? (
+        <>
+          <p className="st-lib-note" role="status">
+            {live.state === "connected" ? `Streaming from ${live.host}` : live.state === "connecting" ? `Connecting to ${live.host}…` : (live.detail ?? `Waiting for ${live.host}…`)}
+            {log && live.state === "connected" ? ` · ${log.entries.length.toLocaleString()} signals` : ""}
+            {live.full ? ". The recording is full (1 GB), so new values aren't recorded: save it, then connect again to keep watching." : ""}
+          </p>
+          <LiveOptions />
+          <div className="st-lib-actions">
+            <button className="st-btn st-btn-sm" onClick={() => useStudio.getState().disconnectLive()}>
+              <Unplug size={13} /> Disconnect
+            </button>
+            <button className="st-btn st-btn-sm" disabled={!log} onClick={save} title="Save everything recorded so far as a .wpilog file">
+              <Download size={13} /> Save log
+            </button>
+          </div>
+        </>
+      ) : insecure ? (
+        <p className="st-lib-note">Live data needs the Mayhem desktop app: browsers block robot connections from secure pages.</p>
+      ) : (
+        <form
+          className="st-lib-connect"
+          onSubmit={(e) => {
+            e.preventDefault();
+            connect();
+          }}
+        >
+          <label className="st-search">
+            <input value={address} onChange={(e) => setAddress(e.target.value)} placeholder={defaultAddress ? defaultAddress : "Team number or address"} aria-label="Robot address" spellCheck={false} />
+          </label>
+          <button type="submit" className="st-btn st-btn-sm st-btn-primary">
+            <Radio size={13} /> Connect
+          </button>
+          <p className="st-lib-note">Team number, an address, or sim for a simulator on this computer.</p>
+          <LiveOptions />
+        </form>
+      )}
+    </section>
+  );
+}
+
+function LibraryPanel({ host, extra, openFilePicker }: { host: StudioHost; extra?: ReactNode; openFilePicker: () => void }) {
+  const log = useStudio((s) => s.log);
+  const status = useStudio((s) => s.status);
+  const loadMs = useStudio((s) => s.loadMs);
+  const [filter, setFilter] = useState("");
+  const [opening, setOpening] = useState<string | null>(null);
+  const library = host.library?.() ?? null;
+  const live = useStudio((s) => s.live);
+  const shown = library?.filter((l) => l.name.toLowerCase().includes(filter.trim().toLowerCase()));
+  return (
+    <aside className="st-library" aria-label="Library">
+      <RobotSection defaultAddress={host.robot} setRobot={host.setRobot} />
+      <LiveSessions />
+      <section className="st-lib-section" hidden={!!live}>
+        <div className="st-lib-head">
+          <h2>Open log</h2>
+          {log && (
+            <button className="st-icon-btn" aria-label="Close log" title="Close log" onClick={() => useStudio.getState().closeLog()}>
+              <X size={14} />
+            </button>
+          )}
+        </div>
+        {log ? (
+          <div className="st-lib-current">
+            <strong title={log.name}>{log.name}</strong>
+            <span>
+              {formatTime(log.duration, 0)} · {log.entries.length.toLocaleString()} signals · {(log.sizeBytes / 1e6).toFixed(1)} MB
+            </span>
+            {loadMs !== undefined && <span>Opened in {loadMs < 1000 ? `${Math.round(loadMs)} ms` : `${(loadMs / 1000).toFixed(2)} s`}</span>}
+          </div>
+        ) : (
+          <p className="st-lib-note">{status === "loading" ? "Opening…" : "No log open."}</p>
+        )}
+        <OpenLogTools openFilePicker={openFilePicker} />
+      </section>
+      {library && (
+        <section className="st-lib-section is-grow">
+          <div className="st-lib-head">
+            <h2>Library</h2>
+            <span className="st-lib-count">{library.length}</span>
+          </div>
+          {library.length > 6 && (
+            <label className="st-search">
+              <Search size={13} />
+              <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filter logs" aria-label="Filter library logs" />
+            </label>
+          )}
+          {library.length === 0 ? (
+            <p className="st-lib-note">Logs you import on the Logs page show up here.</p>
+          ) : (
+            <ul className="st-lib-list">
+              {shown!.map((l) => (
+                <li key={l.id} className="st-lib-item-wrap">
+                  <button
+                    className="st-lib-item"
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      openMenu(e.clientX, e.clientY, [
+                        { label: "Open", run: () => void host.openLibraryLog?.(l.id).catch((err) => useStudio.setState({ error: err instanceof Error ? err.message : String(err) })) },
+                        { label: "Add to the open log", disabled: !log || !!live || !host.readLibraryLog, run: () => void addLibraryLog(host, l.id).catch(() => undefined) },
+                      ]);
+                    }}
+                    aria-current={log?.name === l.name ? "true" : undefined}
+                    disabled={opening !== null}
+                    onClick={async () => {
+                      setOpening(l.id);
+                      try {
+                        await host.openLibraryLog?.(l.id);
+                      } catch (e) {
+                        // Opening can fail before the store sees the bytes (a missing file).
+                        useStudio.setState({ error: e instanceof Error ? e.message : String(e) });
+                      } finally {
+                        setOpening(null);
+                      }
+                    }}
+                  >
+                    <span>{l.name}</span>
+                    <em>{opening === l.id ? "Opening…" : l.duration !== undefined ? formatTime(l.duration, 0) : ""}</em>
+                  </button>
+                  {log && !live && host.readLibraryLog && log.name !== l.name && (
+                    <button
+                      className="st-icon-btn st-lib-add"
+                      aria-label={`Add ${l.name} to the open log`}
+                      title="Add to the open log, lined up in time"
+                      disabled={opening !== null}
+                      onClick={async () => {
+                        setOpening(l.id);
+                        try {
+                          await addLibraryLog(host, l.id);
+                        } catch {
+                          /* shown in the error banner */
+                        } finally {
+                          setOpening(null);
+                        }
+                      }}
+                    >
+                      <Plus size={13} />
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
+      {extra}
+    </aside>
+  );
+}
+
+export function StudioApp({ host = {}, brand, libraryExtra }: { host?: StudioHost; brand?: ReactNode; libraryExtra?: ReactNode }) {
   useStudioCommands(host);
+  useEffect(() => {
+    setHootConverter(host.convertHoot ?? null);
+    return () => setHootConverter(null);
+  }, [host.convertHoot]);
   const log = useStudio((s) => s.log);
   const status = useStudio((s) => s.status);
   const error = useStudio((s) => s.error);
-  const loadMs = useStudio((s) => s.loadMs);
   const workspace = useStudio((s) => s.workspace);
+  const live = useStudio((s) => s.live);
   const d = activeDashboard(workspace);
   const [palette, setPalette] = useState(false);
-  const [sidebar, setSidebar] = useState(true);
+  const [library, setLibraryOpen] = useState(() => remembered(LIBRARY_KEY, true));
+  const setLibrary = (open: boolean) => (setLibraryOpen(open), remember(LIBRARY_KEY, open));
   const [entries, setEntries] = useState(true);
   const [maximized, setMaximized] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
@@ -135,6 +416,38 @@ export function StudioApp({ host = {}, brand, extraSidebar }: { host?: StudioHos
   const [dismissed, setDismissed] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const importInput = useRef<HTMLInputElement>(null);
+  const [help, setHelp] = useState(false);
+  useHubSync();
+  useEffect(() => {
+    setWindowOpener(host.openWindow ?? null);
+    return () => setWindowOpener(null);
+  }, [host.openWindow]);
+  useEffect(() => {
+    setVideoHost(host.video ?? null);
+    return () => setVideoHost(null);
+  }, [host.video]);
+  const popOutFocused = () => {
+    const st = useStudio.getState();
+    const dash = activeDashboard(st.workspace);
+    const pane = st.focused && dash.panes[st.focused] ? dash.panes[st.focused] : null;
+    popOut(dash.id, pane?.id, pane ? (pane.title ?? PANE_LABEL[pane.kind]) : dash.name).catch((e) => useStudio.setState({ error: e instanceof Error ? e.message : String(e) }));
+  };
+  const shortcutHost = useMemo<ShortcutHost>(
+    () => ({
+      toggleSignals: () => setEntries((v) => !v),
+      toggleLibrary: () => setLibraryOpen((v) => (remember(LIBRARY_KEY, !v), !v)),
+      toggleHelp: () => setHelp((v) => !v),
+      openFile: () => fileInput.current?.click(),
+      addViewMenu: () => {
+        const r = document.querySelector('[aria-label="More views"]')?.getBoundingClientRect();
+        openMenu(r ? r.left : 200, r ? r.bottom + 4 : 60, PANE_KINDS.map((k) => ({ label: PANE_LABEL[k], run: () => useStudio.getState().addPane(k) })));
+      },
+      popOut: popOutFocused,
+    }),
+    [],
+  );
+  useShortcuts(shortcutHost, palette || help);
+  useShortcutCommands(shortcutHost);
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -191,10 +504,10 @@ export function StudioApp({ host = {}, brand, extraSidebar }: { host?: StudioHos
     return () => window.removeEventListener("keydown", key);
   }, [palette]);
 
-  const open = async (file: File | undefined) => {
-    if (!file) return;
+  const open = async (files: FileList | null | undefined) => {
+    if (!files?.length) return;
     try {
-      await openFile(file);
+      await openFiles([...files]);
     } catch {
       /* shown in the error banner from the store */
     }
@@ -222,12 +535,15 @@ export function StudioApp({ host = {}, brand, extraSidebar }: { host?: StudioHos
         if (!e.dataTransfer.files.length) return;
         e.preventDefault();
         setDragging(false);
-        void open(e.dataTransfer.files[0]);
+        // With a log open, the drop zone offers "Add to this log" beside "Open".
+        if ((e.target as HTMLElement).closest?.("[data-drop='add']")) void addFiles([...e.dataTransfer.files]).catch(() => undefined);
+        else void open(e.dataTransfer.files);
       }}
     >
       <MenuHost />
       <CommandPalette open={palette} close={() => setPalette(false)} />
-      <input ref={fileInput} type="file" accept=".wpilog,.wpilog.gz,.gz" hidden aria-label="Open log file" onChange={(e) => (void open(e.target.files?.[0]), (e.target.value = ""))} />
+      {help && <ShortcutsHelp host={shortcutHost} close={() => setHelp(false)} />}
+      <input ref={fileInput} type="file" accept={LOG_FILE_ACCEPT} multiple hidden aria-label="Open log file" onChange={(e) => (void open(e.target.files), (e.target.value = ""))} />
       <input
         ref={importInput}
         type="file"
@@ -249,85 +565,41 @@ export function StudioApp({ host = {}, brand, extraSidebar }: { host?: StudioHos
           }
         }}
       />
-      {sidebar && (
-        <aside className="st-side" aria-label="Studio sidebar">
-          {brand}
-          <div className="st-log-card">
-            {log ? (
-              <>
-                <strong title={log.name}>{log.name}</strong>
-                <span>
-                  {formatTime(log.duration, 0)} · {log.entries.length.toLocaleString()} signals · {(log.sizeBytes / 1e6).toFixed(1)} MB
-                </span>
-                {loadMs !== undefined && <span className="st-muted">Opened in {loadMs < 1000 ? `${Math.round(loadMs)} ms` : `${(loadMs / 1000).toFixed(2)} s`}</span>}
-              </>
-            ) : (
-              <span className="st-muted">{status === "loading" ? "Opening…" : "No log open"}</span>
-            )}
-            <div className="st-log-actions">
-              <button className="st-btn st-btn-primary" onClick={() => fileInput.current?.click()}>
-                <FolderOpen size={14} /> Open log
+      <div className="st-toolbar">
+        {brand}
+        <button className={`st-icon-btn ${library ? "is-on" : ""}`} aria-label={library ? "Hide library" : "Show library"} aria-pressed={library} title="Library" onClick={() => setLibrary(!library)}>
+          <PanelLeft size={15} />
+        </button>
+        <DashboardTabs editing={editing} setEditing={setEditing} importDashboards={() => importInput.current?.click()} />
+        <div className="st-toolbar-views" role="toolbar" aria-label="Add a view">
+          {(["graph", "field2d", "field3d", "table", "stats", "swerve", "console"] as const).map((k) => {
+            const Icon = PANE_ICON[k];
+            return (
+              <button key={k} className="st-icon-btn" aria-label={`Add ${PANE_LABEL[k].toLowerCase()}`} title={`Add ${PANE_LABEL[k].toLowerCase()}`} disabled={d.locked} onClick={() => useStudio.getState().addPane(k)}>
+                <Icon size={15} />
               </button>
-              {log && (
-                <button className="st-icon-btn" aria-label="Close log" title="Close log" onClick={() => useStudio.getState().closeLog()}>
-                  <X size={14} />
-                </button>
-              )}
-            </div>
-          </div>
-          {extraSidebar}
-          <div className="st-side-head">
-            <span>Dashboards</span>
-            <button
-              className="st-icon-btn"
-              aria-label="New dashboard"
-              title="New dashboard"
-              onClick={(e) =>
-                openMenu(e.clientX, e.clientY, [
-                  { label: "Empty dashboard", run: () => setEditing(useStudio.getState().newDashboard().id) },
-                  { label: "Built from this log", disabled: !log, run: () => useStudio.getState().newDashboard(undefined, true) },
-                  { separator: true },
-                  { label: "Import dashboards…", run: () => importInput.current?.click() },
-                  { label: "Export all dashboards", run: () => download("mayhem-dashboards.json", JSON.stringify(useStudio.getState().workspace, null, 2)) },
-                ])
-              }
-            >
-              <Plus size={14} />
-            </button>
-          </div>
-          <DashboardList editing={editing} setEditing={setEditing} />
-        </aside>
-      )}
-      <div className="st-main">
-        <div className="st-toolbar">
-          <button className={`st-icon-btn ${sidebar ? "is-on" : ""}`} aria-label={sidebar ? "Hide sidebar" : "Show sidebar"} title="Sidebar" onClick={() => setSidebar((v) => !v)}>
-            <PanelLeft size={15} />
-          </button>
-          <h2 className="st-dash-title">
-            {d.color && <i style={{ background: d.color }} />}
-            {d.name}
-            {d.locked && <Lock size={12} aria-label="Locked" />}
-          </h2>
-          <div className="st-toolbar-views" role="toolbar" aria-label="Add a view">
-            {(["graph", "field2d", "field3d", "table", "stats", "swerve", "console"] as const).map((k) => {
-              const Icon = PANE_ICON[k];
-              return (
-                <button key={k} className="st-icon-btn" aria-label={`Add ${PANE_LABEL[k].toLowerCase()}`} title={`Add ${PANE_LABEL[k].toLowerCase()}`} disabled={d.locked} onClick={() => useStudio.getState().addPane(k)}>
-                  <Icon size={15} />
-                </button>
-              );
-            })}
-            <button className="st-icon-btn" aria-label="More views" title="More views" disabled={d.locked} onClick={addMenu}>
-              <LayoutGrid size={15} />
-            </button>
-          </div>
-          <button className="st-palette-btn" onClick={() => setPalette(true)} aria-label="Open command palette">
-            <Command size={13} /> <span>Search</span> <kbd>⌘K</kbd>
-          </button>
-          <button className={`st-icon-btn ${entries ? "is-on" : ""}`} aria-label={entries ? "Hide signals" : "Show signals"} title="Signals" onClick={() => setEntries((v) => !v)}>
-            <PanelRight size={15} />
+            );
+          })}
+          <button className="st-icon-btn" aria-label="More views" title="More views" disabled={d.locked} onClick={addMenu}>
+            <LayoutGrid size={15} />
           </button>
         </div>
+        <button className="st-icon-btn" aria-label="Pop out into a window" title="Pop the focused pane (or this dashboard) out into its own window (Ctrl+Shift+T)" onClick={popOutFocused}>
+          <PictureInPicture2 size={15} />
+        </button>
+        <button className="st-icon-btn" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)" onClick={() => setHelp(true)}>
+          <Keyboard size={15} />
+        </button>
+        <button className="st-palette-btn" onClick={() => setPalette(true)} aria-label="Open command palette">
+          <Search size={13} /> <span>Search</span> <kbd>⌘K</kbd>
+        </button>
+        <button className={`st-icon-btn ${entries ? "is-on" : ""}`} aria-label={entries ? "Hide signals" : "Show signals"} aria-pressed={entries} title="Signals" onClick={() => setEntries((v) => !v)}>
+          <PanelRight size={15} />
+        </button>
+      </div>
+      <div className="st-work">
+        {library && <LibraryPanel host={host} extra={libraryExtra} openFilePicker={() => fileInput.current?.click()} />}
+        <div className="st-main">
         {error && error !== dismissed && (
           <div className="st-banner" role="alert">
             <TriangleAlert size={15} />
@@ -337,6 +609,7 @@ export function StudioApp({ host = {}, brand, extraSidebar }: { host?: StudioHos
             </button>
           </div>
         )}
+        <HootNotice />
         {log?.truncated && (
           <div className="st-banner is-warn" role="status">
             <TriangleAlert size={15} />
@@ -353,10 +626,10 @@ export function StudioApp({ host = {}, brand, extraSidebar }: { host?: StudioHos
                   <FilePlus2 size={22} />
                 </span>
                 <h1>Open a robot log</h1>
-                <p>Drop a .wpilog here, or open one. Logs open in a moment, even large ones, and nothing leaves this computer.</p>
+                <p>Drop a log here, pick one from the library, or connect to a robot to watch it live.</p>
                 <div className="st-empty-actions">
                   <button className="st-btn st-btn-primary" onClick={() => fileInput.current?.click()}>
-                    <Upload size={14} /> Open log
+                    <FolderOpen size={14} /> Open file…
                   </button>
                   <button className="st-btn" onClick={() => setPalette(true)}>
                     <Command size={14} /> Commands
@@ -379,14 +652,38 @@ export function StudioApp({ host = {}, brand, extraSidebar }: { host?: StudioHos
           )}
           {status === "loading" && (
             <div className="st-loading" role="status">
-              <span className="st-spinner" /> Opening log…
+              <span className="st-spinner" /> {live ? (live.state === "connected" ? `Waiting for data from ${live.host}…` : `Connecting to ${live.host}…`) : "Opening log…"}
+              {live && (
+                <button className="st-btn st-btn-sm" onClick={() => useStudio.getState().disconnectLive()}>
+                  Cancel
+                </button>
+              )}
             </div>
           )}
         </div>
-        <Timeline />
+          {(log || status === "loading") && <Timeline />}
+        </div>
+        {entries && log && <EntryBrowser />}
       </div>
-      {entries && <EntryBrowser />}
-      {dragging && <div className="st-dropzone">Drop to open</div>}
+      {dragging && (log && !live ? <SplitDropzone /> : <div className="st-dropzone">Drop to open</div>)}
+      <ExportDialog />
+    </div>
+  );
+}
+
+/** Dropping files with a log open: open them instead, or add them to it (AdvantageScope's Add New Log). */
+function SplitDropzone() {
+  const [hot, setHot] = useState<"open" | "add">("open");
+  return (
+    <div className="st-dropzone is-split">
+      <div className={`st-drop-target ${hot === "open" ? "is-hot" : ""}`} data-drop="open" onDragOver={() => setHot("open")}>
+        Open
+        <small>Replace the open log</small>
+      </div>
+      <div className={`st-drop-target ${hot === "add" ? "is-hot" : ""}`} data-drop="add" onDragOver={() => setHot("add")}>
+        Add to this log
+        <small>Lined up in time, under /Log1, /Log2…</small>
+      </div>
     </div>
   );
 }

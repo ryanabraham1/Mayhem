@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Activity,
   ArrowUpCircle,
@@ -15,6 +15,7 @@ import {
   X,
   Cpu,
   FlaskConical,
+  ChartSpline,
 } from "lucide-react";
 import { useSuiteProject, type SuiteState } from "./useSuiteProject";
 import { RobotProvider, useLiveStatus, useRobot } from "./robot";
@@ -34,6 +35,8 @@ import { accents, SettingsPage, type Accent, type ThemeChoice } from "./settings
 import { desktop, invoke } from "./native";
 import { ContextMenuHost } from "./ContextMenu";
 import { installUpdate, startUpdateChecks, useUpdater } from "../updater";
+import { useStudioLink } from "./studio/studioLink";
+import { useAppControl } from "./appControl";
 import "./suite.css";
 import appPackage from "../../package.json";
 
@@ -46,8 +49,12 @@ export type Page =
   | "states"
   | "sim"
   | "logs"
+  | "studio"
   | "robot"
   | "settings";
+export const PAGES: readonly Page[] = ["overview", "changes", "autos", "states", "sim", "logs", "studio", "robot", "settings"];
+// Studio (and its 3D view) loads when first opened, so the app starts as fast as before.
+const StudioPage = lazy(() => import("./studio/StudioPage"));
 const navigation = [
   { id: "overview", name: "Overview", icon: LayoutDashboard },
   { id: "changes", name: "Changes", icon: GitCompare },
@@ -55,6 +62,7 @@ const navigation = [
   { id: "states", name: "State machines", icon: GitBranch },
   { id: "sim", name: "Simulation", icon: FlaskConical },
   { id: "logs", name: "Logs", icon: Activity },
+  { id: "studio", name: "Studio", icon: ChartSpline },
   { id: "robot", name: "Robot", icon: Cpu },
 ] as const;
 const PAGE_KEY = "mayhem.page.v1";
@@ -138,7 +146,7 @@ function Shell({
   dark: boolean;
 }) {
   const [page, setPageState] = useState<Page>(() =>
-    load<Page>(PAGE_KEY, ["overview", "changes", "autos", "states", "sim", "logs", "robot", "settings"], "overview"),
+    load<Page>(PAGE_KEY, PAGES, "overview"),
   );
   const [accent, setAccent] = useState(() => load<Accent>(ACCENT_KEY, accents, "Purple"));
   useEffect(() => {
@@ -147,7 +155,7 @@ function Shell({
       localStorage.setItem(ACCENT_KEY, accent);
     } catch {}
   }, [accent]);
-  const editor = page === "autos" || page === "states";
+  const editor = page === "autos" || page === "states" || page === "studio";
   const [compact, setCompact] = useState(false);
   const [editorExpanded, setEditorExpanded] = useState(false);
   const collapsed = editor ? !editorExpanded : compact;
@@ -193,6 +201,11 @@ function Shell({
       localStorage.setItem(PAGE_KEY, p);
     } catch {}
   };
+  const studioRequest = useStudioLink((x) => x.pending);
+  useEffect(() => {
+    if (studioRequest) setPage("studio");
+  }, [studioRequest]);
+  useAppControl({ page, setPage, theme, setTheme, accent, setAccent, s });
 
   return (
     <div className="mx-app" data-page={page} data-compact={collapsed}>
@@ -311,6 +324,11 @@ function Shell({
         {page === "states" && <StatesPage key={s.project.id} s={s} openAutos={() => setPage("autos")} />}
         {page === "sim" && <SimulationPage />}
         {page === "logs" && <LogsPage season={seasonOf(s.project.field)} notify={s.notify} openRobot={() => { setRobotTab("logs"); setPage("robot"); }} />}
+        {page === "studio" && (
+          <Suspense fallback={<div className="mx-page-loading" role="status">Opening Studio…</div>}>
+            <StudioPage />
+          </Suspense>
+        )}
         {page === "robot" && <RobotPage s={s} openChanges={() => setPage("changes")} />}
         {page === "changes" && <ChangesPage notify={s.notify} go={setPage} />}
         {page === "settings" && (

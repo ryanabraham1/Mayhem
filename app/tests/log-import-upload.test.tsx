@@ -42,34 +42,48 @@ beforeEach(() => {
     saved = [next];
     return next;
   });
-  vi.mocked(invoke).mockImplementation(async name => {
+  account = null;
+  vi.mocked(invoke).mockImplementation(async (name, args) => {
     if (name === "archive_log_file") return "/archive/match.wpilog" as any;
-    if (name === "upload_team_log") return `${site}/logs/match` as any;
-    throw new Error(`Unexpected native call: ${name}`);
+    if (name === "team_account") return account as any;
+    if (name === "team_use_token") return (account = { site, device: "Device token", name: "", email: "", team: "3256", method: "token" }) as any;
+    if (name === "upload_team_log") return { url: `${site}/logs?log=match`, sha256: "c".repeat(64), size: 108e6, storedSize: 4.7e6, alreadyUploaded: false } as any;
+    throw new Error(`Unexpected native call: ${name} ${JSON.stringify(args)}`);
   });
 });
+/** Who team_auth.rs says this computer is signed in as. */
+let account: unknown = null;
+const signIn = () => { account = { site, device: "Mayhem on Pit laptop", name: "Sam", email: "sam@example.com", team: "3256", method: "sign-in" }; };
 afterEach(() => vi.unstubAllGlobals());
-it("queues imports without a token, then uploads when a token is supplied without a robot connection", async () => {
-  const view = setup({ autoUpload: true });
+it("queues imports while signed out, then uploads a compacted copy once signed in, without a robot connection", async () => {
+  const view = setup({ autoUpload: true, uploadDetail: "light", maxUploadMB: 20 });
   await act(() => view.result.current.importNative());
   expect(saved[0]).toMatchObject({ upload: "queued", uploadSite: site, nativePath: "/archive/match.wpilog" });
   expect(invoke).not.toHaveBeenCalledWith("upload_team_log", expect.anything());
-  act(() => view.result.current.sync.setToken("device-token"));
+  await act(() => view.result.current.sync.saveDeviceToken("mhm_robot"));
   await waitFor(() => expect(saved[0].upload).toBe("uploaded"));
-  expect(invoke).toHaveBeenCalledWith("upload_team_log", expect.objectContaining({ site, token: "device-token", path: "/archive/match.wpilog" }));
-  expect(notify).not.toHaveBeenCalled();
+  expect(invoke).toHaveBeenCalledWith("upload_team_log", {
+    site,
+    path: "/archive/match.wpilog",
+    name: "match.wpilog",
+    expectedHash: saved[0].id,
+    detail: "light",
+    maxBytes: 20e6,
+  });
+  expect(saved[0].cloudUrl).toBe(`${site}/logs?log=match`);
+  expect(notify).toHaveBeenCalledWith("Shared match.wpilog with the team: 108 MB → 4.7 MB uploaded.");
 });
 it("leaves imports local when automatic upload is disabled", async () => {
+  signIn();
   const view = setup({ autoUpload: false });
-  act(() => view.result.current.sync.setToken("device-token"));
   await act(() => view.result.current.importNative());
   expect(saved[0].upload).toBeUndefined();
   expect(saved[0].uploadSite).toBeUndefined();
   expect(invoke).not.toHaveBeenCalledWith("upload_team_log", expect.anything());
 });
 it("queues while paused, uploads after resuming, and does not re-upload duplicates", async () => {
+  signIn();
   const view = setup({ autoUpload: true, cloudPaused: true });
-  act(() => view.result.current.sync.setToken("device-token"));
   await act(() => view.result.current.importNative());
   expect(saved[0].upload).toBe("queued");
   expect(invoke).not.toHaveBeenCalledWith("upload_team_log", expect.anything());

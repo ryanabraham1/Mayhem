@@ -6,10 +6,12 @@
 // Every command the app invokes must be handled here: an unknown one throws, and
 // app/tests/desktop-bridge.test.ts checks the list against the app's source.
 import { execFileSync } from "node:child_process";
+import { gzipSync } from "node:zlib";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, extname, join, resolve } from "node:path";
+import { basename, delimiter, dirname, extname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { gitSnapshot, reaches, readProofNotes, reviewBranches } from "./review-git.mjs";
 // The sim runner is loaded on first use: it locates its probe file when imported.
 const nodeRunner = async (repo) => (await import("./review-sim.mjs")).nodeRunner(repo);
@@ -17,6 +19,7 @@ const nodeRunner = async (repo) => (await import("./review-sim.mjs")).nodeRunner
 const GENERATED_HEADER = "src/main/include/commands/MayhemProject.h";
 const VENDOR_SNAPSHOT = "docs/mayhem/vendor-snapshot.json";
 const MAX_PROJECT = 10 * 1024 * 1024;
+const MATCH_VIDEO = join(dirname(fileURLToPath(import.meta.url)), "../app/tests/fixtures/match-video.webm");
 
 /**
  * The fakes and recordings a bridge shares with its caller:
@@ -25,12 +28,210 @@ const MAX_PROJECT = 10 * 1024 * 1024;
  * - `robot`: `stamp` (the build stamp read off the robot; empty = no robot), `deploys` (recorded,
  *   never run) and `logs` (a folder whose .wpilog files the robot "has").
  * - `team`: the team website's library, `{ name, sha256, size, path, uploaded }` each.
- * - `opened`: everything the app asked the computer to open (files, URLs, viewers), recorded.
+ * - `teamAccount`: who "Sign in with 3256 Tools" signed this computer in as (team_auth.rs), with the
+ *   token the fake Rust side keeps (never returned to the app), or null. `teamSignIn`: what the fake
+ *   website does when the browser opens: "approve" (default), "deny", or "wait" (until Cancel).
+ * - `opened`: everything the app asked the computer to open (files, URLs), recorded.
  * - `merges`, `mainUpdates`: pull request merges and main updates asked for, recorded, not done.
  * - `pulls`: every pull asked for (review_pull), recorded; the pull itself is real git.
+ * - `ascope`: 3D models. `roots`: extra asset folders listed like AdvantageScope's (a folder named
+ *   userAssets holds the team's own; MAYHEM_FAKE_ASCOPE_ROOTS); `offers`: what the fake GitHub release offers; `source`: a
+ *   folder of real extracted assets a download copies from (MAYHEM_FAKE_ASCOPE_ASSETS), otherwise a
+ *   download writes a small generated model; `downloads`: names downloaded, recorded; `fail`: the
+ *   error the next download throws.
+ * - `hoot`: CTRE's owlet Hoot converter (hoot.rs). `licenseAccepted`: whether CTRE's license was
+ *   accepted (conversions are refused until it is); `builds`: what the fake CTRE index offers this
+ *   computer, `{ version, compliancy }` each; `downloads`: builds downloaded (`owlet-<version>-C<n>`),
+ *   recorded; `conversions`: Hoot logs converted, recorded. The fake owlet writes a small WPILOG of
+ *   Phoenix 6 signals; a log containing the text NONPRO has non-Pro devices, DAMAGED makes part of
+ *   owlet's output unreadable, and BADHOOT makes owlet fail.
+ * - `video`: Studio's video downloads (video.rs). `file`: the video every download "gets" (default
+ *   app/tests/fixtures/match-video.webm); `downloads`: links downloaded, recorded; `fail`: the error the next
+ *   download ends with; `titles`: YouTube titles by video id. `tba`: The Blue Alliance's API: `key`, the
+ *   key it accepts (any non-empty one if empty); `responses`, its answers by path (events/<year>,
+ *   event/<key>, match/<key>); `requests`: paths asked for, recorded.
+ * - `windows`: Studio pop-out windows opened (label, url, title), recorded; the page opens each with window.open.
  */
 export function bridgeState(repo, dataDir = join(tmpdir(), `mayhem-bridge-${process.pid}`)) {
-  return { repo, dataDir, picks: [], answers: [], robot: { stamp: "", deploys: [], logs: "" }, team: [], opened: [], merges: [], mainUpdates: [], pulls: [], opens: [] };
+  return {
+    repo,
+    dataDir,
+    picks: [],
+    answers: [],
+    robot: { stamp: "", deploys: [], logs: "" },
+    team: [],
+    teamAccount: null,
+    teamSignIn: "approve",
+    opened: [],
+    merges: [],
+    mainUpdates: [],
+    pulls: [],
+    opens: [],
+    ascope: { roots: (process.env.MAYHEM_FAKE_ASCOPE_ROOTS ?? "").split(delimiter).filter(Boolean), offers: ASCOPE_OFFERS.map((o) => ({ ...o })), source: process.env.MAYHEM_FAKE_ASCOPE_ASSETS ?? "", downloads: [], fail: "" },
+    video: { file: "", downloads: [], fail: "", titles: {} },
+    tba: { key: "", responses: {}, requests: [] },
+    windows: [],
+    hoot: { licenseAccepted: false, builds: [{ version: "26.3.0", compliancy: 19 }, { version: "25.4.0", compliancy: 17 }, { version: "24.3.0", compliancy: 6 }], downloads: [], conversions: [] },
+  };
+}
+
+/** A WPILOG of the kind owlet writes from a Hoot log: Phoenix 6 signals with units in their metadata. */
+export function fakeOwletWPILog() {
+  const parts = [];
+  const u32 = (n) => {
+    const b = Buffer.alloc(4);
+    b.writeUInt32LE(n);
+    return b;
+  };
+  const text = (t) => Buffer.concat([u32(Buffer.byteLength(t)), Buffer.from(t)]);
+  const record = (id, micros, payload) => {
+    const head = Buffer.alloc(17);
+    head[0] = 0x7f; // 4-byte id, 4-byte size, 8-byte timestamp
+    head.writeUInt32LE(id, 1);
+    head.writeUInt32LE(payload.length, 5);
+    head.writeBigUInt64LE(BigInt(Math.round(micros)), 9);
+    parts.push(head, payload);
+  };
+  const extra = "Simulation";
+  parts.push(Buffer.from("WPILOG"), Buffer.from([0, 1]), u32(extra.length), Buffer.from(extra));
+  const signals = [
+    ["Phoenix6/TalonFX-1/DutyCycle", "double", "fractional", (t) => Math.sin(t)],
+    ["Phoenix6/TalonFX-1/SupplyCurrent", "double", "A", (t) => 20 + 10 * Math.sin(t / 2)],
+    ["Phoenix6/Pigeon2-1/Yaw", "double", "deg", (t) => (t * 30) % 360],
+    ["Phoenix6/TalonFX-1/RobotEnable", "string", "", (t) => (t > 1 ? "Enabled" : "Disabled")],
+  ];
+  signals.forEach(([name, type, units], i) => record(0, 0, Buffer.concat([Buffer.from([0]), u32(i + 1), text(name), text(type), text(JSON.stringify({ summary: "", units }))])));
+  for (let step = 0; step <= 100; step++) {
+    const t = step / 20;
+    signals.forEach(([, type, , value], i) => {
+      if (type === "string") return record(i + 1, t * 1e6, Buffer.from(value(t)));
+      const b = Buffer.alloc(8);
+      b.writeDoubleLE(value(t));
+      record(i + 1, t * 1e6, b);
+    });
+  }
+  return Buffer.concat(parts);
+}
+
+/** The 3D models the real AdvantageScopeAssets release (default-assets-v2) offers, as assets3d.rs lists them. */
+const ASCOPE_OFFERS = [
+  { name: "Field3d_2025FRCFieldAndyMarkV3", size: 3789831 },
+  { name: "Field3d_2025FRCFieldWeldedV3", size: 3787054 },
+  { name: "Field3d_2026FRCFieldV2", size: 4872257 },
+  { name: "Robot_2026FRCKitBotV2", size: 8575189 },
+];
+
+/**
+ * A small binary glTF of coloured boxes, Y up like AdvantageScope's models: `boxes` of
+ * { name, size: [x, y, z], at: [x, y, z], color: [r, g, b] }.
+ */
+export function fakeGlb(boxes) {
+  const corners = [[-1, -1, -1], [1, -1, -1], [1, 1, -1], [-1, 1, -1], [-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]];
+  const index = [0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 2, 3, 7, 2, 7, 6, 1, 2, 6, 1, 6, 5, 3, 0, 4, 3, 4, 7];
+  const indexBytes = Buffer.from(new Uint16Array(index).buffer);
+  const chunks = [indexBytes];
+  let offset = indexBytes.length;
+  const json = { asset: { version: "2.0" }, scene: 0, scenes: [{ nodes: boxes.map((_, i) => i) }], nodes: [], meshes: [], materials: [], accessors: [{ bufferView: 0, componentType: 5123, count: index.length, type: "SCALAR" }], bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: indexBytes.length }] };
+  boxes.forEach((b, i) => {
+    const half = b.size.map((v) => v / 2);
+    const pos = new Float32Array(corners.flatMap((c) => c.map((v, k) => v * half[k])));
+    const bytes = Buffer.from(pos.buffer);
+    json.bufferViews.push({ buffer: 0, byteOffset: offset, byteLength: bytes.length });
+    json.accessors.push({ bufferView: i + 1, componentType: 5126, count: 8, type: "VEC3", min: half.map((v) => -v), max: half });
+    json.materials.push({ pbrMetallicRoughness: { baseColorFactor: [...b.color, 1], metallicFactor: 0, roughnessFactor: 0.9 } });
+    json.meshes.push({ primitives: [{ attributes: { POSITION: i + 1 }, indices: 0, material: i }] });
+    json.nodes.push({ name: b.name, mesh: i, translation: b.at });
+    chunks.push(bytes);
+    offset += bytes.length;
+  });
+  const bin = Buffer.concat(chunks);
+  json.buffers = [{ byteLength: bin.length }];
+  const pad = (buf, fill) => Buffer.concat([buf, Buffer.alloc((4 - (buf.length % 4)) % 4, fill)]);
+  const jsonChunk = pad(Buffer.from(JSON.stringify(json)), 0x20);
+  const binChunk = pad(bin, 0);
+  const header = Buffer.alloc(12);
+  header.writeUInt32LE(0x46546c67, 0);
+  header.writeUInt32LE(2, 4);
+  header.writeUInt32LE(12 + 8 + jsonChunk.length + 8 + binChunk.length, 8);
+  const chunkHead = (len, type) => {
+    const h = Buffer.alloc(8);
+    h.writeUInt32LE(len, 0);
+    h.writeUInt32LE(type, 4);
+    return h;
+  };
+  return Buffer.concat([header, chunkHead(jsonChunk.length, 0x4e4f534a), jsonChunk, chunkHead(binChunk.length, 0x004e4942), binChunk]);
+}
+
+/**
+ * Writes a small stand-in for an AdvantageScope asset folder (`dir`/`name`): a field (carpet,
+ * walls, two hubs and one staged game piece, plus its game piece model) or a robot (base and one
+ * articulated arm).
+ */
+export function writeFakeAscopeAsset(dir, name) {
+  const folder = join(dir, name);
+  mkdirSync(folder, { recursive: true });
+  if (name.startsWith("Field3d_")) {
+    const [L, W] = [651.22 * 0.0254, 317.677 * 0.0254];
+    // Y up, centred on the field; the config turns it Z up. Model z is the field's -y.
+    writeFileSync(
+      join(folder, "config.json"),
+      JSON.stringify({
+        name: `${name.match(/\d{4}/)?.[0] ?? ""} Field (test)`,
+        rotations: [{ axis: "x", degrees: 90 }],
+        widthInches: 651.22,
+        heightInches: 317.677,
+        gamePieces: [{ name: "Fuel", rotations: [], position: [0, 0, 0], stagedObjects: ["GE-26900_Fuel"] }],
+        // AdvantageScope's 2026 values: blue 1-3 then red 1-3, and two of its tags (one per alliance wall).
+        driverStations: [[8.2775425, -3.07975], [8.2775425, -1.25095], [8.2775425, 1.8288], [-8.2775425, 3.07975], [-8.2775425, 1.25095], [-8.2775425, -1.8288]],
+        aprilTags: [
+          { variant: "36h11-6.5in", id: 26, rotations: [{ axis: "z", degrees: 0 }], position: [-8.262, -0.143, 0.552] },
+          { variant: "36h11-6.5in", id: 10, rotations: [{ axis: "z", degrees: 180 }], position: [8.262, -0.143, 0.552] },
+        ],
+      }),
+    );
+    writeFileSync(
+      join(folder, "model.glb"),
+      fakeGlb([
+        { name: "Carpet", size: [L, 0.02, W], at: [0, -0.01, 0], color: [0.28, 0.3, 0.33] },
+        { name: "WallNear", size: [L, 0.5, 0.05], at: [0, 0.25, W / 2], color: [0.75, 0.78, 0.82] },
+        { name: "WallFar", size: [L, 0.5, 0.05], at: [0, 0.25, -W / 2], color: [0.75, 0.78, 0.82] },
+        // AdvantageScope's models have the blue alliance at +x.
+        { name: "BlueHub", size: [1.2, 1.8, 1.2], at: [L / 2 - 4.6, 0.9, 0], color: [0.18, 0.34, 0.84] },
+        { name: "RedHub", size: [1.2, 1.8, 1.2], at: [-L / 2 + 4.6, 0.9, 0], color: [0.81, 0.2, 0.2] },
+        { name: "GE-26900_Fuel", size: [0.15, 0.15, 0.15], at: [0, 0.075, 0], color: [0.95, 0.75, 0.1] },
+      ]),
+    );
+    writeFileSync(join(folder, "model_0.glb"), fakeGlb([{ name: "Fuel", size: [0.15, 0.15, 0.15], at: [0, 0, 0], color: [0.95, 0.75, 0.1] }]));
+  } else {
+    // Robot: Y up in the model, AdvantageScope's usual rotations turn it Z up and x forward.
+    writeFileSync(
+      join(folder, "config.json"),
+      JSON.stringify({
+        name: `${name.replace(/^Robot_/, "")} (test)`,
+        rotations: [{ axis: "x", degrees: 90 }],
+        position: [0, 0, 0],
+        components: [{ zeroedRotations: [], zeroedPosition: [0, 0, 0] }],
+        // A driver camera at the robot's front, looking forward and a little down (AdvantageScope's format).
+        cameras: [{ name: "Front camera", rotations: [{ axis: "y", degrees: 15 }], position: [0.35, 0, 0.6], resolution: [960, 720], fov: 90 }],
+      }),
+    );
+    writeFileSync(
+      join(folder, "model.glb"),
+      fakeGlb([
+        { name: "Bumpers", size: [0.8, 0.14, 0.8], at: [0, 0.09, 0], color: [0.1, 0.25, 0.8] },
+        { name: "Tower", size: [0.3, 0.6, 0.3], at: [-0.1, 0.45, 0], color: [0.85, 0.85, 0.88] },
+      ]),
+    );
+    writeFileSync(join(folder, "model_0.glb"), fakeGlb([{ name: "Arm", size: [0.6, 0.06, 0.06], at: [0.3, 0, 0], color: [0.95, 0.55, 0.1] }]));
+  }
+  return folder;
+}
+
+/** AdvantageScope's asset folders on this computer (assets3d.rs). */
+function ascopeRoots() {
+  const home = process.env.HOME ?? "";
+  const base = process.platform === "darwin" ? join(home, "Library/Application Support/AdvantageScope") : process.platform === "win32" ? join(process.env.APPDATA ?? "", "AdvantageScope") : join(home, ".config/AdvantageScope");
+  return [join(base, "userAssets"), join(base, "autoAssets")];
 }
 
 /** The app's version from app/package.json (a placeholder where this file isn't on disk, as in unit tests). */
@@ -72,11 +273,34 @@ export function createBridge(state) {
   const git = (...args) => execFileSync("git", ["-C", repo, ...args], { stdio: "pipe" }).toString().trim();
   const library = join(state.dataDir, "recordings");
   const incoming = join(state.dataDir, "logs");
+  const ascopeCache = join(state.dataDir, "advantagescope-assets");
+  const ascope = state.ascope ?? bridgeState(repo).ascope;
+  const hoot = state.hoot ?? bridgeState(repo).hoot;
+  const owletDir = join(state.dataDir, "owlet");
+  const hootWaiting = new Map();
+  const video = state.video ?? bridgeState(repo).video;
+  const tba = state.tba ?? bridgeState(repo).tba;
+  const windows = (state.windows ??= []);
+  const videoWaiting = new Map();
+  let videoJobs = 0;
+  let hootIds = 0;
+  const readAsset = (dir, user) => {
+    const name = basename(dir);
+    if (!/^(Robot|Field3d)_/.test(name) || name.includes("_download") || !existsSync(join(dir, "config.json"))) return undefined;
+    return { kind: name.startsWith("Robot_") ? "robot" : "field", name, dir, user, config: readFileSync(join(dir, "config.json"), "utf8"), models: readdirSync(dir).filter((f) => /^model.*\.glb$/.test(f)).sort() };
+  };
   return async function handle(cmd, args = {}) {
     // Tauri plugins.
     if (cmd.startsWith("plugin:event|")) return 1;
     if (cmd === "plugin:dialog|open") return state.picks.shift() ?? repo;
-    if (cmd === "plugin:dialog|save") return state.picks.shift() ?? process.env.MAYHEM_VIDEO ?? join(tmpdir(), "replay.webm");
+    if (cmd === "plugin:dialog|save") {
+      const pick = state.picks.shift();
+      if (pick !== undefined) return pick;
+      // Studio's exports default to their own name in the temp folder.
+      const named = args.options?.defaultPath;
+      if (typeof named === "string" && /\.(csv|wpilog|mcap)$/i.test(named)) return join(tmpdir(), basename(named));
+      return process.env.MAYHEM_VIDEO ?? join(tmpdir(), "replay.webm");
+    }
     // ask/confirm: the clicked button's label (the OK one unless `answers` says otherwise).
     if (cmd === "plugin:dialog|message" || cmd === "plugin:dialog|ask" || cmd === "plugin:dialog|confirm") {
       const answer = state.answers.shift();
@@ -270,6 +494,8 @@ export function createBridge(state) {
     }
 
     // Logs: Mayhem's library folder, files on this computer, and the team website (logs.rs).
+    if (cmd === "read_log_file" && !/\.(wpilog|json|gz|dslog|dsevents|csv|rlog|revlog|hoot)$/i.test(args.path))
+      throw new Error("Select a robot log: WPILOG, Driver Station (.dslog, .dsevents), CSV, RLOG, REVLOG or Hoot.");
     if (cmd === "read_log_file" || cmd === "ascope_model") return readFileSync(args.path).toString("base64");
     if (cmd === "list_local_logs") return localLogs(args.directory);
     if (cmd === "archive_log_file") {
@@ -287,25 +513,80 @@ export function createBridge(state) {
       unlinkSync(args.path);
       return null;
     }
-    if (cmd === "reveal_log_file" || cmd === "open_log_viewer") {
+    if (cmd === "reveal_log_file") {
       if (!existsSync(args.path)) throw new Error("Select a WPILOG or recording JSON file.");
-      state.opened.push({ kind: cmd === "reveal_log_file" ? "reveal" : "viewer", target: args.path, ...(args.viewer ? { viewer: args.viewer } : {}) });
+      state.opened.push({ kind: "reveal", target: args.path });
+      return null;
+    }
+    // "Sign in with 3256 Tools" (team_auth.rs): the browser and the website are fakes.
+    const origin = (site) => {
+      const url = new URL(String(site ?? ""));
+      if (url.protocol !== "https:") throw new Error("Use an HTTPS team website URL.");
+      return url.origin;
+    };
+    const publicAccount = ({ token, ...account }) => account;
+    const signedIn = (site) => {
+      const account = state.teamAccount;
+      if (!account || account.site !== origin(site)) throw new Error("Sign in with 3256 Tools to use the team cloud.");
+      return account;
+    };
+    if (cmd === "team_sign_in_start") {
+      const site = origin(args.site);
+      const signIn = (state.pendingSignIn = { site, cancelled: false });
+      const url = new URL("/connect/mayhem", site);
+      for (const [k, v] of Object.entries({ client: "mayhem", state: "fake-state", code_challenge: "fake-challenge", code_challenge_method: "S256", redirect_uri: "http://127.0.0.1:49152/callback", device: args.device || "Mayhem on this computer" }))
+        url.searchParams.set(k, v);
+      signIn.url = url.toString();
+      return { url: signIn.url };
+    }
+    if (cmd === "team_sign_in_cancel") {
+      if (state.pendingSignIn) state.pendingSignIn.cancelled = true;
+      return null;
+    }
+    if (cmd === "team_sign_in_finish") {
+      const signIn = state.pendingSignIn;
+      if (!signIn || signIn.finishing) throw new Error("Choose Sign in with 3256 Tools first.");
+      signIn.finishing = true;
+      while (state.teamSignIn === "wait" && !signIn.cancelled) await new Promise((r) => setTimeout(r, 50));
+      if (state.pendingSignIn === signIn) state.pendingSignIn = null;
+      if (signIn.cancelled) throw new Error("Sign-in cancelled.");
+      if (state.teamSignIn === "deny") throw new Error("Sign-in was cancelled on the team website.");
+      state.teamAccount = { site: signIn.site, device: "Mayhem on this computer", name: "Sam Builder", email: "sam@example.com", team: "3256", method: "sign-in", token: "mhm_fake_sign_in" };
+      return publicAccount(state.teamAccount);
+    }
+    if (cmd === "team_account") {
+      const account = state.teamAccount;
+      return account && account.site === origin(args.site) ? publicAccount(account) : null;
+    }
+    if (cmd === "team_use_token") {
+      if (!String(args.token ?? "").trim().startsWith("mhm_")) throw new Error("Device tokens start with mhm_. Create one on the team site's Logs › Connect Mayhem.");
+      state.teamAccount = { site: origin(args.site), device: "Device token", name: "", email: "", team: "3256", method: "token", token: args.token.trim() };
+      return publicAccount(state.teamAccount);
+    }
+    if (cmd === "team_sign_out") {
+      state.teamAccount = null;
       return null;
     }
     if (cmd === "list_team_logs") {
-      if (!String(args.token ?? "").trim()) throw new Error("Add a device token to see the team library.");
+      signedIn(args.site);
       return { logs: state.team.map(({ path, ...log }) => log), next: null };
     }
     if (cmd === "upload_team_log") {
-      if (!String(args.token ?? "").trim()) throw new Error("Add a device token to share logs with the team.");
+      signedIn(args.site);
       if (!args.path.endsWith(".wpilog")) throw new Error("Cloud sharing currently accepts WPILOG files.");
       const bytes = readFileSync(args.path);
-      if (sha256(bytes) !== args.expectedHash) throw new Error("The recording changed while it was being shared.");
-      if (!state.team.some((l) => l.sha256 === args.expectedHash))
-        state.team.push({ name: args.name, sha256: args.expectedHash, size: bytes.length, path: args.path, uploaded: new Date().toISOString(), device: "this computer" });
-      return `${args.site.replace(/\/$/, "")}/logs/${args.expectedHash}`;
+      if (sha256(bytes) !== args.expectedHash) throw new Error("The local file changed after import. Reimport it before uploading.");
+      // The real upload compacts before gzipping (log_compact.rs); the fake only gzips.
+      const storedSize = gzipSync(bytes).length;
+      const limit = args.maxBytes || 50e6;
+      if (storedSize > limit) throw new Error(`${args.name} is ${(storedSize / 1e6).toFixed(1)} MB even compacted (from ${(bytes.length / 1e6).toFixed(1)} MB), over the ${(limit / 1e6).toFixed(1)} MB upload limit. Choose Light upload detail or raise Largest upload in Robot › Team upload.`);
+      const already = state.team.some((l) => l.sha256 === args.expectedHash);
+      if (!already)
+        state.team.push({ name: args.name, sha256: args.expectedHash, size: bytes.length, source: args.expectedHash, sourceSize: bytes.length, storedSize, detail: args.detail, path: args.path, uploaded: new Date().toISOString(), device: state.teamAccount.device });
+      return { url: `${origin(args.site)}/logs?log=${args.expectedHash}`, sha256: args.expectedHash, size: bytes.length, storedSize, alreadyUploaded: already };
     }
     if (cmd === "download_team_log") {
+      signedIn(args.site);
       const log = state.team.find((l) => l.sha256 === args.sha256);
       if (!log) throw new Error("That recording is no longer in the team library.");
       mkdirSync(incoming, { recursive: true });
@@ -313,54 +594,207 @@ export function createBridge(state) {
       copyFileSync(log.path, target);
       return target;
     }
-    // 3D replay assets: AdvantageScope's folders on this computer.
-    if (cmd === "ascope_assets") {
-      const base = join(process.env.HOME ?? "", "Library/Application Support/AdvantageScope");
-      return ["userAssets", "autoAssets"].flatMap((root) => {
+    // 3D models: AdvantageScope's folders on this computer, extra test folders and Mayhem's downloads.
+    if (cmd === "ascope_assets")
+      return [...ascopeRoots(), ...ascope.roots, ascopeCache].flatMap((root) => {
         try {
-          return readdirSync(join(base, root))
-            .filter((n) => n.startsWith("Robot_") || n.startsWith("Field3d_"))
-            .map((n) => {
-              const dir = join(base, root, n);
-              return { kind: n.startsWith("Robot_") ? "robot" : "field", name: n, dir, config: readFileSync(join(dir, "config.json"), "utf8"), models: readdirSync(dir).filter((f) => /^model.*\.glb$/.test(f)) };
-            });
+          return readdirSync(root).flatMap((n) => readAsset(join(root, n), basename(root) === "userAssets") ?? []);
         } catch {
           return [];
         }
       });
+    // The fake GitHub release: nothing is fetched.
+    if (cmd === "ascope_downloads") return ascope.offers;
+    if (cmd === "ascope_download") {
+      if (!/^(Field3d|Robot)_[A-Za-z0-9]+$/.test(String(args.name ?? ""))) throw new Error("Unknown 3D model.");
+      const existing = readAsset(join(ascopeCache, args.name), false);
+      if (existing) return existing;
+      if (!ascope.offers.some((o) => o.name === args.name)) throw new Error("That 3D model is no longer offered.");
+      if (ascope.fail) {
+        const error = ascope.fail;
+        ascope.fail = "";
+        throw new Error(error);
+      }
+      ascope.downloads.push(args.name);
+      mkdirSync(ascopeCache, { recursive: true });
+      const real = ascope.source && join(ascope.source, args.name);
+      if (real && existsSync(join(real, "config.json"))) {
+        mkdirSync(join(ascopeCache, args.name), { recursive: true });
+        for (const f of readdirSync(real)) if (f === "config.json" || /^model.*\.glb$/.test(f)) copyFileSync(join(real, f), join(ascopeCache, args.name, f));
+      } else writeFakeAscopeAsset(ascopeCache, args.name);
+      return readAsset(join(ascopeCache, args.name), false);
+    }
+    // CTRE Hoot logs (hoot.rs): the fake CTRE index and owlet; nothing is downloaded or run.
+    if (cmd === "ctre_license_accepted") return hoot.licenseAccepted;
+    if (cmd === "accept_ctre_license") {
+      hoot.licenseAccepted = true;
+      return null;
+    }
+    if (cmd === "hoot_convert") {
+      if (!hoot.licenseAccepted) throw new Error("Hoot log files cannot be decoded without agreeing to CTRE's end user license agreement.");
+      const bytes = args.__raw !== undefined ? Buffer.from(args.__raw, "base64") : readFileSync(args.path);
+      if (bytes.length <= 70) throw new Error("The Hoot log file could not be opened: it is too short to be a Hoot log.");
+      const compliancy = bytes[70];
+      if (compliancy < 6) throw new Error("The Hoot log file is too old to be decoded. Hoot logs must be produced by Phoenix 2024 or later.");
+      const build = hoot.builds.filter((b) => b.compliancy === compliancy).sort((a, b) => b.version.localeCompare(a.version, undefined, { numeric: true }))[0];
+      if (!build) throw new Error(`The Hoot log cannot be decoded: CTRE has no owlet converter for this log's version (compliancy ${compliancy}) on this computer.`);
+      const owlet = `owlet-${build.version}-C${compliancy}`;
+      if (!existsSync(join(owletDir, owlet))) {
+        hoot.downloads.push(owlet);
+        mkdirSync(owletDir, { recursive: true });
+        writeFileSync(join(owletDir, owlet), "fake owlet");
+      }
+      const said = bytes.toString("latin1");
+      if (said.includes("BADHOOT")) throw new Error("CTRE's owlet converter could not convert this Hoot log: Could not read to end of input file: No such file or directory");
+      const id = `mayhem-hoot-${(++hootIds).toString(16).padStart(16, "0")}`;
+      const wpilog = fakeOwletWPILog();
+      hootWaiting.set(id, wpilog);
+      hoot.conversions.push({ owlet, bytes: bytes.length });
+      return { id, bytes: wpilog.length, sourceBytes: wpilog.length * 40, skippedBytes: said.includes("DAMAGED") ? 193418 : 0, allPro: !said.includes("NONPRO") };
+    }
+    if (cmd === "hoot_output") {
+      const wpilog = hootWaiting.get(args.id);
+      if (!wpilog) throw new Error("That Hoot conversion is gone; open the log again.");
+      hootWaiting.delete(args.id);
+      return wpilog.toString("base64");
+    }
+    // Studio's video pane (video.rs): YouTube downloads finish at once with `video.file`; TBA answers from `tba`.
+    if (cmd === "video_download") {
+      const url = String(args.url ?? "");
+      const id = /(?:v=|youtu\.be\/|\/shorts\/|\/embed\/|^)([\w-]{11})(?:[?&#]|$)/.exec(url)?.[1];
+      if (!id) throw new Error("That is not a YouTube link.");
+      video.downloads.push(url);
+      const job = `${id}-${(++videoJobs).toString(16).padStart(12, "0")}`;
+      const fail = video.fail;
+      video.fail = "";
+      videoWaiting.set(job, fail ? { state: "error", progress: 0, detail: fail } : { state: "done", progress: 1, detail: null, file: video.file || MATCH_VIDEO });
+      return job;
+    }
+    if (cmd === "video_status") {
+      const job = videoWaiting.get(args.job);
+      if (!job) throw new Error("No such download.");
+      return { state: job.state, progress: job.progress, detail: job.detail, bytes: job.file ? statSync(job.file).size : null };
+    }
+    if (cmd === "video_cancel") {
+      const job = videoWaiting.get(args.job);
+      if (job && job.state !== "done") job.state = "cancelled";
+      return null;
+    }
+    if (cmd === "video_read") {
+      const job = videoWaiting.get(args.job);
+      if (job?.state !== "done") throw new Error("That video has not finished downloading.");
+      return readFileSync(job.file).toString("base64");
+    }
+    if (cmd === "video_titles") return (args.ids ?? []).map((id) => video.titles[id] ?? null);
+    if (cmd === "tba_get") {
+      const path = String(args.path ?? "");
+      if (!/^(events|event|match)\/[A-Za-z0-9_]+$/.test(path)) throw new Error("Studio only asks The Blue Alliance for events and matches.");
+      tba.requests.push(path);
+      if (!args.key || (tba.key && args.key !== tba.key)) throw new Error("The Blue Alliance refused the API key. Check it in thebluealliance.com/account.");
+      if (!(path in tba.responses)) throw new Error(`The Blue Alliance has nothing at ${path}.`);
+      return JSON.stringify(tba.responses[path]);
+    }
+    if (cmd === "plugin:webview|create_webview_window") {
+      windows.push({ label: args.options?.label, url: args.options?.url, title: args.options?.title });
+      return null;
     }
     if (cmd === "save_replay_video") {
       writeFileSync(args.path, Buffer.from(args.bytes));
       return null;
     }
+    // Studio (studio_io.rs): an export saved where the save dialog said (raw body: u32 path length, path, bytes).
+    if (cmd === "studio_save_file") {
+      const body = Buffer.from(args.__raw ?? "", "base64");
+      const length = body.readUInt32LE(0);
+      const path = body.subarray(4, 4 + length).toString("utf8");
+      if (!/\.(csv|wpilog|mcap|txt|json|log)$/i.test(path)) throw new Error("Studio saves exports as csv, .wpilog, .mcap, .txt, .json, .log files.");
+      writeFileSync(path, body.subarray(4 + length));
+      (state.saved ??= []).push(path);
+      return null;
+    }
+    // A robot's Phoenix 6 diagnostics server. Tests run a fake one on this computer (scripts/fake-phoenix.mjs);
+    // with none running this fails as a missing robot does.
+    if (cmd === "phoenix_request") {
+      const address = String(args.address ?? "");
+      const host = /:\d+$/.test(address) ? address : `${address}:1250`;
+      if (!/^(action=getdevices|action=getsignals&|action=plotpro&)/.test(String(args.query))) throw new Error("Studio only asks the diagnostics server for devices, signals and plot data.");
+      try {
+        const response = await fetch(`http://${host}/?${args.query}`, { signal: AbortSignal.timeout(Number(args.timeoutMs ?? 3000)) });
+        return await response.text();
+      } catch {
+        throw new Error(`No Phoenix diagnostics server answered at ${address}.`);
+      }
+    }
     throw new Error(`The test app has no fake for the desktop command "${cmd}". Add it to scripts/desktop-bridge.mjs.`);
   };
 }
 
-/** Installs the bridge on a Playwright page: window.__TAURI_INTERNALS__ calls `handle`. */
-export async function installBridge(page, handle) {
+/**
+ * Installs the bridge on a Playwright page: window.__TAURI_INTERNALS__ calls `handle`.
+ * `agents`: let AI agents reach the page through the local agent bridge (off in tests, which have no agent).
+ */
+export async function installBridge(page, handle, { agents = false } = {}) {
+  // File bytes cross as base64 in slices: one Playwright message can't carry a 100 MB log.
+  const SLICE = 8 * 1024 * 1024;
+  const parked = new Map();
+  let nextParked = 0;
   await page.exposeFunction("__mayhemInvoke", async (cmd, args) => {
     try {
-      return { ok: await handle(cmd, args) };
+      const ok = await handle(cmd, args);
+      if (typeof ok === "string" && ok.length > SLICE) {
+        const id = ++nextParked;
+        parked.set(id, ok);
+        return { parked: id, length: ok.length };
+      }
+      return { ok };
     } catch (e) {
       return { error: e?.message ?? String(e) };
     }
   });
-  await page.addInitScript(() => {
-    window.__TAURI_INTERNALS__ = {
-      invoke: async (cmd, args) => {
-        const reply = await window.__mayhemInvoke(cmd, args);
-        if ("error" in reply) throw reply.error;
-        const result = reply.ok;
-        // Log bytes cross the fake bridge as base64.
-        return cmd === "read_log_file" || cmd === "ascope_model" ? Uint8Array.from(atob(result), (c) => c.charCodeAt(0)).buffer : result;
-      },
-      transformCallback: () => 1,
-      metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
-    };
-    // listen()'s unlisten calls into the event plugin's own globals.
-    window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
+  await page.exposeFunction("__mayhemSlice", (id, start, end) => {
+    const text = parked.get(id) ?? "";
+    if (end >= text.length) parked.delete(id);
+    return text.slice(start, end);
   });
+  await page.addInitScript(
+    ({ agents, SLICE }) => {
+      if (localStorage.getItem("mayhem.agent-bridge") === null) localStorage.setItem("mayhem.agent-bridge", agents ? "on" : "off");
+      window.__TAURI_INTERNALS__ = {
+        invoke: async (cmd, args) => {
+          // A raw request body (tauri::ipc::Request) crosses as base64, built in slices to stay in memory.
+          if (args instanceof ArrayBuffer || ArrayBuffer.isView(args)) {
+            const bytes = args instanceof ArrayBuffer ? new Uint8Array(args) : new Uint8Array(args.buffer, args.byteOffset, args.byteLength);
+            const text = [];
+            for (let at = 0; at < bytes.length; at += 0x8000) text.push(String.fromCharCode(...bytes.subarray(at, at + 0x8000)));
+            args = { __raw: btoa(text.join("")) };
+          }
+          const reply = await window.__mayhemInvoke(cmd, args);
+          // A pop-out window (Studio): the page opens it as the desktop app would open a native one.
+          if (cmd === "plugin:webview|create_webview_window" && !("error" in reply)) window.open(args.options.url, args.options.label, "popup,width=960,height=680");
+          if ("error" in reply) throw reply.error;
+          if (cmd !== "read_log_file" && cmd !== "ascope_model" && cmd !== "hoot_output" && cmd !== "video_read") return reply.ok;
+          // Log bytes cross as base64. Decode into one preallocated buffer: Uint8Array.from(atob(…), fn)
+          // makes a string per byte and runs the tab out of memory on a 100 MB log.
+          const parts = [];
+          if ("parked" in reply) for (let at = 0; at < reply.length; at += SLICE) parts.push(await window.__mayhemSlice(reply.parked, at, at + SLICE));
+          else parts.push(reply.ok);
+          const size = parts.reduce((n, p) => n + (p.length / 4) * 3 - (p.endsWith("==") ? 2 : p.endsWith("=") ? 1 : 0), 0);
+          const bytes = new Uint8Array(size);
+          let o = 0;
+          for (const part of parts) {
+            const text = atob(part);
+            for (let i = 0; i < text.length; i++) bytes[o++] = text.charCodeAt(i);
+          }
+          return bytes.buffer;
+        },
+        transformCallback: () => 1,
+        metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
+      };
+      // listen()'s unlisten calls into the event plugin's own globals.
+      window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
+    },
+    { agents, SLICE },
+  );
 }
 
 /** Removes a bridge's data folder (library, downloads). */

@@ -82,7 +82,9 @@ export function Replay({ result, onTime, season = DEFAULT_SEASON }: { result: Sc
     raf.current = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf.current);
   }, [playing, duration]);
-  useEffect(() => onTime?.(time), [time, onTime]);
+  useEffect(() => {
+    onTime?.(time);
+  }, [time, onTime]);
   // 3D: the robot's own simulation drawn with the team's CAD model; record it to a video.
   const [mode, setMode] = useState<"2d" | "3d">("2d");
   const [view, setView] = useState<View3D>("side");

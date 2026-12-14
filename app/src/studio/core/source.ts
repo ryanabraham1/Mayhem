@@ -51,6 +51,19 @@ export function kindOf(type: string): Kind {
   return "raw";
 }
 
+/** Other names the signal `key` goes by (see the LogData constructor). */
+export function keyAliases(key: string): string[] {
+  let base = key.startsWith("NT:") ? key.slice(3) : key;
+  if (base.startsWith("/AdvantageKit/")) base = base.slice("/AdvantageKit".length);
+  else if (base.startsWith("AdvantageKit/")) base = base.slice("AdvantageKit".length);
+  if (!base.startsWith("/")) {
+    // A key without a path ("messages", "DS:enabled") or AdvantageKit's unslashed "RealOutputs/…".
+    if (!/^(RealOutputs|ReplayOutputs|SystemStats|DriverStation|PowerDistribution|Timestamp)\b/.test(base)) return [];
+    base = `/${base}`;
+  }
+  return [base, `NT:${base}`, `/AdvantageKit${base}`, `NT:/AdvantageKit${base}`, base.slice(1)].filter((k) => k !== key);
+}
+
 export const splitId = (id: string): [string, string | undefined] => {
   const hash = id.indexOf("#");
   return hash < 0 ? [id, undefined] : [id.slice(0, hash), id.slice(hash + 1)];
@@ -66,24 +79,81 @@ export class LogData {
   readonly end: number;
   readonly header: string;
   readonly truncated?: string;
+  /** Set when this is several logs merged into one ("Add log"): where each came from and how it was shifted. */
+  merge?: { sources: { name: string; prefix: string; offset: number }[]; shift: number };
+  /** Where "start at zero" times count from when that isn't `start`: a live session that discarded older data
+   * keeps counting from when it began. */
+  zero?: number;
   readonly sizeBytes: number;
+  /** Struct schema text by struct name (WPILib's built-in ones plus the log's own). */
+  readonly schemas: Record<string, string>;
   private compile: (name: string) => StructLayout | null;
   private timesCache = new Map<string, Float64Array>();
   private numberCache = new Map<string, NumberSeries | null>();
   private textCache = new Map<string, TextSeries | null>();
 
-  constructor(name: string, buffer: ArrayBuffer, index: LogIndex) {
+  /** `size`: how much of `buffer` is the log (a live log's buffer has room to grow). */
+  constructor(name: string, buffer: ArrayBuffer, index: LogIndex, size = buffer.byteLength) {
     this.name = name;
     this.bytes = new Uint8Array(buffer);
     this.view = new DataView(buffer);
-    this.sizeBytes = buffer.byteLength;
-    this.entries = index.entries.filter((e) => e.count > 0 && !e.name.startsWith("/.schema/"));
+    this.sizeBytes = size;
+    this.entries = index.entries.filter((e) => (e.count > 0 || index.keepEmpty) && !e.name.startsWith("/.schema/"));
     for (const e of this.entries) this.byKey.set(e.key, e);
+    // The same signal under the names other sources give it, so one dashboard works on a live robot and on
+    // its logs: NetworkTables topics are "NT:/…" in a WPILib DataLog, AdvantageKit's are "/AdvantageKit/…" over
+    // NetworkTables and "/…" in its own logs. A real entry of that name always wins.
+    for (const e of this.entries)
+      for (const alias of keyAliases(e.key)) if (!this.byKey.has(alias)) this.byKey.set(alias, e);
+    // Several logs opened together go under /Log0, /Log1…: the first log also answers to its own names, so
+    // dashboards made for one log keep working.
+    for (const e of this.entries) {
+      if (!e.key.startsWith("/Log0/")) continue;
+      const own = e.key.slice(5).replace(/^\/([^/]+:)/, "$1");
+      for (const alias of [own, ...keyAliases(own)]) if (!this.byKey.has(alias)) this.byKey.set(alias, e);
+    }
     this.start = index.start;
     this.end = index.end;
     this.header = index.header;
     if (index.truncated) this.truncated = index.truncated;
-    this.compile = structCompiler({ ...BUILTIN_SCHEMAS, ...index.schemas });
+    this.schemas = { ...BUILTIN_SCHEMAS, ...index.schemas };
+    this.compile = structCompiler(this.schemas);
+  }
+
+  /** Series decoded by an earlier snapshot of the same growing log: only records past their end are decoded. */
+  private seeds: { times: Map<string, Float64Array>; numbers: Map<string, NumberSeries>; texts: Map<string, TextSeries> } | null = null;
+
+  /**
+   * Reuses `prev`'s decoded series (a live log's previous snapshot): as they are for entries that have not
+   * grown, and as the start of the series for entries that have, so a refresh decodes only the new records.
+   */
+  adoptCaches(prev: LogData) {
+    const state = (id: string) => {
+      const key = splitId(id)[0];
+      const a = prev.byKey.get(key),
+        b = this.byKey.get(key);
+      if (!a || !b || b.count < a.count) return "other";
+      // Same records so far (a live log only appends): the last one prev knew is still where it was.
+      if (a.count && a.records[a.count - 1] !== b.records[a.count - 1]) return "other";
+      return a.count === b.count ? "same" : "grown";
+    };
+    const seeds = { times: new Map<string, Float64Array>(), numbers: new Map<string, NumberSeries>(), texts: new Map<string, TextSeries>() };
+    for (const [k, v] of prev.timesCache) {
+      const st = state(k);
+      if (st === "same") this.timesCache.set(k, v);
+      else if (st === "grown") seeds.times.set(k, v);
+    }
+    for (const [k, v] of prev.numberCache) {
+      const st = state(k);
+      if (st === "same") this.numberCache.set(k, v);
+      else if (st === "grown" && v) seeds.numbers.set(k, v);
+    }
+    for (const [k, v] of prev.textCache) {
+      const st = state(k);
+      if (st === "same") this.textCache.set(k, v);
+      else if (st === "grown" && v) seeds.texts.set(k, v);
+    }
+    this.seeds = seeds;
   }
 
   get duration() {
@@ -144,7 +214,10 @@ export class LogData {
     if (t) return t;
     const e = this.byKey.get(key);
     t = new Float64Array(e?.count ?? 0);
-    if (e) for (let i = 0; i < e.count; i++) t[i] = readTime(this.bytes, e.records[i]);
+    const seed = this.seeds?.times.get(key);
+    const from = seed && seed.length <= t.length ? seed.length : 0;
+    if (from) t.set(seed!);
+    if (e) for (let i = from; i < e.count; i++) t[i] = readTime(this.bytes, e.records[i]);
     this.timesCache.set(key, t);
     return t;
   }
@@ -252,13 +325,16 @@ export class LogData {
     const t = this.times(key);
     const n = e.count;
     const v = new Float64Array(n);
+    const seed = this.seeds?.numbers.get(id);
+    const from = seed && seed.v.length <= n ? seed.v.length : 0;
+    if (from) v.set(seed!.v);
     const b = this.bytes,
       view = this.view,
       rec = e.records;
     const kind = kindOf(e.type);
     if (path === undefined) {
       if (kind !== "number" && kind !== "boolean") return null;
-      for (let i = 0; i < n; i++) {
+      for (let i = from; i < n; i++) {
         const { payload, size } = readHeader(b, rec[i]);
         switch (e.type) {
           case "double":
@@ -278,7 +354,7 @@ export class LogData {
     }
     if (path === "length") {
       const width = NUMERIC_ARRAYS[e.type] ?? this.layout(e.type)?.size ?? 0;
-      for (let i = 0; i < n; i++) {
+      for (let i = from; i < n; i++) {
         const { payload, size } = readHeader(b, rec[i]);
         v[i] = e.type === "string[]" ? (size >= 4 ? view.getUint32(payload, true) : 0) : width ? Math.floor(size / width) : NaN;
       }
@@ -297,7 +373,7 @@ export class LogData {
       const leaf = layout.leaves.find((l) => l.path === leafPath);
       if (!leaf || !leaf.numeric) return null;
       const offset = element * layout.size;
-      for (let i = 0; i < n; i++) {
+      for (let i = from; i < n; i++) {
         const { payload, size } = readHeader(b, rec[i]);
         if (offset + layout.size > size) v[i] = NaN;
         else {
@@ -310,7 +386,7 @@ export class LogData {
     const width = NUMERIC_ARRAYS[e.type];
     const element = Number(path);
     if (!width || !Number.isInteger(element)) return null;
-    for (let i = 0; i < n; i++) {
+    for (let i = from; i < n; i++) {
       const { payload, size } = readHeader(b, rec[i]);
       const at = payload + element * width;
       if ((element + 1) * width > size) v[i] = NaN;
@@ -331,7 +407,10 @@ export class LogData {
     if (e) {
       const t = this.times(key);
       const v: string[] = new Array(e.count);
-      for (let i = 0; i < e.count; i++) v[i] = formatValue(id === key ? this.decode(key, i) : this.valueAt(id, t[i]));
+      const seed = this.seeds?.texts.get(id);
+      const from = seed && seed.v.length <= e.count ? seed.v.length : 0;
+      for (let i = 0; i < from; i++) v[i] = seed!.v[i];
+      for (let i = from; i < e.count; i++) v[i] = formatValue(id === key ? this.decode(key, i) : this.valueAt(id, t[i]));
       result = { t, v };
     }
     this.textCache.set(id, result);
@@ -341,7 +420,12 @@ export class LogData {
 
 export function formatValue(value: unknown, digits = 4): string {
   if (value === undefined || value === null) return "";
-  if (typeof value === "number") return Number.isInteger(value) ? String(value) : value.toFixed(digits).replace(/\.?0+$/, "") || "0";
+  if (typeof value === "number") {
+    if (Number.isInteger(value)) return String(value);
+    const text = value.toFixed(digits).replace(/\.?0+$/, "");
+    // A tiny negative rounds to "-0"; show it as 0.
+    return text === "-0" || text === "" ? "0" : text;
+  }
   if (typeof value === "boolean") return value ? "true" : "false";
   if (typeof value === "string") return value;
   if (value instanceof Uint8Array) return `${value.length} bytes`;

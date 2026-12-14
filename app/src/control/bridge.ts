@@ -35,12 +35,19 @@ export function bridgeEnabled(defaultOn: boolean) {
     return defaultOn;
   }
 }
+const enabledListeners = new Set<() => void>();
+/** Calls `listener` when the "let agents control this window" setting changes. */
+export function onBridgeEnabled(listener: () => void) {
+  enabledListeners.add(listener);
+  return () => void enabledListeners.delete(listener);
+}
 export function setBridgeEnabled(on: boolean) {
   try {
     localStorage.setItem(ENABLED_KEY, on ? "on" : "off");
   } catch {
     /* storage blocked: the choice lasts for this session */
   }
+  enabledListeners.forEach((l) => l());
 }
 
 /** Starts connecting (and reconnecting) to the bridge. Returns a function that stops it. */
@@ -123,7 +130,9 @@ export function startBridge(info: BridgeInfo, port = BRIDGE_PORT): () => void {
     if (stopped) return;
     clearTimeout(timer);
     timer = setTimeout(connect, delay);
-    delay = Math.min(2500, delay * 1.5);
+    // Quick at first (the agent is usually starting right now), then rarely: every failed attempt
+    // shows up in the browser console.
+    delay = Math.min(30_000, delay * 1.6);
   };
   connect();
   return () => {

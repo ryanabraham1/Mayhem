@@ -24,22 +24,22 @@ export function readTheme(el: Element): Theme {
   const css = getComputedStyle(el);
   const v = (name: string, fallback: string) => css.getPropertyValue(name).trim() || fallback;
   return {
-    text: v("--text", "#1b1a22"),
-    muted: v("--muted", "#6e6a7c"),
-    faint: v("--faint", "#a19dae"),
-    border: v("--border-strong", "#d9d6e4"),
-    grid: v("--border", "#e9e7f0"),
-    panel: v("--panel", "#ffffff"),
-    canvas: v("--canvas", "#f5f4f9"),
-    accent: v("--accent", "#6b3fe6"),
-    accentSoft: v("--accent-soft", "#f0ebff"),
-    green: v("--green", "#148a57"),
-    amber: v("--amber", "#c27806"),
-    red: v("--red", "#d13a3a"),
+    text: v("--mx-ink", "#191d26"),
+    muted: v("--mx-muted", "#626e80"),
+    faint: v("--mx-faint", "#8994a3"),
+    border: v("--mx-line-strong", "#cdd5df"),
+    grid: v("--mx-line", "#e1e6ec"),
+    panel: v("--mx-surface", "#ffffff"),
+    canvas: v("--mx-surface-2", "#f7f8fa"),
+    accent: v("--mx-accent", "#6a3df0"),
+    accentSoft: v("--mx-accent-soft", "#f0ebff"),
+    green: v("--mx-good", "#087854"),
+    amber: v("--mx-warn", "#965606"),
+    red: v("--mx-bad", "#d33452"),
     blue: v("--blue-alliance", "#2d56d6"),
     redAlliance: v("--red-alliance", "#cf3434"),
-    font: v("--font", "system-ui"),
-    mono: v("--mono", "monospace"),
+    font: v("--mx-font", "system-ui"),
+    mono: v("--mx-mono", "monospace"),
   };
 }
 
@@ -93,7 +93,7 @@ export function useCanvas(
       theme = readTheme(canvas);
       schedule();
     });
-    themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "style", "class"] });
+    themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-accent", "style", "class"] });
     let last = watch(useStudio.getState());
     const unsubscribe = useStudio.subscribe((s) => {
       const next = watch(s);
@@ -111,7 +111,9 @@ export function useCanvas(
     };
     // `watch` is read on every store change through the closure above; it is a stable selector per view.
   }, []);
-  useEffect(() => redraw.current(), deps);
+  useEffect(() => {
+    redraw.current();
+  }, deps);
   return { ref, redraw: () => redraw.current() };
 }
 
@@ -136,5 +138,5 @@ export function formatTime(t: number, digits = 2) {
   t = Math.abs(t);
   const m = Math.floor(t / 60);
   const s = t - m * 60;
-  return m ? `${sign}${m}:${s.toFixed(digits).padStart(digits + 3, "0")}` : `${sign}${s.toFixed(digits)}s`;
+  return m ? `${sign}${m}:${s.toFixed(digits).padStart(digits ? digits + 3 : 2, "0")}` : `${sign}${s.toFixed(digits)}s`;
 }

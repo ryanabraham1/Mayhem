@@ -84,15 +84,39 @@ describe("desktop bridge", () => {
     expect(saved).toBe(join(dir, ".data", "recordings", `${hash}.wpilog`));
     await handle("reveal_log_file", { path: saved });
     expect(state.opened).toEqual([{ kind: "reveal", target: saved }]);
-    await expect(handle("list_team_logs", { site: "https://team.example", token: "" })).rejects.toThrow(/device token/);
-    await handle("upload_team_log", { path: saved, site: "https://team.example", token: "t", name: "match1.wpilog", expectedHash: hash });
-    const page = await handle("list_team_logs", { site: "https://team.example", token: "t" });
+    const site = "https://team.example";
+    await expect(handle("list_team_logs", { site })).rejects.toThrow(/Sign in with 3256 Tools/);
+    // Sign in with 3256 Tools: the browser page is opened by the app; the fake site approves.
+    const { url } = await handle("team_sign_in_start", { site });
+    expect(new URL(url).pathname).toBe("/connect/mayhem");
+    expect(new URL(url).searchParams.get("code_challenge_method")).toBe("S256");
+    const account = await handle("team_sign_in_finish", {});
+    expect(account).toMatchObject({ site, team: "3256", method: "sign-in" });
+    expect(JSON.stringify(account)).not.toContain("mhm_");
+    expect(await handle("team_account", { site })).toEqual(account);
+    expect(await handle("team_account", { site: "https://other.example" })).toBeNull();
+    const sent = await handle("upload_team_log", { path: saved, site, name: "match1.wpilog", expectedHash: hash, detail: "standard", maxBytes: 50e6 });
+    expect(sent).toMatchObject({ sha256: hash, size: 12, alreadyUploaded: false });
+    await expect(handle("upload_team_log", { path: saved, site, name: "match1.wpilog", expectedHash: hash, maxBytes: 10 })).rejects.toThrow(/upload limit/);
+    const page = await handle("list_team_logs", { site });
     expect(page.logs.map((l: { name: string }) => l.name)).toEqual(["match1.wpilog"]);
-    const back = await handle("download_team_log", { site: "https://team.example", token: "t", sha256: hash, name: "match1.wpilog" });
+    const back = await handle("download_team_log", { site, sha256: hash, name: "match1.wpilog" });
     expect(readFileSync(back, "utf8")).toBe("WPILOG bytes");
     await expect(handle("delete_library_file", { path: local })).rejects.toThrow(/own library folder/);
     await handle("delete_library_file", { path: saved });
     expect(existsSync(saved)).toBe(false);
+    await handle("team_sign_out", {});
+    await expect(handle("list_team_logs", { site })).rejects.toThrow(/Sign in/);
+    // A sign-in waiting for the browser stops on Cancel; a denied one says so.
+    state.teamSignIn = "wait";
+    await handle("team_sign_in_start", { site });
+    const waiting = handle("team_sign_in_finish", {});
+    await handle("team_sign_in_cancel", {});
+    await expect(waiting).rejects.toThrow(/cancelled/);
+    state.teamSignIn = "deny";
+    await handle("team_sign_in_start", { site });
+    await expect(handle("team_sign_in_finish", {})).rejects.toThrow(/cancelled on the team website/);
+    expect(await handle("team_use_token", { site, token: "mhm_robot" })).toMatchObject({ method: "token" });
   });
 
   it("records merges and main updates instead of doing them", async () => {

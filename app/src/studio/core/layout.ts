@@ -29,6 +29,21 @@ export interface PaneSignal {
   axis?: Axis;
   role?: FieldRole;
   hidden?: boolean;
+  /** Line graph: show the derivative or integral instead of the value. */
+  filter?: "differentiate" | "integrate";
+  /** Line graph: how a numeric field is drawn (default stepped) and how thick (default normal). */
+  line?: "stepped" | "smooth" | "points";
+  size?: "bold" | "verybold";
+  /** Line graph: how a discrete field is drawn (default stripes); "alerts" for a WPILib alerts group. */
+  discrete?: "stripes" | "graph" | "alerts";
+  /** Statistics: a reference (setpoint) field, or the error of this field against reference `ref`. */
+  stat?: "reference" | "relativeError" | "absoluteError";
+  ref?: string;
+  /** The view's own settings for this signal, as AdvantageScope's source options: swerve `arrangement` (which
+   * module is drawn at each corner FL, FR, BL, BR, as source indexes "0,1,2,3"); points `shape`
+   * (plus|cross|circle), `size` (small|medium|large), `groupSize` (colors every n points alike) and
+   * `component` (x|y: a number array of one coordinate, paired with the next such signal). */
+  options?: Record<string, string | number>;
 }
 
 export interface Pane {
@@ -149,9 +164,30 @@ function removeTile(root: Tile | null, pane: string): Tile | null {
   return { ...root, children: kept, sizes: sizes.map((s) => s / total) };
 }
 
+/**
+ * Where a new pane reads best: next to the largest pane, splitting it along its longer side, so adding views
+ * keeps a grid instead of a row of slivers. `aspect` is the dashboard's width / height.
+ */
+export function bestSpot(root: Tile | null, aspect = 1.6): { target?: string; side: Side } {
+  let best: { target?: string; side: Side; area: number } = { side: "right", area: -1 };
+  const visit = (t: Tile, w: number, h: number) => {
+    if (t.type === "pane") {
+      const area = w * h;
+      // Prefer the earlier pane on ties so the grid fills in reading order.
+      if (area > best.area + 1e-9) best = { target: t.pane, side: w >= h ? "right" : "bottom", area };
+      return;
+    }
+    t.children.forEach((c, i) => visit(c, t.dir === "row" ? w * t.sizes[i] : w, t.dir === "column" ? h * t.sizes[i] : h));
+  };
+  if (root) visit(root, aspect, 1);
+  return { target: best.target, side: best.side };
+}
+
 export function addPane(d: Dashboard, kind: PaneKind, opts: { target?: string; side?: Side; signals?: PaneSignal[]; title?: string; id?: string } = {}): { dashboard: Dashboard; pane: Pane } {
-  const pane: Pane = { id: opts.id ?? newId("pane"), kind, signals: opts.signals ?? [], ...(opts.title ? { title: opts.title } : {}) };
-  return { dashboard: { ...d, panes: { ...d.panes, [pane.id]: pane }, root: insertTile(d.root, pane.id, opts.target, opts.side) }, pane };
+  let pane: Pane = { id: opts.id ?? newId("pane"), kind, signals: [], ...(opts.title ? { title: opts.title } : {}) };
+  for (const signal of opts.signals ?? []) pane = addSignal(pane, signal);
+  const spot = opts.target || opts.side ? { target: opts.target, side: opts.side } : bestSpot(d.root);
+  return { dashboard: { ...d, panes: { ...d.panes, [pane.id]: pane }, root: insertTile(d.root, pane.id, spot.target, spot.side) }, pane };
 }
 
 export function removePane(d: Dashboard, paneId: string): Dashboard {
@@ -208,14 +244,46 @@ const pick = (entries: EntrySummary[], tests: RegExp[], typeTest?: (t: string) =
 const isNumber = (t: string) => t === "double" || t === "float" || t === "int64";
 const isPose = (t: string) => t === "struct:Pose2d" || t === "struct:Pose3d" || t === "double[]";
 
+/**
+ * Points the workspace at a log that was just opened (or a robot that just started streaming):
+ * an empty active dashboard is built from the log; one whose signals are all absent from it (made for
+ * another robot or log) gives way to the dashboard that shows the most of this log, or to a new one built
+ * from it. A dashboard that already shows some of the log, or has no signals yet, is left alone.
+ */
+export function fitWorkspace(w: Workspace, entries: EntrySummary[], has: (id: string) => boolean, name = "Overview"): Workspace {
+  const d = activeDashboard(w);
+  if (!d.root) {
+    if (!entries.length) return w;
+    const auto = autoDashboard(entries, d.name);
+    return { ...w, dashboards: w.dashboards.map((x) => (x.id === d.id ? { ...auto, id: d.id, color: d.color, folder: d.folder } : x)) };
+  }
+  const signals = (x: Dashboard) => Object.values(x.panes).flatMap((p) => p.signals);
+  const shown = (x: Dashboard) => signals(x).filter((s) => has(s.id)).length;
+  if (!signals(d).length || shown(d)) return w;
+  let best: Dashboard | null = null;
+  let most = 0;
+  for (const x of w.dashboards) {
+    const n = shown(x);
+    if (n > most) [best, most] = [x, n];
+  }
+  if (best) return { ...w, active: best.id };
+  if (!entries.length) return w;
+  const taken = new Set(w.dashboards.map((x) => x.name));
+  let label = name;
+  for (let i = 2; taken.has(label); i++) label = `${name} ${i}`;
+  const auto = autoDashboard(entries, label);
+  return { ...w, dashboards: [...w.dashboards, auto], active: auto.id };
+}
+
 /** A useful first dashboard for a log: robot pose on the field, battery and current, swerve, console. */
 export function autoDashboard(entries: EntrySummary[], name = "Overview"): Dashboard {
   let d = emptyDashboard(name);
   const pose = pick(entries, [/(^|\/)(EstimatedPose|Robot|RobotPose|Pose)$/i, /Odometry\/Robot$/i, /pose/i], isPose);
   const voltage = pick(entries, [/BatteryVoltage$/i, /InputVoltage$/i, /(PowerDistribution|PDH|PDP)\/Voltage$/i, /voltage/i], isNumber);
   const current = pick(entries, [/TotalCurrent(Amps)?$/i, /(PDH|PDP)\/Current$/i], isNumber);
-  const enabled = pick(entries, [/^DS:enabled$/, /DriverStation\/Enabled$/i, /enabled$/i], (t) => t === "boolean");
-  const modules = pick(entries, [/SwerveStates\/Measured$/i, /ModuleStates$/i, /SwerveStates/i, /swerve.*state/i], (t) => t === "struct:SwerveModuleState[]" || t === "double[]");
+  // The robot's own enabled flag only (not a subsystem's or LiveWindow's "… Enabled").
+  const enabled = pick(entries, [/^DS:enabled$/, /DriverStation\/Enabled$/i, /(^|\/)(Robot|DS)\/?Enabled$/i, /^\/?Enabled$/i], (t) => t === "boolean");
+  const modules = pick(entries, [/SwerveStates\/Measured$/i, /ModuleStates$/i, /SwerveStates/i, /swerve.*state/i], (t) => t === "struct:SwerveModuleState[]" || t === "struct:SwerveModuleVelocity[]" || t === "double[]");
   const console = pick(entries, [/^messages$/, /Console$/i, /(^|\/)messages$/i], (t) => t === "string");
   let graph: Pane | undefined;
   if (pose) {
@@ -224,7 +292,8 @@ export function autoDashboard(entries: EntrySummary[], name = "Overview"): Dashb
   }
   const graphSignals: PaneSignal[] = [];
   if (voltage) graphSignals.push({ id: voltage.id, axis: "left", color: PALETTE[3] });
-  if (current) graphSignals.push({ id: current.id, axis: "right", color: PALETTE[1] });
+  // Current goes on its own axis only when voltage shares the graph.
+  if (current) graphSignals.push({ id: current.id, axis: voltage ? "right" : "left", color: PALETTE[1] });
   if (enabled) graphSignals.push({ id: enabled.id, axis: "discrete", color: PALETTE[2] });
   if (graphSignals.length || !pose) {
     const first = paneOrder(d.root)[0];
@@ -236,6 +305,8 @@ export function autoDashboard(entries: EntrySummary[], name = "Overview"): Dashb
     const first = paneOrder(d.root)[0];
     d = addPane(d, "swerve", { signals: [{ id: modules.id, color: PALETTE[4] }], target: first, side: "right" }).dashboard;
   }
-  if (console && graph) d = addPane(d, "console", { signals: [{ id: console.id }], target: graph.id, side: "right" }).dashboard;
+  // WPILib alert groups (string[] errors beside warnings) show in the console as they are raised and cleared.
+  const alerts = entries.filter((e) => e.type === "string[]" && /\/errors$/.test(e.name) && entries.some((w) => w.name === e.name.replace(/errors$/, "warnings")));
+  if (console && graph) d = addPane(d, "console", { signals: [{ id: console.id }, ...alerts.map((a) => ({ id: a.id }))], target: graph.id, side: "right" }).dashboard;
   return d;
 }

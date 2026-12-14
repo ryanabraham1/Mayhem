@@ -55,6 +55,13 @@ class Peer {
     };
     socket.on("close", close);
     socket.on("error", close);
+    // The HTTP server allows half-open sockets: a peer that hangs up sends FIN and nothing else.
+    socket.on("end", () => {
+      socket.destroy();
+      close();
+    });
+    socket.setKeepAlive(true, 10_000);
+    this.alive = true;
   }
   parse(onMessage) {
     for (;;) {
@@ -82,6 +89,7 @@ class Peer {
       if (masked) for (let i = 0; i < len; i++) payload[i] ^= b[maskAt + (i & 3)];
       this.buffer = b.subarray(at + len);
       if (opcode === 8) return this.close(1000);
+      this.alive = true;
       if (opcode === 9) this.socket.write(frame(10, payload));
       else if (opcode === 1 || opcode === 0 || opcode === 2) {
         this.parts.push(payload);
@@ -106,6 +114,21 @@ class Peer {
       /* already gone */
     }
     this.socket.end();
+    this.socket.destroySoon?.();
+  }
+  /** Pings the peer; one that has not answered since the last ping is gone (sleeping laptop, killed tab). */
+  heartbeat() {
+    if (this.closed) return;
+    if (!this.alive) {
+      this.socket.destroy();
+      return;
+    }
+    this.alive = false;
+    try {
+      this.socket.write(frame(9, Buffer.alloc(0)));
+    } catch {
+      this.socket.destroy();
+    }
   }
 }
 
@@ -167,13 +190,17 @@ export class AgentBridge {
       server.listen(this.port, "127.0.0.1", () => {
         server.off("error", reject);
         mkdirSync(join(TOKEN_FILE, ".."), { recursive: true });
-        writeFileSync(TOKEN_FILE, JSON.stringify({ port: this.port, token, pid: process.pid }));
+        writeFileSync(TOKEN_FILE, JSON.stringify({ port: this.port, token, pid: process.pid }), { mode: 0o600 });
         try {
           chmodSync(TOKEN_FILE, 0o600);
         } catch {
           /* not supported on this file system */
         }
         server.unref();
+        this.heartbeatTimer = setInterval(() => {
+          for (const peer of [...this.apps, ...this.agents]) peer.heartbeat();
+        }, 15_000);
+        this.heartbeatTimer.unref();
         this.server = server;
         this.role = "hub";
         this.log(`agent bridge listening on 127.0.0.1:${this.port}`);
@@ -193,6 +220,11 @@ export class AgentBridge {
       }, 3000);
       ws.onopen = () => {
         clearTimeout(timer);
+        // Closed while joining (an MCP client that hung up at once): leave, or the socket keeps the process alive.
+        if (this.closed) {
+          ws.close();
+          return reject(new Error("The agent bridge is closed."));
+        }
         this.hub = ws;
         this.role = "agent";
         resolve("agent");
@@ -306,6 +338,8 @@ export class AgentBridge {
   }
 
   close() {
+    this.closed = true;
+    clearInterval(this.heartbeatTimer);
     this.server?.close();
     this.hub?.close();
     for (const peer of [...this.apps, ...this.agents]) peer.close();

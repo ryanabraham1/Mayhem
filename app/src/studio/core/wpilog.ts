@@ -25,6 +25,8 @@ export interface LogIndex {
   end: number;
   /** Set when the file ends mid-record: everything before it is still read. */
   truncated?: string;
+  /** List entries with no records too (a live recording's announced signals that have no value yet). */
+  keepEmpty?: boolean;
 }
 
 const DECODER = new TextDecoder();

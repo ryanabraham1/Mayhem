@@ -20,7 +20,7 @@ The reviewed Robot.cpp records battery voltage but does not establish a total ba
 
 ## Future seasons and other robots
 
-- Keep original WPILOGs. AdvantageScope receives the unchanged file, so its supported types and layouts remain available regardless of Mayhem's quick-analysis decoder.
+- Keep original WPILOGs. Studio reads the unchanged file, so every type and layout it supports stays available regardless of the Logs page's quick-analysis decoder.
 - Power mapping is selectable per recording. Automatic suffix recognition is a convenience; any appropriate numeric voltage/current channel can be selected.
 - State-machine manifests accept arbitrary `stateChannel` and per-input `channel` paths, state IDs and code references. They describe the robot; they do not dictate its implementation. Do not infer decision guards from state names alone.
 - Measurements and their units must be explicit. Avoid interpreting degrees as radians, phase timing as total-loop timing, or device current as battery current.

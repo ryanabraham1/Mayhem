@@ -1,6 +1,15 @@
 import { create } from "zustand";
 import { LogData } from "./core/source.ts";
+import { matchPeriods } from "./core/match.ts";
 import type { LogIndex } from "./core/wpilog.ts";
+import { LiveLog, sameLiveEpoch } from "./core/live.ts";
+import { hootToWPILog } from "./hoot";
+import { SessionWriter } from "./core/liveArchive.ts";
+import { NT4Recorder, robotAddress, type LiveState } from "./core/nt4.ts";
+import { discardOld, sidebarWanted, wantedTopics } from "./liveControl.ts";
+import { PhoenixRecorder } from "./core/phoenix.ts";
+import { phoenixTransport } from "./phoenixTransport.ts";
+import { usePrefs } from "./prefs.ts";
 import {
   activeDashboard,
   addPane,
@@ -8,6 +17,7 @@ import {
   autoDashboard,
   emptyDashboard,
   emptyWorkspace,
+  fitWorkspace,
   movePane,
   parseWorkspace,
   removePane,
@@ -23,6 +33,8 @@ import {
 } from "./core/layout.ts";
 
 const WORKSPACE_KEY = "mayhem.studio.workspace.v1";
+/** The index each opened log was read with, so another window (a pop-out) can show the same log without reading it again. */
+export const logIndexes = new WeakMap<LogData, LogIndex>();
 export const MAX_STUDIO_BYTES = 1024 * 1024 * 1024;
 
 function loadWorkspace(): Workspace {
@@ -54,13 +66,33 @@ export interface Bookmark {
   label: string;
 }
 
+export interface LiveStatus {
+  /** What the person typed: a team number, "sim", or an address. */
+  address: string;
+  host: string;
+  state: LiveState;
+  detail?: string;
+  /** The cursor and graphs follow the newest data. Seeking or zooming stops following. */
+  following: boolean;
+  /** The recording reached Studio's 1 GB limit: new values are no longer recorded. */
+  full?: boolean;
+  /** Where the data comes from: NetworkTables (default) or the robot's Phoenix Diagnostics server. */
+  source?: LiveSource;
+}
+
+export type LiveSource = "nt" | "phoenix";
+
 export interface StudioState {
   log: LogData | null;
+  /** Set while recording from a robot over NetworkTables. */
+  live: LiveStatus | null;
   status: "empty" | "loading" | "ready" | "error";
   error?: string;
   loadMs?: number;
   time: number;
   playing: boolean;
+  /** Playback loops: within the selection when there is one, else the visible range (AdvantageScope loops the visible range). */
+  loop: boolean;
   speed: number;
   /** Visible time range shared by every graph. */
   range: [number, number];
@@ -70,13 +102,32 @@ export interface StudioState {
   bookmarks: Bookmark[];
   hover: number | null;
 
-  openBuffer(name: string, buffer: ArrayBuffer): Promise<LogData>;
+  /** `extra`: files opened with this one (the other half of a .dslog/.dsevents pair). */
+  openBuffer(name: string, buffer: ArrayBuffer, extra?: { name: string; buffer: ArrayBuffer }[]): Promise<LogData>;
+  /** Connects to a robot (team number, "sim" or address) and shows its NetworkTables data as it arrives. */
+  connectLive(address: string, opts?: { source?: LiveSource }): void;
+  disconnectLive(): void;
+  /** Follow the newest data again (or stop following). */
+  followLive(on: boolean): void;
+  /** The live session so far as .wpilog bytes. */
+  liveBytes(): Uint8Array | null;
   closeLog(): void;
+  /** "Add log": merges more logs (each a list of files: a .dslog with its .dsevents, or one file) into the open
+   * log under /Log1, /Log2…, lined up by enabled time as AdvantageScope does. With no log open, several logs
+   * open together under /Log0, /Log1…. */
+  addLogs(logs: { name: string; buffer: ArrayBuffer }[][], opts?: { fresh?: boolean }): Promise<LogData>;
   seek(t: number): void;
   setPlaying(playing: boolean): void;
   setSpeed(speed: number): void;
+  setLoop(loop: boolean): void;
   setRange(t0: number, t1: number): void;
   zoomAll(): void;
+  /** Zooms to when the robot was enabled (AdvantageScope's Ctrl+\\); false when the log has no enabled data. */
+  zoomEnabled(): boolean;
+  /** Zooms to the selection; false when nothing is selected. */
+  zoomSelection(): boolean;
+  /** Zooms in (factor < 1) or out around a time, keeping that time under the pointer. */
+  zoomAround(t: number, factor: number): void;
   setSelection(sel: [number, number] | null): void;
   setHover(t: number | null): void;
   setWorkspace(w: Workspace): void;
@@ -84,6 +135,8 @@ export interface StudioState {
   selectDashboard(id: string): void;
   newDashboard(name?: string, auto?: boolean): Dashboard;
   deleteDashboard(id: string): void;
+  /** Moves a dashboard tab to `index` in the tab order (Ctrl+[ / Ctrl+] or dragging a tab). */
+  moveDashboard(id: string, index: number): void;
   addPane(kind: PaneKind, opts?: { target?: string; side?: Side; signals?: PaneSignal[]; title?: string }): Pane;
   removePane(id: string): void;
   movePane(id: string, target: string, side: Side): void;
@@ -98,7 +151,7 @@ export interface StudioState {
 
 let worker: Worker | null = null;
 let sequence = 0;
-const pending = new Map<number, { resolve: (v: { index: LogIndex; buffer: ArrayBuffer; ms: number }) => void; reject: (e: Error) => void }>();
+const pending = new Map<number, { resolve: (v: { index: LogIndex; buffer: ArrayBuffer; ms: number } & Partial<MergeReply>) => void; reject: (e: Error) => void }>();
 
 function indexer(): Worker {
   if (worker) return worker;
@@ -119,21 +172,70 @@ function indexer(): Worker {
   return worker;
 }
 
-function indexInWorker(buffer: ArrayBuffer, gzip: boolean) {
+type MergeReply = { index: LogIndex; buffer: ArrayBuffer; ms: number; sources: NonNullable<LogData["merge"]>["sources"]; shift: number };
+function mergeInWorker(merge: { base?: { name: string; buffer: ArrayBuffer; sources: MergeReply["sources"]; shift: number }; logs: { name: string; buffer: ArrayBuffer }[][] }) {
+  return new Promise<MergeReply>((resolve, reject) => {
+    const id = ++sequence;
+    pending.set(id, { resolve: resolve as (v: unknown) => void, reject });
+    indexer().postMessage({ id, merge }, [...(merge.base ? [merge.base.buffer] : []), ...merge.logs.flatMap((l) => l.map((f) => f.buffer))]);
+  });
+}
+
+/** Runs an export in the log worker (on a copy of the log's bytes) so the page stays responsive. */
+export function exportInWorker(log: LogData, options: import("./core/export.ts").ExportOptions) {
+  return new Promise<string | Uint8Array>((resolve, reject) => {
+    const id = ++sequence;
+    pending.set(id, { resolve: (v) => resolve((v as unknown as { result: string | Uint8Array }).result), reject });
+    const buffer = log.bytes.slice(0, log.sizeBytes).buffer as ArrayBuffer;
+    indexer().postMessage({ id, exportJob: { name: log.name, buffer, options } }, [buffer]);
+  });
+}
+
+function indexInWorker(buffer: ArrayBuffer, gzip: boolean, name: string, extra: { name: string; buffer: ArrayBuffer }[] = []) {
   return new Promise<{ index: LogIndex; buffer: ArrayBuffer; ms: number }>((resolve, reject) => {
     const id = ++sequence;
     pending.set(id, { resolve, reject });
-    indexer().postMessage({ id, buffer, gzip }, [buffer]);
+    indexer().postMessage({ id, buffer, gzip, name, extra }, [buffer, ...extra.map((f) => f.buffer)]);
   });
 }
 
 let frame = 0;
 let last = 0;
 
+/** The live session: the recorder, the log it writes, and the refresh loop that snapshots it for the views. */
+let live: { recorder: NT4Recorder | PhoenixRecorder; log: LiveLog; timer: ReturnType<typeof setInterval>; seen: number; archive: SessionWriter; archivedAt: number } | null = null;
+/** How often a live recording is written to storage, so it survives the app closing. */
+const ARCHIVE_MS = 2000;
+const archiveLive = (l: NonNullable<typeof live>) => {
+  l.archivedAt = performance.now();
+  const start = l.log.snapshotStart;
+  return l.archive.write(l.log, Number.isFinite(l.log.latestTime) ? l.log.latestTime - start : 0);
+};
+const LIVE_WINDOW = 10;
+const LIVE_REFRESH_MS = 100;
+/** The storage id of the live recording in progress, if any. */
+export const liveArchiveId = () => live?.archive.id ?? null;
+/** The live session's recorder (tuning publishes through it), if connected. */
+export const liveRecorder = () => live?.recorder ?? null;
+// Switching between logging and low-bandwidth while connected changes the subscriptions in place.
+usePrefs.subscribe((p) => live?.recorder.setMode(p.liveMode));
+function stopLive() {
+  if (!live) return;
+  void archiveLive(live);
+  clearInterval(live.timer);
+  live.recorder.close();
+  live = null;
+}
+
 export const useStudio = create<StudioState>((set, get) => {
   const commitWorkspace = (w: Workspace) => {
     saveWorkspace(w);
     set({ workspace: w });
+  };
+  const fitToLog = (log: LogData, name: string) => {
+    const w = get().workspace;
+    const next = fitWorkspace(w, log.entries.map((e) => ({ id: e.key, name: e.name, type: e.type })), (id) => !!log.signal(id), name);
+    if (next !== w) commitWorkspace(next);
   };
   const tick = (now: number) => {
     const s = get();
@@ -141,6 +243,13 @@ export const useStudio = create<StudioState>((set, get) => {
     const dt = last ? (now - last) / 1000 : 0;
     last = now;
     let t = s.time + dt * s.speed;
+    // Looping: back to the start of the selection (or the visible range) when the cursor passes its end.
+    const span = s.loop ? (s.selection ?? s.range) : null;
+    if (span && span[1] - span[0] > 0.01 && t >= Math.min(span[1], s.log.end)) {
+      set({ time: Math.max(s.log.start, span[0]) });
+      frame = requestAnimationFrame(tick);
+      return;
+    }
     if (t >= s.log.end) {
       t = s.log.end;
       set({ time: t, playing: false });
@@ -154,10 +263,12 @@ export const useStudio = create<StudioState>((set, get) => {
   };
   return {
     log: null,
+    live: null,
     status: "empty",
     time: 0,
     playing: false,
     speed: 1,
+    loop: false,
     range: [0, 1],
     selection: null,
     workspace: loadWorkspace(),
@@ -165,25 +276,22 @@ export const useStudio = create<StudioState>((set, get) => {
     bookmarks: [],
     hover: null,
 
-    async openBuffer(name, buffer) {
+    async openBuffer(name, buffer, extra) {
       get().setPlaying(false);
+      if (live) get().disconnectLive();
       set({ status: "loading", error: undefined });
       try {
         if (buffer.byteLength > MAX_STUDIO_BYTES) throw new Error(`This log is ${(buffer.byteLength / 1e9).toFixed(1)} GB; Studio opens logs up to 1 GB.`);
+        // CTRE Hoot logs are converted to WPILOG by the host (the desktop app runs CTRE's owlet).
+        buffer = await hootToWPILog(name, buffer);
         const head = new Uint8Array(buffer, 0, Math.min(2, buffer.byteLength));
         const gzip = head[0] === 0x1f && head[1] === 0x8b;
         const started = performance.now();
-        const result = await indexInWorker(buffer, gzip);
+        const result = await indexInWorker(buffer, gzip, name, extra);
         const log = new LogData(name, result.buffer, result.index);
+        logIndexes.set(log, result.index);
         const ms = performance.now() - started;
-        let w = get().workspace;
-        const d = activeDashboard(w);
-        // A first log in an empty dashboard gets a dashboard built from what it contains.
-        if (!d.root) {
-          const auto = autoDashboard(log.entries.map((e) => ({ id: e.key, name: e.name, type: e.type })), d.name);
-          w = { ...w, dashboards: w.dashboards.map((x) => (x.id === d.id ? { ...auto, id: d.id, color: d.color, folder: d.folder } : x)) };
-          commitWorkspace(w);
-        }
+        fitToLog(log, "Overview");
         set({ log, status: "ready", loadMs: ms, time: log.start, range: [log.start, log.end || log.start + 1], selection: null, bookmarks: [] });
         return log;
       } catch (e) {
@@ -192,13 +300,117 @@ export const useStudio = create<StudioState>((set, get) => {
         throw e;
       }
     },
+    connectLive(address, opts) {
+      stopLive();
+      get().setPlaying(false);
+      const at = robotAddress(address);
+      // Show the port only when it isn't NetworkTables' usual one (a simulator moved to another port, say).
+      const host = at.port === 5810 ? at.host : `${at.host}:${at.port}`;
+      const log = new LiveLog(opts?.source === "phoenix" ? `Phoenix · ${host}` : `Live · ${host}`);
+      const source: LiveSource = opts?.source ?? "nt";
+      const status: LiveStatus = { address, host, state: "connecting", following: true, ...(source === "phoenix" ? { source } : {}) };
+      set({ live: status, log: null, status: "loading", error: undefined, selection: null, bookmarks: [], loadMs: undefined });
+      const onState = (state: LiveState, detail?: string) => {
+        const l = get().live;
+        // The recorder reports "connecting" from its constructor, before `live` is set.
+        if (l && (!live || live.log === log)) set({ live: { ...l, state, detail } });
+      };
+      const mode = usePrefs.getState().liveMode;
+      const recorder = source === "phoenix" ? new PhoenixRecorder({ address, log, mode, onState, transport: phoenixTransport() }) : new NT4Recorder({ address, log, mode, onState });
+      const refresh = () => {
+        const s = get();
+        if (!live || !s.live) return;
+        const now = recorder.serverNow();
+        const latest = log.latestTime;
+        if (!Number.isFinite(latest)) return;
+        const end = Math.max(latest, now ?? latest);
+        // Nothing new and not following: keep the same snapshot (no redraws while someone reads a graph).
+        if (performance.now() - live.archivedAt > ARCHIVE_MS) void archiveLive(live);
+        const prefs = usePrefs.getState();
+        const l = live;
+        // The archive takes everything up to now before older data leaves memory.
+        discardOld(log, prefs.discardMinutes, () => void archiveLive(l));
+        if (prefs.liveMode === "lowBandwidth") recorder.setWanted(wantedTopics(s.workspace, s.log, [...recorder.tuned().keys(), ...sidebarWanted()]));
+        if (live.seen === log.version && !s.live.following) return;
+        live.seen = log.version;
+        const next = log.snapshot(end, { keepEmpty: prefs.liveMode === "lowBandwidth" });
+        if (s.log && sameLiveEpoch(s.log, next)) next.adoptCaches(s.log);
+        const first = !s.log;
+        if (first) fitToLog(next, "Live");
+        if (log.full && !s.live.full) set({ live: { ...s.live, full: true } });
+        if (s.live.following) {
+          const width = first ? LIVE_WINDOW : Math.max(1, Math.min(s.range[1] - s.range[0], 600));
+          // Fill the window from the left until there is a window's worth of data, then scroll.
+          const range: [number, number] = end - next.start < width ? [next.start, next.start + width] : [end - width, end];
+          set({ log: next, status: "ready", time: end, range });
+        } else set({ log: next, status: "ready" });
+      };
+      live = { recorder, log, timer: setInterval(refresh, LIVE_REFRESH_MS), seen: -1, archive: new SessionWriter(log.name), archivedAt: performance.now() };
+    },
+    disconnectLive() {
+      const l = get().live;
+      stopLive();
+      if (!l) return;
+      // Keep what was recorded on screen to look through; it's an ordinary log now.
+      set({ live: null, status: get().log ? "ready" : "empty" });
+    },
+    followLive(on) {
+      const l = get().live;
+      if (l && l.following !== on) set({ live: { ...l, following: on } });
+    },
+    liveBytes() {
+      return live ? live.log.bytes() : null;
+    },
+    async addLogs(logs, opts) {
+      if (opts?.fresh && live) get().disconnectLive();
+      const s = get();
+      if (live || s.live) throw new Error("Logs can't be added to a live session. Disconnect first, then add logs to what was recorded.");
+      if (!logs.length) throw new Error("No log to add.");
+      const base = opts?.fresh ? null : s.log;
+      if (!base && logs.length === 1) return get().openBuffer(logs[0][0].name, logs[0][0].buffer, logs[0].slice(1));
+      const total = (base?.sizeBytes ?? 0) * 2 + logs.flat().reduce((n, f) => n + f.buffer.byteLength, 0);
+      if (total > MAX_STUDIO_BYTES * 1.5) throw new Error("Together these logs are too large for Studio (it opens up to 1 GB).");
+      s.setPlaying(false);
+      set({ status: "loading", error: undefined });
+      try {
+        const started = performance.now();
+        const result = await mergeInWorker({
+          ...(base ? { base: { name: base.name, buffer: base.bytes.slice(0, base.sizeBytes).buffer as ArrayBuffer, sources: base.merge?.sources ?? [], shift: base.merge?.shift ?? 0 } } : {}),
+          logs,
+        });
+        const name = base ? `${base.merge?.sources[0]?.name ?? base.name} + ${result.sources.length - 1} more` : `${logs[0][0].name} + ${logs.length - 1} more`;
+        const log = new LogData(name, result.buffer, result.index);
+        logIndexes.set(log, result.index);
+        log.merge = { sources: result.sources, shift: result.shift };
+        fitToLog(log, "Overview");
+        // Keep the cursor and view on the same moment when the open log moved later to fit the new one.
+        const moved = result.shift - (base?.merge?.shift ?? 0);
+        const t = base ? s.time + moved : log.start;
+        set({
+          log,
+          status: "ready",
+          loadMs: performance.now() - started,
+          time: Math.min(log.end, Math.max(log.start, t)),
+          range: base ? [s.range[0] + moved, s.range[1] + moved] : [log.start, log.end || log.start + 1],
+          selection: base && s.selection ? [s.selection[0] + moved, s.selection[1] + moved] : null,
+          bookmarks: base ? s.bookmarks.map((b) => ({ ...b, t: b.t + moved })) : [],
+        });
+        return log;
+      } catch (e) {
+        set({ status: get().log ? "ready" : "error", error: e instanceof Error ? e.message : String(e) });
+        throw e;
+      }
+    },
     closeLog() {
+      stopLive();
+      set({ live: null });
       get().setPlaying(false);
       set({ log: null, status: "empty", error: undefined, selection: null, bookmarks: [] });
     },
     seek(t) {
       const log = get().log;
       if (!log) return;
+      get().followLive(false);
       set({ time: Math.min(log.end, Math.max(log.start, t)) });
     },
     setPlaying(playing) {
@@ -206,6 +418,8 @@ export const useStudio = create<StudioState>((set, get) => {
       if (playing === s.playing) return;
       cancelAnimationFrame(frame);
       if (playing && s.log) {
+        // Playing back a live session starts from the cursor, so it stops following.
+        s.followLive(false);
         if (s.time >= s.log.end) set({ time: s.log.start });
         last = 0;
         set({ playing: true });
@@ -218,12 +432,37 @@ export const useStudio = create<StudioState>((set, get) => {
     setRange(t0, t1) {
       const log = get().log;
       if (!log) return;
+      get().followLive(false);
       const span = Math.max(0.001, t1 - t0);
       const full = Math.max(0.001, log.end - log.start);
       const width = Math.min(span, full * 1.02);
       let a = t0;
       a = Math.max(log.start - full * 0.01, Math.min(a, log.end + full * 0.01 - width));
       set({ range: [a, a + width] });
+    },
+    setLoop(loop) {
+      set({ loop });
+    },
+    zoomEnabled() {
+      const log = get().log;
+      if (!log) return false;
+      const periods = matchPeriods(log);
+      if (!periods.length) return false;
+      const a = periods[0].start,
+        b = periods[periods.length - 1].end;
+      get().setRange(a, b > a ? b : log.end);
+      return true;
+    },
+    zoomSelection() {
+      const sel = get().selection;
+      if (!sel || sel[1] - sel[0] <= 0) return false;
+      get().setRange(sel[0], sel[1]);
+      return true;
+    },
+    zoomAround(t, factor) {
+      const [r0, r1] = get().range;
+      const f = Math.min(10, Math.max(0.05, factor));
+      get().setRange(t - (t - r0) * f, t + (r1 - t) * f);
     },
     zoomAll() {
       const log = get().log;
@@ -256,6 +495,15 @@ export const useStudio = create<StudioState>((set, get) => {
       commitWorkspace({ ...w, dashboards: [...w.dashboards, d], active: d.id });
       return d;
     },
+    moveDashboard(id, index) {
+      const w = get().workspace;
+      const from = w.dashboards.findIndex((d) => d.id === id);
+      if (from < 0) return;
+      const list = [...w.dashboards];
+      const [moved] = list.splice(from, 1);
+      list.splice(Math.max(0, Math.min(list.length, index)), 0, moved);
+      commitWorkspace({ ...w, dashboards: list });
+    },
     deleteDashboard(id) {
       const w = get().workspace;
       const rest = w.dashboards.filter((d) => d.id !== id);
@@ -265,7 +513,7 @@ export const useStudio = create<StudioState>((set, get) => {
     addPane(kind, opts = {}) {
       const w = get().workspace;
       const d = activeDashboard(w);
-      const r = addPane(d, kind, { ...opts, target: opts.target ?? get().focused ?? undefined });
+      const r = addPane(d, kind, opts);
       if (!d.locked) commitWorkspace(updateDashboard(w, d.id, () => r.dashboard));
       set({ focused: r.pane.id });
       return r.pane;

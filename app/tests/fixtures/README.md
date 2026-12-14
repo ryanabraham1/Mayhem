@@ -25,3 +25,17 @@ the Superstructure graph fits a laptop window readably.
 `robot-project.json` is the whole 3256 offseason `robot.mayhem.json` (five pose-chain autos of
 20 to 46 steps, and the three machines). `e2e/auto-paths.spec.ts` checks that each auto's graph
 collapses pass-through points into "Drive path" cards and fits a laptop window without scrolling.
+
+`dslog/` holds real FRC Driver Station logs from the test files of
+[orangelight/DSLOG-Reader](https://github.com/orangelight/DSLOG-Reader) (MIT, licence in
+`dslog/LICENSE`): a 2022 `.dslog`/`.dsevents` pair recorded with a REV PDH (gzipped) and a short
+`.dslog` with no power distribution data. `advantagescope-reference.json` is what AdvantageScope's
+own `DSLogReader`/`DSEventsReader` (src/hub/dataSources/dslog) decode from the pair, sampled every
+997 cycles and at four events; `studio-log-formats.test.ts` checks Studio's converter against it.
+Small RLOG, REVLOG, CSV and CTRE-PDP `.dslog` files are built byte by byte in `../logFormatFixtures.ts`.
+
+`match-video.webm` is a generated 24 s, 30 fps match video (`node scripts/make-match-video.mjs`): a score
+banner where AdvantageScope looks for the timer (the 2024/2025 large lower banner) counts auto down from 0:15
+starting at 3 s, so auto ends 18.0 s into the video, and each frame shows its own number. It is VP9 WebM
+because Playwright's Chromium plays no H.264. `e2e/studio-navigation.spec.ts` lines it up with a log from
+its overlay, and the desktop bridge's fake yt-dlp "downloads" it for YouTube and The Blue Alliance videos.

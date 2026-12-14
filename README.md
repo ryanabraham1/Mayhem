@@ -11,7 +11,8 @@ The place where people review a robot whose code is written by coding agents. Yo
 - **Logs:** a library of recordings with red-flag badges, a verdict and finding timeline per log, Health / Power / Signals / Field tabs, per-mechanism current ranking, and battery sag against the brownout line.
 - **Robot:** what code is on the robot now and how it differs from `main`, every value in the code (editable), team number, live connection, automatic log collection from the robot over Ethernet or from a folder (simulation output, USB sticks), team upload with retry, drive limits and robot inputs. Collection runs on every screen, not just Logs.
 - **Agents** (in Settings): a short instruction that makes any coding agent's work arrive ready to review, a plain-text project brief, MCP and CLI setup, a live file link agents edit, C++ export, and the raw project document.
-- **Team sharing:** companion 3256-Tools web library/viewer source, private cloud uploads, and deployment instructions. Live at https://www.warriorb.org/logs, with actual hosted AdvantageScope Lite and selected-log handoff.
+- **Studio:** the log viewer, recorded or live over NetworkTables: line graphs, 2D and 3D field with robot models, swerve, mechanism, tables, statistics, console, video sync, Phoenix tuning and dashboards you build by dragging signals. Opens WPILOG, DS logs, CSV, RLOG, REV and CTRE hoot logs. Agents drive all of it through `app do studio.*`.
+- **Team sharing:** companion 3256-Tools web library source, private compressed cloud uploads after signing in with 3256 Tools, and deployment instructions. Live at https://www.warriorb.org/logs, with the web build of Studio and selected-log handoff.
 
 ```sh
 cd app

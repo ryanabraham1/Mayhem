@@ -124,7 +124,8 @@ export function moduleStates(value: unknown, name = ""): ModuleState[] {
   }
   return value.flatMap((v) => {
     if (!isObj(v)) return [];
-    const speed = num(v.speed) ?? num(v.distance);
+    // SwerveModuleState (speed), 2027's SwerveModuleVelocity (velocity), SwerveModulePosition (distance).
+    const speed = num(v.speed) ?? num(v.velocity) ?? num(v.distance);
     const angle = rotation2(v.angle);
     return speed === undefined || angle === undefined ? [] : [{ speed, angle }];
   });

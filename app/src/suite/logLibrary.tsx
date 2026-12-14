@@ -34,6 +34,16 @@ type Parsed = ReturnType<typeof unpackLog>;
 /** A read log, with its file's bytes back from the log reader. */
 type Read = Parsed & { buffer: ArrayBuffer };
 
+/** A library log's bytes: the stored copy, or on the desktop the file it was collected to. */
+export async function readStoredLog(log: StoredLog): Promise<ArrayBuffer> {
+  try {
+    return await readLog(log.id);
+  } catch (e) {
+    if (!log.nativePath) throw e;
+    return nativeRead(log.nativePath);
+  }
+}
+
 export function summarize({ recording, analysis }: Parsed): LogSummary {
   const revision = buildOf(recording);
   return {
@@ -191,14 +201,7 @@ function useLogLibraryState({
     [],
   );
 
-  const bytesOf = async (log: StoredLog) => {
-    try {
-      return await readLog(log.id);
-    } catch (e) {
-      if (!log.nativePath) throw e;
-      return nativeRead(log.nativePath);
-    }
-  };
+  const bytesOf = readStoredLog;
 
   const open = async (log: StoredLog) => {
     setBusy(true);

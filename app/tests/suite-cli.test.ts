@@ -124,6 +124,8 @@ it("starts the supported MCP entry with native Node, outside Vitest's resolver",
   ];
   const output = execFileSync(process.execPath, [script, "mcp"], {
     encoding: "utf8",
+    // Fails instead of hanging the run if the server stays alive after its input ends.
+    timeout: 20_000,
     input: requests.map((r) => JSON.stringify(r)).join("\n") + "\n",
   });
   const responses = output
