@@ -283,6 +283,7 @@ kbd { font-family: var(--mx-mono); font-size: 10.5px; padding: 1px 5px; border-r
 .st-entry.is-folder .st-entry-name { color: var(--mx-muted); }
 .st-entry-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .st-entry-type { font-family: var(--mx-mono); font-size: 10px; color: var(--mx-faint); flex: none; max-width: 90px; overflow: hidden; text-overflow: ellipsis; }
+.st-entry-warning { display: inline-flex; flex: none; color: var(--mx-warn); cursor: help; }
 
 /* Timeline */
 .st-timeline { display: flex; align-items: center; gap: 10px; height: 46px; padding: 0 10px; border-top: 1px solid var(--mx-line); background: var(--mx-surface); flex: none; }

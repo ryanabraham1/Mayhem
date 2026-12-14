@@ -53,3 +53,9 @@ export async function hootToWPILog(name: string, buffer: ArrayBuffer): Promise<A
   useHootStatus.setState({ log: name, nonPro: converted.allPro === false && !nonProNoticeHidden(), skippedBytes: converted.skippedBytes });
   return converted.buffer;
 }
+
+/** A Hoot log embedded in a WPILOG (a `log:hoot` entry) converted by the host, or null without a converter. */
+export async function convertHootChild(name: string, buffer: ArrayBuffer): Promise<ArrayBuffer | null> {
+  if (!converter) return null;
+  return (await converter({ name: `${name.split("/").pop() || "embedded"}.hoot`, buffer })).buffer;
+}

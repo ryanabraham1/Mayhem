@@ -3,7 +3,8 @@ import { LogData } from "./core/source.ts";
 import { matchPeriods } from "./core/match.ts";
 import type { LogIndex } from "./core/wpilog.ts";
 import { LiveLog, sameLiveEpoch } from "./core/live.ts";
-import { hootToWPILog } from "./hoot";
+import { convertHootChild, hootToWPILog } from "./hoot";
+import { hootChildNote } from "./core/embedded.ts";
 import { SessionWriter } from "./core/liveArchive.ts";
 import { NT4Recorder, robotAddress, type LiveState } from "./core/nt4.ts";
 import { discardOld, sidebarWanted, wantedTopics } from "./liveControl.ts";
@@ -191,12 +192,36 @@ export function exportInWorker(log: LogData, options: import("./core/export.ts")
   });
 }
 
+type IndexReply = { index: LogIndex; buffer: ArrayBuffer; ms: number; notes?: string[]; hoot?: string[] };
 function indexInWorker(buffer: ArrayBuffer, gzip: boolean, name: string, extra: { name: string; buffer: ArrayBuffer }[] = []) {
-  return new Promise<{ index: LogIndex; buffer: ArrayBuffer; ms: number }>((resolve, reject) => {
+  return new Promise<IndexReply>((resolve, reject) => {
     const id = ++sequence;
     pending.set(id, { resolve, reject });
     indexer().postMessage({ id, buffer, gzip, name, extra }, [buffer, ...extra.map((f) => f.buffer)]);
   });
+}
+
+/** Hoot logs embedded in the log (`log:hoot` entries), converted by the host and attached under their entries;
+ * without a converter (the web build) a note says where to open them. */
+async function attachHootChildren(r: IndexReply): Promise<IndexReply> {
+  const names = r.hoot ?? [];
+  if (!names.length) return r;
+  const log = new LogData("log", r.buffer, r.index);
+  const children: { name: string; buffer: ArrayBuffer }[] = [];
+  for (const name of names) {
+    const file = log.childLogBytes(name);
+    const converted = file ? await convertHootChild(name, file.bytes.buffer as ArrayBuffer) : null;
+    if (converted) children.push({ name, buffer: converted });
+  }
+  const missing = names.filter((n) => !children.some((c) => c.name === n));
+  const note = missing.length ? [hootChildNote(missing)] : [];
+  if (!children.length) return { ...r, notes: [...(r.notes ?? []), ...note] };
+  const out = await new Promise<IndexReply>((resolve, reject) => {
+    const id = ++sequence;
+    pending.set(id, { resolve, reject });
+    indexer().postMessage({ id, embed: { buffer: r.buffer, children } }, [r.buffer, ...children.map((c) => c.buffer)]);
+  });
+  return { ...out, notes: [...(r.notes ?? []), ...(out.notes ?? []), ...note] };
 }
 
 let frame = 0;
@@ -287,12 +312,14 @@ export const useStudio = create<StudioState>((set, get) => {
         const head = new Uint8Array(buffer, 0, Math.min(2, buffer.byteLength));
         const gzip = head[0] === 0x1f && head[1] === 0x8b;
         const started = performance.now();
-        const result = await indexInWorker(buffer, gzip, name, extra);
+        const result = await attachHootChildren(await indexInWorker(buffer, gzip, name, extra));
         const log = new LogData(name, result.buffer, result.index);
         logIndexes.set(log, result.index);
         const ms = performance.now() - started;
         fitToLog(log, "Overview");
-        set({ log, status: "ready", loadMs: ms, time: log.start, range: [log.start, log.end || log.start + 1], selection: null, bookmarks: [] });
+        // Embedded logs that couldn't be opened are reported in the banner; the rest of the log is open.
+        const notes = result.notes?.length ? { error: result.notes.join(" ") } : {};
+        set({ log, status: "ready", loadMs: ms, time: log.start, range: [log.start, log.end || log.start + 1], selection: null, bookmarks: [], ...notes });
         return log;
       } catch (e) {
         const message = e instanceof Error ? e.message : String(e);

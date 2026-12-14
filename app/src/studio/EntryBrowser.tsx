@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight, Copy, Folder, Search, SlidersHorizontal, X } from "lucide-react";
-import type { LogData } from "./core/source.ts";
+import { ChevronRight, Copy, Folder, Search, SlidersHorizontal, TriangleAlert, X } from "lucide-react";
+import { isExpandableType, structuredType, type LogData } from "./core/source.ts";
+import { saveFile } from "./saveFile";
 import { PANE_LABEL, type PaneKind } from "./core/layout.ts";
 import { useStudio } from "./store";
 import { addSignalSmart } from "./actions";
@@ -22,7 +23,9 @@ interface Row {
 }
 
 const typeLabel = (type: string) =>
-  type === "double" || type === "float" || type === "int64"
+  /^(proto|photonstruct|log):|^(json|msgpack)$/.test(type)
+    ? (structuredType(type) ?? type)
+    : type === "double" || type === "float" || type === "int64"
     ? "num"
     : type === "boolean"
       ? "bool"
@@ -55,12 +58,21 @@ function buildTree(log: LogData): Node {
       if (!child) node.children.set(part, (child = { name: part, path, children: new Map() }));
       node = child;
     });
-    node.entry = { key: e.key, type: e.type, count: e.count };
+    // A name logged with two types shows its first (AdvantageScope's choice); the warning sign says so.
+    node.entry ??= { key: e.key, type: e.type, count: e.count };
   }
   return root;
 }
 
 const realFolderPath = (path: string) => path.replace(/^DS:\/?/, "DS:");
+
+/** AdvantageScope's "Export Original Log": an embedded vendor log (`log:<format>` entry) saved as its own file. */
+async function exportChildLog(log: LogData, key: string) {
+  const file = log.childLogBytes(key);
+  if (!file) return;
+  const base = (log.entry(key)?.name ?? key).split("/").filter(Boolean).pop() ?? "log";
+  await saveFile(`${base.replace(/[^\w.-]+/g, "_")}.${file.extension}`, file.bytes);
+}
 
 export function EntryBrowser() {
   const log = useStudio((s) => s.log);
@@ -93,7 +105,7 @@ export function EntryBrowser() {
     if (q.length) {
       for (const e of log.entries) {
         const name = e.name.toLowerCase();
-        if (q.every((part) => name.includes(part))) out.push({ id: e.key, label: e.name, depth: 0, type: e.type, count: e.count, expandable: /^struct:|\[\]$/.test(e.type) });
+        if (q.every((part) => name.includes(part))) out.push({ id: e.key, label: e.name, depth: 0, type: e.type, count: e.count, expandable: isExpandableType(e.type) });
         if (out.length > 2000) break;
       }
       return out;
@@ -103,7 +115,7 @@ export function EntryBrowser() {
       for (const c of children) {
         const isFolder = c.children.size > 0;
         const id = c.entry?.key ?? realFolderPath(c.path);
-        out.push({ id, label: c.name, depth, type: c.entry?.type ?? "", folder: isFolder, expandable: isFolder || /^struct:|\[\]$/.test(c.entry?.type ?? ""), count: c.entry?.count });
+        out.push({ id, label: c.name, depth, type: c.entry?.type ?? "", folder: isFolder, expandable: isFolder || isExpandableType(c.entry?.type ?? ""), count: c.entry?.count });
         if (open.has(id)) {
           if (c.entry && !isFolder) for (const child of log.children(c.entry.key)) out.push({ id: child.id, label: child.name, depth: depth + 1, type: child.type });
           if (isFolder) walk(c, depth + 1);
@@ -215,6 +227,7 @@ export function EntryBrowser() {
           {rows.slice(first, last).map((r, i) => {
             const index = first + i;
             const tune = tuningOn && log && !r.folder ? tunable(log, r.id) : null;
+            const warning = log ? log.typeWarning(r.id) : null;
             const current = tune && log ? latestValue(log, r.id) : undefined;
             return (
               <div
@@ -265,6 +278,7 @@ export function EntryBrowser() {
                     ...(["graph", "field2d", "field3d", "table", "stats", "swerve", "mechanism", "points", "console"] as PaneKind[]).map((k) => ({ label: `New ${PANE_LABEL[k].toLowerCase()}`, run: () => addAll(ids, k) })),
                     { separator: true },
                     { label: many ? "Copy names" : "Copy name", run: () => void navigator.clipboard?.writeText(ids.map((id) => id.replace("\u0000", " ")).join("\n")) },
+                    ...(!many && log?.entry(r.id)?.type.startsWith("log:") ? [{ label: "Export original log…", run: () => void exportChildLog(log, r.id) }] : []),
                     ...(t && tuned.has(t.name) ? [{ label: "Stop sending this value", run: () => void sendTuned(t.name, t.ntType, null) }] : []),
                     ...(tuningOn ? [{ label: "Copy tuned values", run: copyTuned, disabled: !tuned.size }] : []),
                   ]);
@@ -273,6 +287,11 @@ export function EntryBrowser() {
                 <span className="st-entry-caret">{r.expandable && <ChevronRight size={12} className={open.has(r.id) ? "is-open" : ""} />}</span>
                 {r.folder && <Folder size={13} className="st-entry-folder" />}
                 <span className="st-entry-name">{r.label}</span>
+                {warning && (
+                  <span className="st-entry-warning" role="img" aria-label="Type warning" title={warning}>
+                    <TriangleAlert size={12} />
+                  </span>
+                )}
                 {tune ? (
                   tune.ntType === "boolean" ? (
                     <TuneBool name={tune.name} current={current} tuned={tuned.get(tune.name)} label={r.label} />

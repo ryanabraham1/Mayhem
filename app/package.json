@@ -28,6 +28,7 @@
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
     "three": "0.170.0",
+    "xz-decompress": "0.2.3",
     "zustand": "^5.0.15"
   },
   "devDependencies": {

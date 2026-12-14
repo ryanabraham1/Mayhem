@@ -1,7 +1,9 @@
 import { indexWPILog } from "./core/wpilog.ts";
-import { isGzip, toWPILog, type LogFile } from "./core/convert.ts";
+import { toWPILog, type LogFile } from "./core/convert.ts";
 import { mergeLogs, type MergeSource } from "./core/mergeJob.ts";
 import { exportBuffer, type ExportOptions } from "./core/export.ts";
+import { expandEmbedded } from "./core/embedded.ts";
+import { unpackLog } from "./core/unpack.ts";
 
 interface Request {
   id: number;
@@ -15,13 +17,13 @@ interface Request {
   /** "Export data": a copy of the open log, written out as the options say. */
   exportJob?: { name: string; buffer: ArrayBuffer; options: ExportOptions };
   merge?: { base?: { name: string; buffer: ArrayBuffer; sources: MergeSource[]; shift: number }; logs: { name: string; buffer: ArrayBuffer }[][] };
+  /** Embedded logs the host converted (CTRE Hoot, which only the desktop app reads): attach them to the open log
+   * under their entries' names. */
+  embed?: { buffer: ArrayBuffer; children: { name: string; buffer: ArrayBuffer }[] };
 }
 
-const gunzip = async (buffer: ArrayBuffer) => new Response(new Blob([buffer]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
-
 async function file(name: string, buffer: ArrayBuffer): Promise<LogFile> {
-  const bytes = new Uint8Array(buffer);
-  return { name, bytes: isGzip(bytes) ? new Uint8Array(await gunzip(buffer)) : bytes };
+  return { name, bytes: await unpackLog(new Uint8Array(buffer)) };
 }
 
 /** Converts a log to WPILOG when it is another format, indexes it off the main thread, and hands the bytes and
@@ -35,6 +37,14 @@ self.onmessage = async (event: MessageEvent<Request>) => {
       (self as unknown as Worker).postMessage({ id, result }, typeof result === "string" ? [] : [result.buffer as ArrayBuffer]);
       return;
     }
+    if (event.data.embed) {
+      const started = performance.now();
+      const { buffer: base, children } = event.data.embed;
+      const { buffer, index, notes } = expandEmbedded(base, indexWPILog(base), { converted: new Map(children.map((c) => [c.name, c.buffer])), urcl: false });
+      const ms = performance.now() - started;
+      (self as unknown as Worker).postMessage({ id, index, buffer, ms, notes, format: "wpilog" }, [buffer, ...index.entries.map((e) => e.records.buffer as ArrayBuffer)]);
+      return;
+    }
     if (event.data.merge) {
       const started = performance.now();
       const { base, logs } = event.data.merge;
@@ -45,10 +55,10 @@ self.onmessage = async (event: MessageEvent<Request>) => {
     }
     const files = await Promise.all([file(name, event.data.buffer), ...extra.map((f) => file(f.name, f.buffer))]);
     const started = performance.now();
-    const { buffer, format } = toWPILog(files);
-    const index = indexWPILog(buffer);
+    const converted = toWPILog(files);
+    const { buffer, index, notes, hoot } = expandEmbedded(converted.buffer, indexWPILog(converted.buffer));
     const ms = performance.now() - started;
-    (self as unknown as Worker).postMessage({ id, index, buffer, ms, format }, [buffer, ...index.entries.map((e) => e.records.buffer as ArrayBuffer)]);
+    (self as unknown as Worker).postMessage({ id, index, buffer, ms, format: converted.format, notes, hoot }, [buffer, ...index.entries.map((e) => e.records.buffer as ArrayBuffer)]);
   } catch (error) {
     (self as unknown as Worker).postMessage({ id, error: error instanceof Error ? error.message : String(error) });
   }
