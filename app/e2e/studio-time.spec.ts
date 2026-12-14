@@ -209,9 +209,11 @@ test("live: scrolling the line graph back to the newest data follows it again", 
     const graph = pane(page, "Line graph");
     await expect(graph).toBeVisible();
     const back = page.getByRole("button", { name: "Back to live" });
+    // "Streaming" shows once connected, before the first values arrive; until then there's no log to seek in
+    // and Shift+← does nothing. The seek buttons turn on with the first data.
+    await expect(page.getByRole("button", { name: "Back 5 seconds" })).toBeEnabled();
     await page.keyboard.press("Shift+ArrowLeft");
     await expect(back).toBeVisible();
-    await page.waitForTimeout(600);
     const box = (await graph.getByLabel("Line graph plot").boundingBox())!;
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.wheel(2000, 0);
