@@ -186,3 +186,46 @@ test("without the desktop app the 3D field is the simple one, and says where the
   await expect(pane.getByRole("button", { name: "Robot", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(pane.getByLabel("Field of view")).toHaveValue("90");
 });
+
+test("moves freely around the 3D field: W A S D fly, Q and E go down and up, and scrolling flies through", async ({ page }) => {
+  page.on("pageerror", (error) => {
+    throw error;
+  });
+  await openLog(page);
+  const pane = await newField3d(page, "/RealOutputs/Odometry/Robot");
+  const view = pane.getByLabel(/^3D field view/);
+  await expect(view).toBeVisible();
+  await pane.getByRole("status", { name: "3D field notes" }).getByRole("button", { name: "Hide note" }).click();
+  await page.waitForTimeout(500);
+  const sees = async () => JSON.stringify(await colours(page, view));
+
+  // Fly forward, across the field: the view changes and keeps the change.
+  const start = await sees();
+  await view.click();
+  await page.keyboard.down("w");
+  await page.waitForTimeout(900);
+  await page.keyboard.up("w");
+  await expect.poll(sees).not.toBe(start);
+  // The keys are the view's: playback and the other shortcuts did not see them.
+  await expect(page.getByRole("button", { name: "Play", exact: true })).toBeVisible();
+
+  // Sideways, then up.
+  for (const key of ["d", "e", "a", "q", "s"]) {
+    const before = await sees();
+    await page.keyboard.down(key);
+    await page.waitForTimeout(500);
+    await page.keyboard.up(key);
+    await expect.poll(sees).not.toBe(before);
+  }
+
+  // Scrolling in never stops at a point: it keeps carrying the camera forward.
+  const at = async () => (await view.getAttribute("data-camera"))!.split(",").map(Number);
+  const box = (await view.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  for (let i = 0; i < 40; i++) await page.mouse.wheel(0, -400);
+  await page.waitForTimeout(400);
+  const deep = await at();
+  for (let i = 0; i < 20; i++) await page.mouse.wheel(0, -400);
+  await expect.poll(async () => Math.hypot(...(await at()).map((v, i) => v - deep[i]))).toBeGreaterThan(0.5);
+  await page.screenshot({ path: test.info().outputPath("free-camera.png") });
+});
