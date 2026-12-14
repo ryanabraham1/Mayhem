@@ -61,6 +61,8 @@ const CODES_36H11 =
 const CODES_16H5 = "231b2ea5346a45b979a67f6bb358e745fe59156d380bf0ab0d8447368c72af10093c93b4a503468fe1375795df421c1de9dc73adad5fd53007caaf2e";
 
 export const tagCount = (family: TagFamily) => (family === "16h5" ? 30 : 587);
+/** Whether the family has a tag with this ID (a missing or unknown one draws as a smiley, as in AdvantageScope). */
+export const knownTag = (family: TagFamily, id: number | undefined): id is number => id !== undefined && Number.isInteger(id) && id >= 0 && id < tagCount(family);
 
 /** The tag's cells, white = true, margin included (10x10 for 36h11, 8x8 for 16h5); no id: blank. */
 export function tagCells(family: TagFamily, id: number | undefined): boolean[][] {
@@ -68,7 +70,7 @@ export function tagCells(family: TagFamily, id: number | undefined): boolean[][]
   const n = inner + 4;
   const hex = family === "16h5" ? 4 : 9;
   const codes = family === "16h5" ? CODES_16H5 : CODES_36H11;
-  const code = id === undefined || id < 0 || id >= tagCount(family) ? undefined : BigInt(`0x${codes.slice(id * hex, id * hex + hex)}`);
+  const code = !knownTag(family, id) ? undefined : BigInt(`0x${codes.slice(id * hex, id * hex + hex)}`);
   const cells: boolean[][] = [];
   for (let y = 0; y < n; y++) {
     const row: boolean[] = [];
@@ -83,8 +85,51 @@ export function tagCells(family: TagFamily, id: number | undefined): boolean[][]
   return cells;
 }
 
-/** The tag as a pixel-sharp texture. */
+/**
+ * A tag with no ID, as AdvantageScope draws one: the family's white margin and black border, and a
+ * white smiley face where the data bits would be. Drawn on a canvas (`px` pixels per tag cell).
+ */
+export function smileyCanvas(family: TagFamily, px = 32): HTMLCanvasElement {
+  const n = family === "16h5" ? 8 : 10;
+  const size = n * px;
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return canvas;
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, size, size);
+  ctx.fillStyle = "#000";
+  ctx.fillRect(px, px, size - 2 * px, size - 2 * px);
+  // The face fills the data area (inside the black border's inner cell).
+  const c = size / 2;
+  const r = ((n - 4) * px) / 2;
+  ctx.fillStyle = "#fff";
+  ctx.beginPath();
+  ctx.arc(c, c, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#000";
+  for (const side of [-1, 1]) {
+    ctx.beginPath();
+    ctx.ellipse(c + side * r * 0.36, c - r * 0.28, r * 0.12, r * 0.18, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.strokeStyle = "#000";
+  ctx.lineWidth = r * 0.13;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.arc(c, c + r * 0.02, r * 0.56, Math.PI * 0.18, Math.PI * 0.82);
+  ctx.stroke();
+  return canvas;
+}
+
+/** The tag as a pixel-sharp texture; a tag with no known ID is a smiley (AdvantageScope's). */
 export function tagTexture(family: TagFamily, id: number | undefined): THREE.Texture {
+  if (!knownTag(family, id)) {
+    const smile = new THREE.CanvasTexture(smileyCanvas(family));
+    smile.colorSpace = THREE.SRGBColorSpace;
+    smile.anisotropy = 4;
+    return smile;
+  }
   const cells = tagCells(family, id);
   const n = cells.length;
   const data = new Uint8Array(n * n * 4);

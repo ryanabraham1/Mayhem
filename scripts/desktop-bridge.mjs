@@ -182,7 +182,13 @@ export function writeFakeAscopeAsset(dir, name) {
         rotations: [{ axis: "x", degrees: 90 }],
         widthInches: 651.22,
         heightInches: 317.677,
-        gamePieces: [{ name: "Fuel", rotations: [], position: [0, 0, 0], stagedObjects: ["GE-26900_Fuel"] }],
+        // 2025 had two pieces (AdvantageScope's Coral and Algae); 2026 one.
+        gamePieces: name.includes("2025")
+          ? [
+              { name: "Coral", rotations: [], position: [0, 0, 0], stagedObjects: [] },
+              { name: "Algae", rotations: [], position: [0, 0, 0], stagedObjects: [] },
+            ]
+          : [{ name: "Fuel", rotations: [], position: [0, 0, 0], stagedObjects: ["GE-26900_Fuel"] }],
         // AdvantageScope's 2026 values: blue 1-3 then red 1-3, and two of its tags (one per alliance wall).
         driverStations: [[8.2775425, -3.07975], [8.2775425, -1.25095], [8.2775425, 1.8288], [-8.2775425, 3.07975], [-8.2775425, 1.25095], [-8.2775425, -1.8288]],
         aprilTags: [
@@ -203,8 +209,14 @@ export function writeFakeAscopeAsset(dir, name) {
         { name: "GE-26900_Fuel", size: [0.15, 0.15, 0.15], at: [0, 0.075, 0], color: [0.95, 0.75, 0.1] },
       ]),
     );
-    writeFileSync(join(folder, "model_0.glb"), fakeGlb([{ name: "Fuel", size: [0.15, 0.15, 0.15], at: [0, 0, 0], color: [0.95, 0.75, 0.1] }]));
+    if (name.includes("2025")) {
+      // Coral: a long white pipe; Algae: a big teal ball (a box here).
+      writeFileSync(join(folder, "model_0.glb"), fakeGlb([{ name: "Coral", size: [0.3, 0.11, 0.11], at: [0, 0, 0], color: [0.95, 0.95, 0.95] }]));
+      writeFileSync(join(folder, "model_1.glb"), fakeGlb([{ name: "Algae", size: [0.4, 0.4, 0.4], at: [0, 0, 0], color: [0.1, 0.7, 0.6] }]));
+    } else writeFileSync(join(folder, "model_0.glb"), fakeGlb([{ name: "Fuel", size: [0.15, 0.15, 0.15], at: [0, 0, 0], color: [0.95, 0.75, 0.1] }]));
   } else {
+    // A kit robot looks different from the team's: green bumpers and a tall orange tower.
+    const kit = /Kit/i.test(name);
     // Robot: Y up in the model, AdvantageScope's usual rotations turn it Z up and x forward.
     writeFileSync(
       join(folder, "config.json"),
@@ -220,8 +232,8 @@ export function writeFakeAscopeAsset(dir, name) {
     writeFileSync(
       join(folder, "model.glb"),
       fakeGlb([
-        { name: "Bumpers", size: [0.8, 0.14, 0.8], at: [0, 0.09, 0], color: [0.1, 0.25, 0.8] },
-        { name: "Tower", size: [0.3, 0.6, 0.3], at: [-0.1, 0.45, 0], color: [0.85, 0.85, 0.88] },
+        { name: "Bumpers", size: [0.8, 0.14, 0.8], at: [0, 0.09, 0], color: kit ? [0.1, 0.75, 0.2] : [0.1, 0.25, 0.8] },
+        kit ? { name: "Tower", size: [0.3, 1.2, 0.3], at: [-0.1, 0.75, 0], color: [0.95, 0.5, 0.05] } : { name: "Tower", size: [0.3, 0.6, 0.3], at: [-0.1, 0.45, 0], color: [0.85, 0.85, 0.88] },
       ]),
     );
     writeFileSync(join(folder, "model_0.glb"), fakeGlb([{ name: "Arm", size: [0.6, 0.06, 0.06], at: [0.3, 0, 0], color: [0.95, 0.55, 0.1] }]));

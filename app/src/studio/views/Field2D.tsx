@@ -584,7 +584,7 @@ export function Field2D({ pane }: { pane: Pane }) {
  * Each source in the pane, as AdvantageScope lists them: its color, name, what it is drawn as (one
  * click to change), and its options. The 3D field (`dim` "3d") offers its own types too.
  */
-export function FieldSources({ pane, dim = "2d" }: { pane: Pane; dim?: FieldDim }) {
+export function FieldSources({ pane, dim = "2d", sourceMenu }: { pane: Pane; dim?: FieldDim; sourceMenu?: (sig: PaneSignal, type: FieldType) => MenuItem[] }) {
   const log = useStudio((s) => s.log);
   const update = (f: (p: Pane) => Pane) => useStudio.getState().updatePane(pane.id, f);
   const piece = seasonFor(pane).gamePiece;
@@ -612,7 +612,7 @@ export function FieldSources({ pane, dim = "2d" }: { pane: Pane; dim?: FieldDim 
           { heading: "Show as" },
           ...choices.map((t) => ({ label: typeLabel(t, dim), radio: true, checked: t === type, run: () => update((p) => withType(p, find(p), t, dim === "3d")) })),
           ...(() => {
-            const options = typeOptions(type, opts, patch, !!s?.type && !/\[\]$/.test(s.type), dim);
+            const options = [...typeOptions(type, opts, patch, !!s?.type && !/\[\]$/.test(s.type), dim), ...(sourceMenu?.(sig, type) ?? [])];
             return options.length ? [{ separator: true } as const, { heading: "Options" }, ...options] : [];
           })(),
           { separator: true },

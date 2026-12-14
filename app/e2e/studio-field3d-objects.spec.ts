@@ -311,3 +311,151 @@ test("the robot model's own cameras and the field model's driver stations are ca
   await page.waitForTimeout(600);
   await page.screenshot({ path: test.info().outputPath("blue-3.png") });
 });
+
+/**
+ * A 2025 log: two robots side by side, the simulation's coral (two pieces), one AprilTag pose with no
+ * ID and a camera override half a metre in front of it, looking at it.
+ */
+function choicesLog() {
+  const log = new LiveLog("choices.wpilog");
+  const e = (name: string, type: string) => log.entry(name, type);
+  const robot = e("/RealOutputs/Odometry/Robot", "struct:Pose2d");
+  const other = e("/RealOutputs/Odometry/Partner", "struct:Pose2d");
+  const coral = e("/RealOutputs/Sim/Coral", "struct:Pose3d[]");
+  const tag = e("/RealOutputs/Vision/TagPoses", "struct:Pose3d[]");
+  const ids = e("/RealOutputs/Vision/TagIds", "double[]");
+  const cam = e("/RealOutputs/Vision/TagCamera", "struct:Pose3d");
+  for (let i = 0; i <= 30; i++) {
+    const t = i * 100_000;
+    log.append(robot, t, encodeValue("double[]", [2.5, 2, 0])!);
+    log.append(other, t, encodeValue("double[]", [6.5, 2, 0])!);
+    log.append(coral, t, encodeValue("double[]", [4.5, 1.5, 0.3, 1, 0, 0, 0, 4.5, 2.5, 0.3, 1, 0, 0, 0])!);
+    // The tag faces the scoring table (-y); the camera looks at it (+y).
+    log.append(tag, t, encodeValue("double[]", [8, 6, 0.6, ...quarter(-Math.PI / 2)])!);
+    log.append(ids, t, encodeValue("double[]", [3])!);
+    log.append(cam, t, encodeValue("double[]", [8, 5.6, 0.6, ...quarter(Math.PI / 2)])!);
+  }
+  return Buffer.from(log.bytes());
+}
+
+/** Pixels of `png` whose colour passes `test` (r, g, b 0-255). */
+const countPixels = (page: Page, png: string, test: string) =>
+  page.evaluate(
+    async ([png, test]) => {
+      const img = new Image();
+      img.src = `data:image/png;base64,${png}`;
+      await img.decode();
+      const c = document.createElement("canvas");
+      [c.width, c.height] = [img.width, img.height];
+      const ctx = c.getContext("2d")!;
+      ctx.drawImage(img, 0, 0);
+      const d = ctx.getImageData(0, 0, c.width, c.height).data;
+      const pass = new Function("r", "g", "b", `return ${test};`) as (r: number, g: number, b: number) => boolean;
+      let n = 0;
+      for (let i = 0; i < d.length; i += 4) if (pass(d[i], d[i + 1], d[i + 2])) n++;
+      return n;
+    },
+    [png, test],
+  );
+/** The middle of a picture: how bright it is (0-255), and how alike its left and right halves are (0-1). */
+const middle = (page: Page, png: string) =>
+  page.evaluate(async (png) => {
+    const img = new Image();
+    img.src = `data:image/png;base64,${png}`;
+    await img.decode();
+    const c = document.createElement("canvas");
+    [c.width, c.height] = [img.width, img.height];
+    const ctx = c.getContext("2d")!;
+    ctx.drawImage(img, 0, 0);
+    const side = Math.round(Math.min(img.width, img.height) * 0.3);
+    const [x0, y0] = [Math.round(img.width / 2 - side / 2), Math.round(img.height / 2 - side / 2)];
+    const d = ctx.getImageData(x0, y0, side, side).data;
+    const lum = (x: number, y: number) => {
+      const i = (y * side + x) * 4;
+      return (d[i] + d[i + 1] + d[i + 2]) / 3;
+    };
+    let sum = 0,
+      alike = 0;
+    for (let y = 0; y < side; y++)
+      for (let x = 0; x < side; x++) {
+        sum += lum(x, y);
+        if (Math.abs(lum(x, y) - lum(side - 1 - x, y)) < 60) alike++;
+      }
+    return { brightness: sum / side / side, symmetry: alike / side / side };
+  }, png);
+
+test("each robot picks its own model, a game piece source picks one of the field's pieces, and a tag with no ID is a smiley", async ({ page }) => {
+  test.setTimeout(120_000);
+  page.on("pageerror", (error) => {
+    throw error;
+  });
+  const repo = mkdtempSync(join(tmpdir(), "field3d-choices-repo-"));
+  execFileSync("git", ["init", "-q", "-b", "main", repo]);
+  const state = bridgeState(repo, mkdtempSync(join(tmpdir(), "field3d-choices-data-")));
+  const user = join(mkdtempSync(join(tmpdir(), "field3d-choices-assets-")), "userAssets");
+  writeFakeAscopeAsset(user, "Robot_TeamBot");
+  writeFakeAscopeAsset(user, "Robot_KitBot");
+  writeFakeAscopeAsset(user, "Field3d_2025FRCFieldWeldedV3");
+  state.ascope.roots = [user];
+  await installBridge(page, createBridge(state));
+
+  await page.goto("/");
+  await page.getByRole("button", { name: "Studio", exact: true }).click();
+  await page.getByLabel("Open log file").setInputFiles({ name: "choices.wpilog", mimeType: "application/octet-stream", buffer: choicesLog() });
+  const pane = await newField3d(page, "/RealOutputs/Odometry/Robot");
+  const view = pane.getByLabel(/^3D field view/);
+  await pane.getByRole("button", { name: "Maximize pane" }).click();
+  await pane.getByRole("button", { name: "3D field options" }).click();
+  await page.getByRole("menuitemcheckbox", { name: "2025 field" }).click();
+  await expect(pane.getByRole("status", { name: "3D field notes" })).toBeHidden();
+  for (const s of ["/RealOutputs/Odometry/Partner", "/RealOutputs/Sim/Coral"]) await dropOn(page, s, pane);
+  await fromSourceMenu(page, pane, "Odometry/Partner", "Robot", "Show as");
+  await expect(source(pane, "Sim/Coral")).toHaveAccessibleName("Sim/Coral, Game piece");
+
+  // Every robot is the pane's model (the team robot) until a source picks its own: the kit robot's
+  // green bumpers appear with the partner, and only there.
+  await pane.getByLabel("Robot model").selectOption({ label: "TeamBot (test)" });
+  const green = "g > 140 && r < 90 && b < 110";
+  await page.waitForTimeout(500);
+  const team = await snap(view);
+  expect(await countPixels(page, team, green)).toBeLessThan(10);
+  await pane.getByRole("button", { name: "Odometry/Partner options" }).click();
+  await expect(page.getByRole("menuitemcheckbox", { name: "Robot model: pane default (TeamBot (test))" })).toBeChecked();
+  await page.getByRole("menuitemcheckbox", { name: "Robot model: KitBot (test)" }).click();
+  await expect.poll(async () => countPixels(page, await snap(view), green)).toBeGreaterThan(60);
+  // The pane's model changes the robot that has no model of its own, not the partner.
+  const kit = await countPixels(page, await snap(view), green);
+  await pane.getByLabel("Robot model").selectOption({ label: "Simple box" });
+  await page.waitForTimeout(500);
+  expect(Math.abs((await countPixels(page, await snap(view), green)) - kit)).toBeLessThan(kit * 0.25);
+  await pane.getByRole("button", { name: "Odometry/Partner options" }).click();
+  await expect(page.getByRole("menuitemcheckbox", { name: "Robot model: KitBot (test)" })).toBeChecked();
+  await page.getByRole("menuitemcheckbox", { name: "Robot model: KitBot (test)" }).click();
+  await page.screenshot({ path: test.info().outputPath("robot-models.png") });
+
+  // The coral is the season's first piece (a white pipe); the source can draw the field's algae instead.
+  const teal = "g > 120 && b > 100 && r < 70 && g - r > 70";
+  await page.waitForTimeout(300);
+  expect(await countPixels(page, await snap(view), teal)).toBeLessThan(10);
+  await pane.getByRole("button", { name: "Sim/Coral options" }).click();
+  await expect(page.getByRole("menuitemcheckbox", { name: "Game piece: Coral" })).toBeChecked();
+  await page.getByRole("menuitemcheckbox", { name: "Game piece: Algae" }).click();
+  await expect.poll(async () => countPixels(page, await snap(view), teal)).toBeGreaterThan(40);
+  await page.screenshot({ path: test.info().outputPath("game-piece-algae.png") });
+
+  // A tag with no ID is AdvantageScope's smiley: seen through a camera override in front of it, a
+  // bright face (not a blank black square), the same left and right. Its ID turns it into the real tag.
+  for (const s of ["/RealOutputs/Vision/TagPoses", "/RealOutputs/Vision/TagCamera"]) await dropOn(page, s, pane);
+  await fromSourceMenu(page, pane, "Vision/TagPoses", "AprilTag", "Show as");
+  await fromSourceMenu(page, pane, "Vision/TagCamera", "Camera override", "Show as");
+  await pane.getByRole("button", { name: "Robot camera" }).click();
+  await page.waitForTimeout(500);
+  const smiley = await middle(page, await snap(view));
+  await page.screenshot({ path: test.info().outputPath("smiley-tag.png") });
+  // A blank tag's middle is black; the face is light grey under the field's lights.
+  expect(smiley.brightness).toBeGreaterThan(60);
+  expect(smiley.symmetry).toBeGreaterThan(0.95);
+  await dropOn(page, "/RealOutputs/Vision/TagIds", pane);
+  await expect(source(pane, "Vision/TagIds")).toHaveAccessibleName("Vision/TagIds, AprilTag IDs");
+  await expect.poll(async () => (await middle(page, await snap(view))).symmetry).toBeLessThan(0.9);
+});

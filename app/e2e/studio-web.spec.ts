@@ -192,7 +192,8 @@ test("the web Studio ships the season fields, and downloads one only when a 3D v
   expect(field.red.x).toBeGreaterThan(0.6);
   expect(field.blue.x).toBeLessThan(0.4);
   await expect(pane.getByText("Simple field.")).toHaveCount(0);
-  expect([...new Set(fieldRequests)].sort()).toEqual(["/studio/ascope/Field3d_2026FRCFieldV2/model.glb.gz", "/studio/ascope/Field3d_2026FRCFieldV2/model_0.glb.gz", "/studio/ascope/index.json"]);
+  // The field's game piece models (model_N.glb) wait for a game piece source to show.
+  expect([...new Set(fieldRequests)].sort()).toEqual(["/studio/ascope/Field3d_2026FRCFieldV2/model.glb.gz", "/studio/ascope/index.json"]);
   await page.screenshot({ path: test.info().outputPath("site-field.png") });
   expect(errors).toEqual([]);
 });

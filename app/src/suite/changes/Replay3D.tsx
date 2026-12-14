@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { sampleAt, track3D, type Track3D } from "./sim3d.ts";
@@ -8,7 +7,11 @@ import { invoke, nativeRead } from "../native";
 import { DEFAULT_SEASON, type Season } from "../core/seasons.ts";
 import { useRobotRepo } from "../robotRepo";
 import type { Shaded, WeldPart } from "../core/weld.ts";
-import { bundledAssets, modelBytes } from "../../three/advantageScope.ts";
+import { bundledAssets, forget, matte, model, pieceModel as sharedPiece } from "../../three/advantageScope.ts";
+
+// One model cache for the whole app (three/advantageScope.ts): Studio's 3D field and this replay
+// share every GLB they load. Its geometry and materials belong to the cache: nothing here disposes them.
+export { matte, model };
 
 /** Robot and field models: the robot repo's own (tools/sim/advantagescope) and AdvantageScope's asset folders. */
 export interface Asset {
@@ -33,17 +36,6 @@ export const ROBOT_MODEL_HINT = "commit the team's AdvantageScope robot model (t
 export const teamRobot = (list: Asset[], repo: string) =>
   list.find((a) => a.kind === "robot" && a.team) ?? (repo ? undefined : list.find((a) => a.kind === "robot" && a.dir.includes("userAssets")));
 
-const loader = new GLTFLoader();
-const models = new Map<string, Promise<THREE.Group>>();
-export function model(path: string) {
-  if (!models.has(path)) {
-    const loading = modelBytes(path).then((bytes) => new Promise<THREE.Group>((done, fail) => loader.parse(bytes, "", (g) => done(g.scene), fail)));
-    // A failed load is not remembered: the next replay tries again instead of failing forever.
-    loading.catch(() => models.get(path) === loading && models.delete(path));
-    models.set(path, loading);
-  }
-  return models.get(path)!;
-}
 /** Field models are welded on this grid (metres): every part bigger than this keeps its shape. */
 const FIELD_GRID = 0.005;
 const light = new Map<string, Promise<THREE.Group>>();
@@ -57,6 +49,8 @@ export function fieldModel(path: string, hide?: RegExp) {
   const key = `${path}|${hide ?? ""}`;
   if (!light.has(key)) {
     const making = model(path).then(async (heavy) => {
+      // Matte the shared model itself (once, as Studio's 3D field does), so the welded copy's materials are too.
+      matte(heavy, true);
       heavy.updateMatrixWorld(true);
       const groups = new Map<THREE.Material, WeldPart[]>();
       const v = new THREE.Vector3();
@@ -103,8 +97,8 @@ export function fieldModel(path: string, hide?: RegExp) {
         mesh.name = materials[i].name;
         root.add(mesh);
       });
-      matte(root, true);
-      models.delete(path);
+      // The full model is not kept (Studio's 3D field reads it again if it needs it).
+      forget(path);
       return root;
     });
     making.catch(() => light.get(key) === making && light.delete(key));
@@ -170,29 +164,6 @@ const axis = (a: string) => (a === "x" ? new THREE.Vector3(1, 0, 0) : a === "y" 
 export const rotations = (list: { axis: string; degrees: number }[] | undefined) =>
   (list ?? []).reduce((q, r) => new THREE.Quaternion().setFromAxisAngle(axis(r.axis), (r.degrees * Math.PI) / 180).multiply(q), new THREE.Quaternion());
 
-/**
- * CAD and field exports come in as polished metal (the 2026 field: metalness 1, roughness 0.2),
- * which reads as glare and black patches. Make them matte, and on the field deepen the mid greys
- * (the carpet) so robots stand out. The field's staged game pieces are hidden: the simulation logs
- * every piece itself (Sim/Fuel), where it really is.
- */
-export function matte(root: THREE.Object3D, field: boolean, hide?: RegExp) {
-  const seen = new Set<THREE.Material>();
-  const hsl = { h: 0, s: 0, l: 0 };
-  root.traverse((o) => {
-    if (hide && hide.test(o.name)) o.visible = false;
-    if (!(o instanceof THREE.Mesh)) return;
-    for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
-      if (seen.has(m) || !(m instanceof THREE.MeshStandardMaterial)) continue;
-      seen.add(m);
-      m.metalness = Math.min(m.metalness, 0.1);
-      m.roughness = Math.max(m.roughness, 0.75);
-      m.color.getHSL(hsl);
-      if (field && hsl.s < 0.08 && hsl.l > 0.2 && hsl.l < 0.6 && !m.transparent) m.color.setHSL(0.62, 0.06, hsl.l * 0.55);
-    }
-  });
-}
-
 /** One instanced mesh per part of the game piece model, so hundreds of pieces draw in a few calls. */
 interface PieceMesh {
   meshes: THREE.InstancedMesh[];
@@ -204,28 +175,7 @@ interface PieceMesh {
  * The season's game piece from the field asset (AdvantageScope's model_N.glb for each entry in
  * `gamePieces`; Fuel in 2026, Algae or Coral in 2025), or a plain ball when the field has none.
  */
-export async function pieceModel(field: Asset | undefined, name: RegExp): Promise<{ parts: { geometry: THREE.BufferGeometry; material: THREE.Material }[]; base: THREE.Matrix4 }> {
-  const config = field ? JSON.parse(field.config) : {};
-  const index = Math.max(0, (config.gamePieces ?? []).findIndex((g: { name?: string }) => name.test(g.name ?? "")));
-  const piece = config.gamePieces?.[index];
-  const file = `model_${index}.glb`;
-  if (field && piece && field.models.includes(file)) {
-    try {
-      const scene = await model(`${field.dir}/${file}`);
-      scene.updateMatrixWorld(true);
-      const parts: { geometry: THREE.BufferGeometry; material: THREE.Material }[] = [];
-      scene.traverse((o) => {
-        if (o instanceof THREE.Mesh) parts.push({ geometry: (o.geometry as THREE.BufferGeometry).clone().applyMatrix4(o.matrixWorld), material: o.material as THREE.Material });
-      });
-      matte(scene, false);
-      const base = new THREE.Matrix4().compose(new THREE.Vector3(...((piece.position as [number, number, number]) ?? [0, 0, 0])), rotations(piece.rotations), new THREE.Vector3(1, 1, 1));
-      if (parts.length) return { parts, base };
-    } catch {
-      // fall through to a plain ball
-    }
-  }
-  return { parts: [{ geometry: new THREE.SphereGeometry(0.075, 16, 12), material: new THREE.MeshStandardMaterial({ color: 0xf2a20e, roughness: 0.8 }) }], base: new THREE.Matrix4() };
-}
+export const pieceModel = (field: Asset | undefined, name: RegExp) => sharedPiece(field, name);
 
 export function pieceMesh(shape: Awaited<ReturnType<typeof pieceModel>>, capacity: number): PieceMesh {
   const meshes = shape.parts.map((p) => {

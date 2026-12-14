@@ -230,6 +230,8 @@ test("video: a match video lines up from its score overlay, moves on its own unt
   await expect(video.getByRole("status")).toContainText("Add your TBA API key");
   await video.getByLabel("TBA API key").fill("tba-key-123");
   await video.getByRole("button", { name: "Save key" }).click();
+  // The key is a Studio preference (kept with the others), not a key of its own.
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("mayhem.studio.prefs.v1") ?? "{}").tbaKey)).toBe("tba-key-123");
   await video.getByRole("button", { name: "Change video" }).click();
   await page.getByRole("menuitem", { name: "The Blue Alliance" }).click();
   await page.getByRole("menuitem", { name: "Q12 field cam" }).click();

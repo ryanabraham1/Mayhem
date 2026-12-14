@@ -155,6 +155,13 @@ export function model(path: string) {
   }
   return models.get(path)!;
 }
+/**
+ * Drops a model from the cache (the Changes replay keeps only its welded copy of a field). Copies
+ * already made keep working; the next caller reads the file again.
+ */
+export function forget(path: string) {
+  models.delete(path);
+}
 
 const assetLists = new Map<string, Promise<Asset[]>>();
 /**
@@ -314,13 +321,18 @@ export interface PieceShape {
   base: THREE.Matrix4;
 }
 
+/** The game pieces the field asset offers (its config's `gamePieces`, e.g. 2025's Coral and Algae), by name. */
+export const gamePieceNames = (config: AssetConfig) => (config.gamePieces ?? []).map((g, i) => g.name ?? `Game piece ${i + 1}`);
+
 /**
- * The season's game piece from the field asset (AdvantageScope's model_N.glb for each entry in
- * `gamePieces`; Fuel in 2026, Algae or Coral in 2025), or a plain ball when the field has none.
+ * A game piece from the field asset (AdvantageScope's model_N.glb for each entry in `gamePieces`;
+ * Fuel in 2026, Algae or Coral in 2025): the first whose name matches `name` (a string: that exact
+ * name), else the first; or a plain ball when the field has none.
  */
-export async function pieceModel(field: Asset | undefined, name: RegExp): Promise<PieceShape> {
+export async function pieceModel(field: Asset | undefined, name: RegExp | string): Promise<PieceShape> {
   const config = parseConfig(field);
-  const index = Math.max(0, (config.gamePieces ?? []).findIndex((g) => name.test(g.name ?? "")));
+  const names = gamePieceNames(config);
+  const index = Math.max(0, typeof name === "string" ? names.indexOf(name) : names.findIndex((n) => name.test(n)));
   const piece = config.gamePieces?.[index];
   const file = `model_${index}.glb`;
   if (field && piece && field.models.includes(file)) {
