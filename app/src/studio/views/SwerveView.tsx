@@ -10,6 +10,7 @@ import { SignalChips } from "./SignalChips";
 import type { MenuItem } from "../Menu";
 import { setSignalOptions } from "../signalOptions";
 import "../studio-nav.css";
+import { viewTime } from "../timeSelection";
 
 const CHASSIS = /^struct:Chassis(Speeds|Velocities)$/;
 
@@ -39,7 +40,7 @@ export function SwerveView({ pane }: { pane: Pane }) {
       let speeds: { color: string; v: NonNullable<ReturnType<typeof chassisSpeeds>> } | null = null;
       if (log)
         for (const sig of pane.signals.filter((x) => !x.hidden)) {
-          const value = log.valueAt(sig.id, s.time);
+          const value = log.valueAt(sig.id, viewTime(s));
           const type = log.signal(sig.id)?.type ?? "";
           if (type === "struct:Rotation2d" || type === "double" || type === "float") heading = typeof value === "number" ? value * (/deg/i.test(sig.id) ? Math.PI / 180 : 1) : ((value as { value?: number })?.value ?? 0);
           else if (type === "struct:Pose2d" || type === "struct:Pose3d" || type === "struct:Rotation3d") heading = poses2(value)[0]?.rot ?? heading;
@@ -140,7 +141,7 @@ export function SwerveView({ pane }: { pane: Pane }) {
       }
       ctx.restore();
     },
-    (s) => [s.log, s.time],
+    (s) => [s.log, viewTime(s)],
     [pane, maxSpeed, sizeX, sizeY, orientation],
   );
   const log = useStudio((s) => s.log);

@@ -12,6 +12,7 @@ import { displaySeconds, formatLogTime } from "../prefs";
 import { SignalChips } from "./SignalChips";
 import { AxisEditor, axisMenuItems, type AxisEditorKind } from "./AxisMenu";
 import { describeConversion, setAxis, type Side } from "./graphAxis";
+import { selectedTime } from "../timeSelection";
 import { PAD, buildModel, drawDiscrete, drawNumeric, fieldValueText, filterPrefix, graphLayout, hasAxis, hitAxis, isNumericSignal } from "./graphDraw";
 
 const modeColor = (mode: string, theme: Theme) => (mode === "auto" ? theme.green : mode === "test" ? theme.amber : theme.accent);
@@ -103,7 +104,8 @@ export function LineGraph({ pane }: { pane: Pane }) {
         ctx.stroke();
         ctx.setLineDash([]);
       }
-      const cx = Math.round(x(s.time)) + 0.5;
+      const sel = selectedTime(s);
+      const cx = sel === null ? NaN : Math.round(x(sel)) + 0.5;
       if (cx >= L.left && cx <= L.right) {
         ctx.strokeStyle = theme.text;
         ctx.lineWidth = 1;
@@ -112,8 +114,9 @@ export function LineGraph({ pane }: { pane: Pane }) {
         ctx.lineTo(cx, h - PAD.bottom);
         ctx.stroke();
       }
+      drawTimeMarks(ctx, L, x, s.log, t1 - t0, sel, s.hover, theme);
     },
-    (s) => [s.log, s.range, s.time, s.hover, s.selection, s.bookmarks],
+    (s) => [s.log, s.range, s.time, s.idle, s.playing, s.live?.following, s.hover, s.selection, s.bookmarks],
     [model, periods],
   );
 
@@ -154,6 +157,7 @@ export function LineGraph({ pane }: { pane: Pane }) {
     if (Math.abs(e.deltaX) > Math.abs(e.deltaY) || e.shiftKey) {
       const d = ((e.shiftKey ? e.deltaY : e.deltaX) / (canvas.current?.clientWidth || 1)) * span;
       s.setRange(t0 + d, t1 + d);
+      followAtEnd(d > 0);
       return;
     }
     const factor = Math.exp(e.deltaY * (e.ctrlKey ? 0.01 : 0.0025));
@@ -171,7 +175,8 @@ export function LineGraph({ pane }: { pane: Pane }) {
       drag.current = { x0: e.clientX, y0: e.clientY, t0: 0, mode: "axis", side: hit.side, range: [...axisModel(hit.side).drawn] as [number, number], height: hit.L.plotBottom - hit.L.plotTop, moved: false };
       return;
     }
-    drag.current = { x0: e.clientX, y0: e.clientY, t0: timeAt(e.clientX), mode: e.button === 1 || e.altKey ? "pan" : "select", range: s.range, height: 0, moved: false };
+    // As AdvantageScope: drag pans, Shift-drag selects a span (its stats show in a card; double-click it to zoom).
+    drag.current = { x0: e.clientX, y0: e.clientY, t0: timeAt(e.clientX), mode: e.shiftKey && e.button === 0 ? "select" : "pan", range: s.range, height: 0, moved: false };
   };
   const onPointerMove = (e: React.PointerEvent) => {
     const s = useStudio.getState();
@@ -203,11 +208,16 @@ export function LineGraph({ pane }: { pane: Pane }) {
     const d = drag.current;
     drag.current = null;
     if (!d || d.mode === "axis") return;
+    const s = useStudio.getState();
     if (!d.moved) {
-      const s = useStudio.getState();
       s.seek(timeAt(e.clientX));
       if (s.selection) s.setSelection(null);
-    }
+    } else if (d.mode === "pan") followAtEnd(e.clientX < d.x0);
+  };
+  /** Panning or scrolling a live log forward to its newest data follows it again, as AdvantageScope does. */
+  const followAtEnd = (forward: boolean) => {
+    const s = useStudio.getState();
+    if (forward && s.live && s.log && s.range[1] >= s.log.end) s.followLive(true);
   };
 
   const selection = useStudio((s) => s.selection);
@@ -252,10 +262,16 @@ export function LineGraph({ pane }: { pane: Pane }) {
           }}
           onContextMenu={(e) => {
             const side = axisAt(e).side;
-            if (!side) return;
             e.preventDefault();
             e.stopPropagation();
-            openAxisMenu(side, e.clientX, e.clientY);
+            if (side) {
+              openAxisMenu(side, e.clientX, e.clientY);
+              return;
+            }
+            // Right-click on the plot deselects the time; views then follow the pointer (AdvantageScope).
+            const s = useStudio.getState();
+            if (s.selection) s.setSelection(null);
+            s.deselect();
           }}
         />
         {(["left", "right"] as const).map((side) => {
@@ -285,6 +301,7 @@ export function LineGraph({ pane }: { pane: Pane }) {
           );
         })}
         {editor && <AxisEditor pane={pane} side={editor.side} kind={editor.kind} drawn={[...axisModel(editor.side).drawn] as [number, number]} units={axisModel(editor.side).units} onClose={closeEditor} />}
+        <TimeMarksText />
         {!pane.signals.length && <div className="st-empty-hint">Drag signals here, or double-click one in the list</div>}
         {selection && summary && (
           <div className="st-selection-card" role="status" aria-label="Selection">
@@ -334,4 +351,97 @@ function fieldMenu(pane: Pane, sig: PaneSignal, log: LogData | null): MenuItem[]
     }
   }
   return items;
+}
+
+/** The time labels drawn on the plot, as text for screen readers (and tests). */
+function TimeMarksText() {
+  const text = useStudio((s) => {
+    const sel = selectedTime(s);
+    if (!s.log || (sel === null && s.hover === null)) return "";
+    const parts = [sel !== null ? `Selected ${formatLogTime(sel, s.log, 3)}` : "No time selected", s.hover !== null ? `hovered ${formatLogTime(s.hover, s.log, 3)}` : ""];
+    if (sel !== null && s.hover !== null && s.hover !== sel) parts.push(`Δ ${s.hover >= sel ? "+" : "−"}${formatTime(Math.abs(s.hover - sel), 3)}`);
+    return parts.filter(Boolean).join(", ");
+  });
+  return (
+    <output className="st-sr-only" aria-label="Graph times">
+      {text}
+    </output>
+  );
+}
+
+/** AdvantageScope's time labels along the top of the plot: the selected time, the hovered time (faint), and the
+ * Δ between them on a line joining the two when there's room. */
+function drawTimeMarks(
+  ctx: CanvasRenderingContext2D,
+  L: { left: number; right: number; plotTop: number },
+  x: (t: number) => number,
+  log: LogData | null,
+  span: number,
+  sel: number | null,
+  hover: number | null,
+  theme: Theme,
+) {
+  if (!log) return;
+  // One more decimal than the time axis shows.
+  const digits = span < 2 ? 4 : span < 30 ? 3 : 2;
+  const visible = (t: number) => x(t) >= L.left && x(t) <= L.right;
+  const showSel = sel !== null && visible(sel);
+  const showHover = hover !== null && visible(hover) && hover !== sel;
+  if (!showSel && !showHover) return;
+  ctx.font = `11px ${theme.mono}`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  const H = 17,
+    top = L.plotTop + 1,
+    mid = top + H / 2;
+  const box = (text: string, cx: number, alpha: number) => {
+    const w = ctx.measureText(text).width + 10;
+    const left = Math.min(L.right - w, Math.max(L.left, cx - w / 2));
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = theme.panel;
+    ctx.fillRect(left, top, w, H);
+    ctx.globalAlpha = alpha;
+    ctx.strokeStyle = theme.text;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(left + 0.5, top + 0.5, w - 1, H - 1);
+    ctx.fillStyle = theme.text;
+    ctx.fillText(text, left + w / 2, mid + 0.5);
+    ctx.globalAlpha = 1;
+  };
+  const selText = showSel ? formatLogTime(sel!, log, digits) : "";
+  const hoverText = showHover ? formatLogTime(hover!, log, digits) : "";
+  if (!showSel) return box(hoverText, x(hover!), 0.45);
+  if (!showHover) return box(selText, x(sel!), 1);
+  let sx = x(sel!),
+    hx = x(hover!);
+  const half = (ctx.measureText(selText).width + 10) / 2 + (ctx.measureText(hoverText).width + 10) / 2 + 4;
+  const delta = `Δ ${hover! >= sel! ? "+" : "−"}${formatTime(Math.abs(hover! - sel!), digits)}`;
+  const deltaW = ctx.measureText(delta).width + 14;
+  const gap = Math.abs(sx - hx);
+  let overlap = half - gap;
+  if (deltaW + half <= gap) {
+    // Room for the Δ: a faint line from one time to the other, the Δ in the middle.
+    ctx.globalAlpha = 0.45;
+    ctx.strokeStyle = theme.text;
+    ctx.beginPath();
+    ctx.moveTo(sx, mid + 0.5);
+    ctx.lineTo(hx, mid + 0.5);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    const dx = (sx + hx) / 2;
+    const w = ctx.measureText(delta).width + 8;
+    ctx.fillStyle = theme.panel;
+    ctx.fillRect(dx - w / 2, top, w, H);
+    ctx.globalAlpha = 0.6;
+    ctx.fillStyle = theme.text;
+    ctx.fillText(delta, dx, mid + 0.5);
+    ctx.globalAlpha = 1;
+  } else overlap = Math.max(overlap, 0);
+  if (overlap > 0) {
+    const dir = sx < hx ? -1 : 1;
+    sx += (overlap / 2) * dir;
+    hx -= (overlap / 2) * dir;
+  }
+  box(hoverText, hx, 0.45);
+  box(selText, sx, 1);
 }

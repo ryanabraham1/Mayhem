@@ -73,7 +73,7 @@ export function shortcutList(host: ShortcutHost): Shortcut[] {
   return [
     // Handled in StudioApp's key handler; listed here so the help and the palette show them.
     { id: "play", keys: "Space", label: "Play / pause", group: "Playback" },
-    { id: "step", keys: "← →", label: "Step through the log", group: "Playback" },
+    { id: "step", keys: "← →", label: "Step one robot cycle (AdvantageKit), else 20 ms", group: "Playback" },
     { id: "skip", keys: "Shift+← →", label: "Back / forward 5 s", group: "Playback" },
     { id: "ends", keys: "Home / End", label: "Start / end of the log", group: "Playback" },
     { id: "speed", keys: "[ ]", label: "Slower / faster playback", group: "Playback" },

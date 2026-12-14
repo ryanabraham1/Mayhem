@@ -11,6 +11,7 @@ import { describeMatch, getMatchInfo, MatchType, tbaMatchKey, tbaMatchVideos } f
 import { autoSync } from "../video/autoSync";
 import { videoControllers, type VideoController } from "../video/controllers";
 import "../studio-nav.css";
+import { viewTime } from "../timeSelection";
 
 const NEEDS_DESKTOP = "Downloading YouTube and The Blue Alliance videos needs the Mayhem desktop app (it runs yt-dlp). In the browser, download the video yourself and open the file.";
 
@@ -199,7 +200,7 @@ export function VideoView({ pane }: { pane: Pane }) {
     let wasPlaying: boolean | null = null;
     const apply = (s: ReturnType<typeof useStudio.getState>) => {
       if (!s.log) return;
-      const target = s.time - s.log.start + offset;
+      const target = viewTime(s) - s.log.start + offset;
       const out = target < 0 ? "before" : v.duration && target > v.duration ? "after" : null;
       setOutside(out);
       const rate = Math.min(16, Math.max(0.0625, s.speed));

@@ -47,7 +47,14 @@ export function startFakePhoenix({ port = 1250, host = "127.0.0.1" } = {}) {
   });
   return new Promise((resolve, reject) => {
     server.once("error", reject);
-    server.listen(port, host, () => resolve({ port: server.address().port, requests, close: () => new Promise((r) => server.close(() => r())) }));
+    // The page keeps polling over keep-alive connections; close() alone waits for them to go idle, which can take
+    // until the test times out. Dropping them makes closing immediate.
+    const close = () =>
+      new Promise((r) => {
+        server.close(() => r());
+        server.closeAllConnections();
+      });
+    server.listen(port, host, () => resolve({ port: server.address().port, requests, close }));
   });
 }
 

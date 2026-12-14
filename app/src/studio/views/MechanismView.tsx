@@ -4,6 +4,7 @@ import type { LogData } from "../core/source.ts";
 import { useStudio } from "../store";
 import { useCanvas } from "./canvas";
 import { SignalChips } from "./SignalChips";
+import { viewTime } from "../timeSelection";
 
 interface Ligament {
   path: string;
@@ -49,7 +50,7 @@ export function MechanismView({ pane }: { pane: Pane }) {
       const s = useStudio.getState();
       if (!s.log || !mechanisms.length) return;
       const log = s.log;
-      const value = (path: string) => log.valueAt(path, s.time);
+      const value = (path: string) => log.valueAt(path, viewTime(s));
       mechanisms.forEach((m, k) => {
         const slotW = w / mechanisms.length;
         const dims = value(`${m.prefix}/dims`);
@@ -90,7 +91,7 @@ export function MechanismView({ pane }: { pane: Pane }) {
         }
       });
     },
-    (s) => [s.log, s.time],
+    (s) => [s.log, viewTime(s)],
     [mechanisms],
   );
   return (
