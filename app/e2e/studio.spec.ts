@@ -135,7 +135,7 @@ test("connects the Robot page to a simulator on this computer, and Studio watche
     await page.getByRole("group", { name: "Robot section" }).getByRole("button", { name: "Connection" }).click();
     await expect(page.getByRole("button", { name: /AdvantageScope/ })).toHaveCount(0);
     await expect(page.getByLabel("AdvantageScope path")).toHaveCount(0);
-    await page.getByLabel("Robot address").fill(`localhost:${robot.port}`);
+    await page.getByRole("combobox", { name: "Robot address" }).fill(`localhost:${robot.port}`);
     await page.getByRole("button", { name: "Connect", exact: true }).click();
     await expect(page.getByText("Connected", { exact: true })).toBeVisible();
     await expect(page.getByText(/\d+ live values/)).toBeVisible();
