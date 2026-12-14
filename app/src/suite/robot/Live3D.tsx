@@ -315,7 +315,6 @@ export function Live3D({
         setStruggling(slow && quality === steps.length - 1);
         if (next !== quality) {
           quality = next;
-          renderer.setPixelRatio(steps[quality][0]);
           dirty = true;
         }
       }
@@ -323,6 +322,9 @@ export function Live3D({
       const w = el.clientWidth,
         h = el.clientHeight;
       if (!w || !h) return;
+      // Resizing clears WebGL's drawing buffer. Do it only on a frame we will paint,
+      // never before returning early to give the simulator time to catch up.
+      if (renderer.getPixelRatio() !== steps[quality][0]) renderer.setPixelRatio(steps[quality][0]);
       if (renderer.domElement.width !== Math.floor(w * renderer.getPixelRatio()) || renderer.domElement.height !== Math.floor(h * renderer.getPixelRatio())) {
         renderer.setSize(w, h, false);
         dirty = true;

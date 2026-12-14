@@ -174,10 +174,10 @@ async function look(page: Page, eye: V3, at: V3) {
     return frames;
   }, [eye, at]);
   await expect.poll(async () => (await report(page)).frames, { timeout: 10_000 }).toBeGreaterThan(before);
-  // WebGL submits work before the browser presents the canvas to screenshots.
-  await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
 }
 async function shot(page: Page, name: string) {
+  // WebGL submits work before the browser presents the canvas to screenshots.
+  await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
   mkdirSync(SHOTS, { recursive: true });
   const path = join(SHOTS, `${name}.png`);
   await page.getByRole("region", { name: "Field in 3D" }).screenshot({ path });
