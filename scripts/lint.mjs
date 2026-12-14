@@ -6,14 +6,14 @@
 //   node scripts/lint.mjs --json     the same as JSON
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { dirname, join, normalize } from "node:path";
+import { join, posix } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const CORE = "app/src/suite/core/";
 const LOG_CORE = ["analysis.ts", "wpilog.ts", "plot.ts"].map((f) => CORE + f);
 const CODE = /\.(ts|tsx|mjs|js)$/;
 const imports = (text) => [...text.matchAll(/(?:^|\n)\s*(?:import|export)\b[^;'"]*?from\s*["']([^"']+)["']|import\(\s*["']([^"']+)["']\s*\)/g)].map((m) => m[1] ?? m[2]);
-const resolved = (from, spec) => normalize(join(dirname(from), spec));
+const resolved = (from, spec) => posix.join(posix.dirname(from), spec);
 
 /**
  * Each rule: `files` picks paths, `check(path, text)` returns problems ({ line, text }). `message`

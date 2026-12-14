@@ -11,7 +11,7 @@ import { download } from "../storage";
 import { usePreview } from "../previewStore";
 import type { SuiteState } from "../useSuiteProject";
 import type { AutoRoutine } from "../core/model.ts";
-import { unmodeledLimits, type TraceEvent } from "../core/runtime.ts";
+import { type simulate, unmodeledLimits, type TraceEvent } from "../core/runtime.ts";
 import { Badge, Dot, IconButton, Segmented, Toggle } from "../ui";
 
 type MarkerKind = "pose" | "action" | "event" | "finish" | "failure";
@@ -44,7 +44,7 @@ function timelineMarkers(routine: AutoRoutine, events: TraceEvent[]) {
   return markers;
 }
 
-export function PreviewBar({ s }: { s: SuiteState }) {
+export function PreviewBar({ s, forecast }: { s: SuiteState; forecast: ReturnType<typeof simulate> }) {
   const [open, setOpen] = useState(false);
   const { routine, previewMode } = s;
   // Only what the status line says: the clock and slider below follow the playhead themselves.
@@ -70,7 +70,6 @@ export function PreviewBar({ s }: { s: SuiteState }) {
           : previewMode === "routine" && frame.reached
             ? `Waiting for a condition on ${activeNode?.name}`
             : `${s.playing ? "Running" : frame.started ? "Paused" : "Ready"} · ${activeNode?.name}`;
-  const { forecast } = s;
   const runEnd = forecast.frame.time;
   const total = usePreview(s.preview, ({ frames }) => Math.max(0.02, runEnd, frames[frames.length - 1].time));
   // Steps where robot code limits the speed: the preview cannot show that, so say so.

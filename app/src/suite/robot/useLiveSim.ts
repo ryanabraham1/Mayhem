@@ -86,7 +86,7 @@ export function useLiveSim(repo: string, driving = true) {
       if (typeof next.time !== "number") return;
       latest.current = next;
       setState(next);
-      if (next.values) scene.current = liveScene(next.values);
+      if (next.values) scene.current = liveScene(next.values, scene.current);
       if (next.devices) setDevices(next.devices);
       if (next.pose) {
         const p = next.pose;
@@ -108,7 +108,7 @@ export function useLiveSim(repo: string, driving = true) {
     let sent = { driver: idlePad(), operator: idlePad() };
     let carry = 0;
     let last = performance.now();
-    let window: { wall: number; sim: number }[] = [];
+    const window: { wall: number; sim: number }[] = [];
     while (run.current === token) {
       const began = performance.now();
       // Inputs: the keyboard and the first controller drive the driver's controller (port 0); a
@@ -126,18 +126,25 @@ export function useLiveSim(repo: string, driving = true) {
       const actions = queue.current.splice(0);
       for (const a of actions) steps.push(...a.steps);
       const now = performance.now();
-      const loops = pausedRef.current ? { seconds: 0, carry: 0 } : loopsFor((now - last) / 1000, carry);
+      const pausedTick = pausedRef.current;
+      const loops = pausedTick ? { seconds: 0, carry: 0 } : loopsFor((now - last) / 1000, carry);
       last = now;
       carry = loops.carry;
       if (loops.seconds > 0) steps.push({ kind: "wait", seconds: loops.seconds });
       try {
-        const before = latest.current?.time ?? 0;
         const next = await send(id, steps);
         if (run.current !== token) return;
         take(next);
-        window = [...window, { wall: performance.now(), sim: next.time - before }].filter((w) => w.wall > performance.now() - 2000);
-        const wall = (window[window.length - 1].wall - window[0].wall) / 1000;
-        if (wall > 0.5 && !pausedRef.current) setSpeed(window.slice(1).reduce((s, w) => s + w.sim, 0) / wall);
+        // Paused time is intentional, not a signal to lower 3D quality.
+        if (pausedTick || pausedRef.current) {
+          window.length = 0;
+        } else {
+          const wall = performance.now();
+          window.push({ wall, sim: next.time });
+          while (window.length > 2 && window[0].wall <= wall - 2000) window.shift();
+          const elapsed = (wall - window[0].wall) / 1000;
+          if (elapsed > 0.5) setSpeed((next.time - window[0].sim) / elapsed);
+        }
       } catch (e) {
         if (run.current !== token) return;
         run.current++;

@@ -29,7 +29,8 @@ vi.mock("three", async (original) => {
   }
   return { ...(await original<typeof import("three")>()), WebGLRenderer, PMREMGenerator };
 });
-import { Replay3D, teamRobot, type Asset } from "../src/suite/changes/Replay3D";
+import * as THREE from "three";
+import { Pieces, Replay3D, teamRobot, type Asset } from "../src/suite/changes/Replay3D";
 
 beforeEach(() => {
   draws.count = 0;
@@ -69,4 +70,26 @@ it("uses the robot repo's own robot model before AdvantageScope's, and never ano
   expect(teamRobot([other, user, repo])).toBe(repo);
   expect(teamRobot([other, user])).toBe(user);
   expect(teamRobot([other])).toBeUndefined();
+});
+
+it("reuses stationary Fuel instances and restores full geometry when the GPU catches up", () => {
+  const geometry = new THREE.SphereGeometry(0.075, 32, 20);
+  const points = { parts: [{ geometry, material: new THREE.MeshStandardMaterial() }], base: new THREE.Matrix4() };
+  const pieces = new Pieces({ points, pointsKind: "fuel" });
+  const positions = new Float32Array([1, 2, 3, 4, 5, 6]);
+  const offset = new THREE.Vector2(1, 1);
+  pieces.draw({ points: positions }, offset);
+  const mesh = pieces.group.children[0].children[0] as THREE.InstancedMesh;
+  const version = mesh.instanceMatrix.version;
+  pieces.draw({ points: positions }, offset);
+  expect(mesh.instanceMatrix.version).toBe(version);
+  pieces.setFuelDetail(true);
+  expect(mesh.geometry.index!.count).toBeLessThan(geometry.index!.count / 10);
+  mesh.geometry.computeBoundingBox();
+  expect(mesh.geometry.boundingBox!.getSize(new THREE.Vector3()).x).toBeCloseTo(0.15);
+  expect(mesh.count).toBe(2);
+  pieces.setFuelDetail(false);
+  expect(mesh.geometry).toBe(geometry);
+  pieces.draw({ points: new Float32Array() }, offset);
+  expect(mesh.count).toBe(0);
 });

@@ -20,7 +20,7 @@ class Point {
   }
 }
 Object.assign(globalThis, { DOMPoint: Point });
-// Pages are separate chunks; load them all so a page shows on the first render, as after startup.
+// Pages are separate chunks; load them all so a page shows on the first render.
 beforeAll(() => preloadPages());
 
 beforeEach(() => {

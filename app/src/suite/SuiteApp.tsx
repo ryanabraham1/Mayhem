@@ -36,8 +36,6 @@ import appPackage from "../../package.json";
 
 let updateChecksStarted = false;
 
-// Each page is its own chunk: startup loads only the shell and the page that opens first, and
-// the rest are fetched once the app is idle (or on hover), so a click never waits on the network.
 // A page whose code is already here renders at once (`use` reads a settled promise synchronously).
 type Loading<P> = Promise<ComponentType<P>> & { status?: "fulfilled"; value?: ComponentType<P> };
 function pageChunk<P extends object>(load: () => Promise<ComponentType<P>>) {
@@ -82,19 +80,6 @@ const chunks: Record<Page, { preload: () => Promise<unknown> }> = {
 const preload = (page: Page) => void chunks[page].preload().catch(() => undefined);
 /** Every page's code, loaded: for tests that render the app and look at a page straight away. */
 export const preloadPages = () => Promise.all(Object.values(chunks).map((c) => c.preload()));
-function preloadAllWhenIdle() {
-  const idle = (fn: () => void) =>
-    "requestIdleCallback" in window ? window.requestIdleCallback(fn, { timeout: 4000 }) : setTimeout(fn, 1500);
-  const queue = Object.keys(chunks) as Page[];
-  const next = () => {
-    const page = queue.shift();
-    if (!page) return;
-    preload(page);
-    idle(next);
-  };
-  idle(next);
-}
-
 /**
  * A page that was opened stays mounted but paused while another is shown: React's Activity hides
  * it and stops its effects (timers, polling, 3D render loops), and its last element is reused so a
@@ -105,7 +90,7 @@ function KeptPage({ active, children }: { active: boolean; children: ReactNode }
   if (active) last.current = children;
   return (
     <Paused mode={active ? "visible" : "hidden"}>
-      {/* Only while this page's code is still on its way (normally it was fetched when idle). */}
+      {/* Only while this page's code is still on its way. */}
       <Suspense fallback={<div className="mx-page-loading" aria-busy="true" />}>{last.current}</Suspense>
     </Paused>
   );
@@ -248,11 +233,6 @@ function Shell({
   );
   const [visited, setVisited] = useState(() => new Set<Page>([page]));
   if (!visited.has(page)) setVisited(new Set(visited).add(page));
-  useEffect(() => {
-    // The other pages' code waits for the page the app opened on, so it never competes with it.
-    const first = chunks[page].preload();
-    void first.then(preloadAllWhenIdle, preloadAllWhenIdle);
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const setPage = (p: Page) => {
     setPageState(p);
     if (p !== "autos") s.setPlaying(false);
@@ -340,6 +320,7 @@ function Shell({
               className={page === id ? "is-active" : ""}
               onClick={() => setPage(id)}
               onPointerEnter={() => preload(id)}
+              onFocus={() => preload(id)}
             >
               <Icon size={16} />
               <span>{name}</span>
@@ -354,6 +335,8 @@ function Shell({
             aria-label="Settings"
             aria-current={page === "settings" ? "page" : undefined}
             title="Settings"
+            onPointerEnter={() => preload("settings")}
+            onFocus={() => preload("settings")}
             onClick={() => setPage("settings")}
           >
             <Settings size={16} /><span>Settings</span>

@@ -81,6 +81,12 @@ describe("pad changes become probe steps", () => {
   it("turns wall time into whole robot loops and carries the rest", () => {
     expect(loopsFor(0.05, 0)).toEqual({ seconds: 0.04, carry: expect.closeTo(0.01, 6) });
     expect(loopsFor(0.01, 0.01).seconds).toBe(0.02);
+    const stall = loopsFor(0.5, 0);
+    const next = loopsFor(0.05, stall.carry);
+    const caughtUp = loopsFor(0.05, next.carry);
+    expect(stall.seconds).toBe(0.24);
+    expect(stall.seconds + next.seconds + caughtUp.seconds).toBeCloseTo(0.6);
+    expect(caughtUp.carry).toBeCloseTo(0);
     // A stalled tab doesn't fast-forward the robot by minutes.
     expect(loopsFor(30, 0).seconds).toBe(0.24);
   });
@@ -154,4 +160,22 @@ describe("button purposes", () => {
   it("names what each button does from the machines' driver inputs", () => {
     expect(Object.fromEntries(buttonPurposes(machines))).toEqual({ A: ["shoot"], LT: ["outtake"], X: ["intake on / off"] });
   });
+});
+
+it("reuses unchanged 3D snapshots, including stationary pieces while the robot moves", () => {
+  const values = (x: number, joint: number, flying: number) => ({
+    "RealOutputs/Sim/RobotPose": { doubles: [x, 2, 3, 1, 0, 0, 0] },
+    "RealOutputs/Sim/Components": { doubles: [0, 0, joint, 1, 0, 0, 0] },
+    "RealOutputs/Sim/Fuel": { doubles: [0.1, 2, 3, 99] },
+    "RealOutputs/Sim/FlyingFuel": { doubles: [4, 5, flying, 99] },
+  });
+  const a = liveScene(values(1, 2, 6));
+  expect(a.points).toEqual(new Float32Array([0.1, 2, 3, 4, 5, 6]));
+  expect(liveScene(values(1, 2, 6), a)).toBe(a);
+  const b = liveScene(values(2, 2, 6), a);
+  expect(b).not.toBe(a);
+  expect(b.points).toBe(a.points);
+  expect(liveScene(values(1, 3, 6), a)).not.toBe(a);
+  expect(liveScene(values(1, 2, 7), a).points).not.toBe(a.points);
+  expect(liveScene({}, a).points).toBeUndefined();
 });

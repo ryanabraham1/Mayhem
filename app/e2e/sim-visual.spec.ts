@@ -165,8 +165,8 @@ async function showFrame(page: Page, frames: Frame[], i: number) {
   return report(page);
 }
 async function look(page: Page, eye: V3, at: V3) {
-  await page.evaluate(([eye, at]) => (document.querySelector(".mx-live-3d canvas") as any).mayhem3d.look(eye, at), [eye, at]);
   const before = (await report(page)).frames;
+  await page.evaluate(([eye, at]) => (document.querySelector(".mx-live-3d canvas") as any).mayhem3d.look(eye, at), [eye, at]);
   await expect.poll(async () => (await report(page)).frames, { timeout: 10_000 }).toBeGreaterThan(before);
 }
 async function shot(page: Page, name: string) {

@@ -16,6 +16,7 @@ export interface Feature {
 }
 
 export const FEATURES: Feature[] = [
+  { page: "Everywhere", feature: "Load tools on demand", reach: "go Overview, focus Autonomous, press Enter", proof: ["suite.spec.ts: loads tools on demand and leaves the log reader asleep on Overview"] },
   // Everywhere
   { page: "Everywhere", feature: "Every page survives random clicks, typing and keys: no crash, no sideways scroll, every control named", reach: "any page", proof: ["ui-properties.spec.ts: UI properties hold on a random walk (seed ${seed})"] },
   { page: "Everywhere", feature: "Fast page switching: startup loads only the first page's code, the rest load when idle, and a page left and come back to keeps its state", reach: "go State machines; pick a state; go Overview; go State machines", proof: ["page-switch.spec.ts: opens with only its first page's code, and a page left and come back to keeps its state"] },

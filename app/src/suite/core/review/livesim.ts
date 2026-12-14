@@ -117,8 +117,10 @@ export function padSteps(before: Pad, after: Pad, port = 0): ProbeStep[] {
 
 /** Turns wall-clock time into whole 20 ms robot loops, carrying the remainder to the next tick. */
 export function loopsFor(elapsed: number, carry: number): { seconds: number; carry: number } {
-  const total = carry + Math.max(0, Math.min(elapsed, 0.25));
-  const loops = Math.floor(total / 0.02 + 1e-9);
+  // Recover short rendering stalls over several requests without sending a huge
+  // batch of steps. After suspension discard the backlog instead of fast-forwarding.
+  const total = elapsed > 1 ? 0.25 : Math.min(1, carry + Math.max(0, elapsed));
+  const loops = Math.min(12, Math.floor(total / 0.02 + 1e-9));
   return { seconds: Math.round(loops * 2) / 100, carry: total - loops * 0.02 };
 }
 
@@ -294,21 +296,39 @@ const poses = (v: number[]): LivePose3[] => {
 };
 
 /** The scene from a live reply's `values` (probe.cpp sends structs as `{ doubles }`). */
-export function liveScene(values: Record<string, unknown> | undefined): LiveScene {
+export function liveScene(values: Record<string, unknown> | undefined, previous?: LiveScene): LiveScene {
+  const keys = Object.keys(values ?? {});
   /** A topic's doubles, or undefined when the robot does not publish it. */
   const read = (name: string) => {
-    const key = Object.keys(values ?? {}).find((k) => k.endsWith(`RealOutputs/Sim/${name}`));
+    const key = keys.find((k) => k.endsWith(`RealOutputs/Sim/${name}`));
     const v = key ? (values![key] as { doubles?: unknown }) : undefined;
     return Array.isArray(v?.doubles) ? (v.doubles as number[]) : undefined;
   };
-  const whole = (v: number[] | undefined, n: number) => v && Float32Array.from(v.slice(0, v.length - (v.length % n)));
-  const fuel = read("Fuel"),
-    flying = read("FlyingFuel");
-  const scene: LiveScene = { robot: poses(read("RobotPose") ?? [])[0], components: poses(read("Components") ?? []) };
-  if (fuel || flying) scene.points = whole([...(whole(fuel, 3) ?? []), ...(whole(flying, 3) ?? [])], 3);
-  const coral = whole(read("Coral"), 7);
-  if (coral) scene.coral = coral;
-  const algae = whole(read("Algae"), 3);
-  if (algae) scene.algae = algae;
-  return scene;
+  // Keep complete tuples from each topic. Compare at GPU precision before allocating a new
+  // buffer so a stationary field needs neither new instance matrices nor a redraw.
+  function pieces(old: Float32Array | undefined, stride: number, a?: number[], b?: number[]) {
+    if (!a && !b) return undefined;
+    const n = a ? a.length - a.length % stride : 0;
+    const m = b ? b.length - b.length % stride : 0;
+    const value = (i: number) => i < n ? a![i] : b![i - n];
+    if (old?.length === n + m) {
+      let i = 0;
+      while (i < old.length && old[i] === Math.fround(value(i))) i++;
+      if (i === old.length) return old;
+    }
+    const out = new Float32Array(n + m);
+    for (let i = 0; i < out.length; i++) out[i] = value(i);
+    return out;
+  }
+  const points = pieces(previous?.points, 3, read("Fuel"), read("FlyingFuel"));
+  const coral = pieces(previous?.coral, 7, read("Coral"));
+  const algae = pieces(previous?.algae, 3, read("Algae"));
+  const robot = poses(read("RobotPose") ?? [])[0];
+  const components = poses(read("Components") ?? []);
+  const same = (a?: LivePose3, b?: LivePose3) => a === b || (!!a && !!b &&
+    a.p.every((v, i) => v === b.p[i]) && a.q.every((v, i) => v === b.q[i]));
+  if (previous && previous.points === points && previous.coral === coral && previous.algae === algae &&
+      same(previous.robot, robot) && previous.components.length === components.length &&
+      components.every((c, i) => same(c, previous.components[i]))) return previous;
+  return { robot, components, points, coral, algae };
 }

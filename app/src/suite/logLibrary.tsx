@@ -92,16 +92,31 @@ function useLogLibraryState({
     >(),
   );
 
+  const closed = useRef(false);
   useEffect(() => {
+    closed.current = false;
     // The library can close before storage answers (a page change, a test ending).
     let open = true;
     listLogs()
       .then((found) => open && setLogs(found))
       .catch((e) => open && notify(`Log storage unavailable: ${String(e)}`));
+    const pendingRequests = requests.current;
+    return () => {
+      open = false;
+      closed.current = true;
+      worker.current?.terminate();
+      worker.current = null;
+      for (const pending of pendingRequests.values())
+        pending.reject(new Error("Log library closed."));
+      pendingRequests.clear();
+    };
+  }, [notify]);
+
+  // Most sessions never parse a log. Start one shared reader on first use.
+  const startReader = useCallback(() => {
     const instance = new Worker(new URL("./log.worker.ts", import.meta.url), {
       type: "module",
     });
-    worker.current = instance;
     instance.onmessage = ({ data }: MessageEvent<LogReply>) => {
       const pending = requests.current.get(data.id);
       if (!pending) return;
@@ -110,35 +125,33 @@ function useLogLibraryState({
       else pending.resolve({ ...unpackLog(data.log), buffer: data.buffer });
     };
     instance.onerror = () => {
+      if (worker.current !== instance) return;
+      instance.terminate();
+      worker.current = null;
       for (const pending of requests.current.values())
         pending.reject(new Error("The log reader stopped unexpectedly."));
       requests.current.clear();
     };
-    const pendingRequests = requests.current;
-    return () => {
-      open = false;
-      instance.terminate();
-      worker.current = null;
-      for (const pending of pendingRequests.values())
-        pending.reject(new Error("Log library closed."));
-      pendingRequests.clear();
-    };
-  }, [notify]);
+    return instance;
+  }, []);
 
   /** Reads a log. The reader takes `buffer` (it is empty afterwards); use the one in the result. */
   const parse = useCallback(
     (buffer: ArrayBuffer, name: string) =>
       new Promise<Read>((resolve, reject) => {
-        if (!worker.current) {
-          reject(new Error("The log reader is not ready yet."));
-          return;
-        }
+        if (closed.current) throw new Error("Log library closed.");
+        const reader = worker.current ??= startReader();
         const id = ++sequence.current;
         requests.current.set(id, { resolve, reject });
         const request: LogRequest = { id, buffer, name, policy };
-        worker.current.postMessage(request, [buffer]);
+        try {
+          reader.postMessage(request, [buffer]);
+        } catch (error) {
+          requests.current.delete(id);
+          reject(error);
+        }
       }),
-    [policy],
+    [policy, startReader],
   );
 
   const received = useCallback(

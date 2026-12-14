@@ -389,6 +389,9 @@ class PieceKind {
       return m;
     });
   }
+  setDetail(geometry?: THREE.BufferGeometry) {
+    if (this.meshes.length === 1) this.meshes[0].geometry = geometry ?? this.shape.parts[0].geometry;
+  }
   /** Draws `n` pieces, each at `at(i, matrix)` (WPILib field metres; the model's base transform is applied after). */
   draw(n: number, at: (i: number, out: THREE.Matrix4) => void) {
     this.fit(n);
@@ -435,9 +438,21 @@ export class Pieces {
     for (const k of [this.points, this.coral, this.algae]) if (k) this.group.add(k.group);
   }
 
+  private lightFuel?: THREE.SphereGeometry;
+
+  // The 2026 field can have hundreds of 15 cm balls. In the reduced-quality live
+  // view keep their poses, material and diameter, with 80 triangles each instead of 1,244.
+  setFuelDetail(reduced: boolean) {
+    if (this.pointsKind !== "fuel") return;
+    if (reduced) this.lightFuel ??= new THREE.SphereGeometry(0.075, 8, 6);
+    this.points.setDetail(reduced ? this.lightFuel : undefined);
+  }
+
   draw(frame: PiecesFrame, offset: THREE.Vector2) {
     if (frame === this.drawn) return;
+    const previous = this.drawn;
     this.drawn = frame;
+    if (previous && previous.points === frame.points && previous.coral === frame.coral && previous.algae === frame.algae) return;
     const posed = !!frame.coral && !!this.coral;
     const coral = posed ? frame.coral! : new Float32Array();
     this.coral?.draw(Math.floor(coral.length / 7), (i, out) => {
