@@ -7,6 +7,7 @@ import { parseAnsi, stripAnsi, type AnsiStyle } from "../core/ansi.ts";
 import { useStudio } from "../store";
 import { formatLogTime } from "../prefs";
 import { parseLogTime } from "./timeInput";
+import { selectedTime } from "../timeSelection";
 
 export interface ConsoleLine {
   t: number;
@@ -119,6 +120,8 @@ function download(name: string, text: string) {
 export function ConsoleView({ pane }: { pane: Pane }) {
   const log = useStudio((s) => s.log);
   const time = useStudio((s) => s.time);
+  const selected = useStudio((s) => selectedTime(s) !== null);
+  const hover = useStudio((s) => s.hover);
   const query = typeof pane.options?.consoleFilter === "string" ? pane.options.consoleFilter : "";
   const onlyProblems = pane.options?.consoleProblems === true;
   const setOption = (k: string, v: string | boolean) => useStudio.getState().updatePane(pane.id, (p) => ({ ...p, options: { ...p.options, [k]: v } }));
@@ -137,7 +140,18 @@ export function ConsoleView({ pane }: { pane: Pane }) {
     else hi = mid;
   }
   const cursor = lo - 1;
-  const scrollToCursor = () => list.current?.querySelector<HTMLElement>(".is-cursor")?.scrollIntoView({ block: "nearest" });
+  let hoverLine = -1;
+  if (hover !== null) {
+    let a = 0,
+      b = filtered.length;
+    while (a < b) {
+      const mid = (a + b) >> 1;
+      if (filtered[mid].t <= hover) a = mid + 1;
+      else b = mid;
+    }
+    hoverLine = a - 1;
+  }
+  const scrollToCursor = () => list.current?.querySelector<HTMLElement>(".is-cursor, .is-at")?.scrollIntoView({ block: "nearest" });
   useEffect(() => {
     scrollToCursor();
   }, [cursor]);
@@ -192,11 +206,21 @@ export function ConsoleView({ pane }: { pane: Pane }) {
           <Download size={14} />
         </button>
       </div>
-      <div className="st-console-list" ref={list} role="log" aria-label="Console messages">
+      <div className="st-console-list" ref={list} role="log" aria-label="Console messages" onPointerLeave={() => useStudio.getState().setHover(null)}>
         {filtered.slice(first, cursor + 400).map((l, i) => {
           const index = first + i;
           return (
-            <button key={`${l.t}-${index}`} className={`st-console-line is-${l.level} ${index === cursor ? "is-cursor" : ""} ${l.t > time ? "is-future" : ""}`} onClick={() => useStudio.getState().seek(l.t)}>
+            <button
+              key={`${l.t}-${index}`}
+              className={`st-console-line is-${l.level} ${index === cursor ? (selected ? "is-cursor" : "is-at") : ""} ${index === hoverLine && index !== cursor ? "is-hover" : ""} ${l.t > time ? "is-future" : ""}`}
+              onClick={() => useStudio.getState().seek(l.t)}
+              // Hovering a line previews its time in every view; right-click deselects the time (AdvantageScope).
+              onPointerEnter={() => useStudio.getState().setHover(l.t)}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                useStudio.getState().deselect();
+              }}
+            >
               <time>{log ? formatLogTime(l.t, log, 3) : ""}</time>
               <AnsiText line={l} />
               {sources.length > 1 && <em>{l.source.split("/").filter(Boolean).pop()}</em>}

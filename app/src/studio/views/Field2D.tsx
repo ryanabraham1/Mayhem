@@ -32,6 +32,7 @@ import {
   type FieldObjectOptions,
   type FieldType,
 } from "./fieldObjects";
+import { viewTime } from "../timeSelection";
 
 export { addFieldSource };
 export const seasonFor = (pane: Pane): Season => SEASONS.find((s) => String(s.year) === String(pane.options?.season)) ?? DEFAULT_SEASON;
@@ -325,7 +326,7 @@ export function Field2D({ pane }: { pane: Pane }) {
   const { ref: canvas, redraw } = useCanvas(
     (ctx, w, h, theme) => {
       const st = useStudio.getState();
-      const time = st.time;
+      const time = viewTime(st);
       const red = st.log ? redAllianceAt(st.log, time) : false;
       const toBlue = (p: Pose2) => toBlueWall(p, system, red, length, width);
       const lg = st.log;
@@ -479,7 +480,7 @@ export function Field2D({ pane }: { pane: Pane }) {
         drawTip(ctx, theme, at[0], at[1], lines, w, h);
       }
     },
-    (s) => [s.log, s.time],
+    (s) => [s.log, viewTime(s)],
     [pane, paths, heatmaps, histories, field, image, robotLength, robotWidth, trail, orientation, system, follow, units],
   );
 

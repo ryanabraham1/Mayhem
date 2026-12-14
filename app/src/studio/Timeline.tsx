@@ -4,12 +4,15 @@ import { useStudio } from "./store";
 import { matchPeriods } from "./core/match.ts";
 import { formatTime, useCanvas } from "./views/canvas";
 import { TimeReadout } from "./TimeReadout";
+import { selectedTime, snapToEdges } from "./timeSelection";
 
-const SPEEDS = [0.25, 0.5, 1, 2, 4, 8];
+const SPEEDS = [0.25, 0.5, 1, 1.5, 2, 4, 8];
 
 /** The whole log in one strip: enabled periods, bookmarks, the range the graphs show, and the cursor.
  * Click or drag to scrub; drag the highlighted range to pan every graph; scroll to zoom it (sideways to pan);
- * Shift-drag to select a span and double-click the selection to zoom to it. */
+ * Shift-drag to select a span and double-click the selection to zoom to it. Hovering previews that time in every
+ * view (marked by a faint line); near the start or end of auto or teleop it snaps there, for lining a video up by
+ * hand. Right-click deselects the time, as in AdvantageScope. */
 export function Timeline() {
   const log = useStudio((s) => s.log);
   const playing = useStudio((s) => s.playing);
@@ -64,16 +67,33 @@ export function Timeline() {
         ctx.fill();
         ctx.fillRect(x(b.t) - 0.5, 4, 1, h - 8);
       }
-      ctx.fillStyle = theme.text;
-      ctx.fillRect(Math.round(x(s.time)) - 1, 1, 2, h - 2);
+      if (s.hover !== null) {
+        ctx.fillStyle = theme.text;
+        ctx.globalAlpha = 0.45;
+        ctx.fillRect(Math.round(x(s.hover)) - 0.5, 1, 1, h - 2);
+        ctx.globalAlpha = 1;
+      }
+      const sel = selectedTime(s);
+      if (sel !== null) {
+        ctx.fillStyle = theme.text;
+        ctx.fillRect(Math.round(x(sel)) - 1, 1, 2, h - 2);
+      }
     },
-    (s) => [s.log, s.time, s.range, s.selection, s.bookmarks],
+    (s) => [s.log, s.time, s.idle, s.hover, s.range, s.selection, s.bookmarks],
     [periods],
   );
-  const timeAt = (clientX: number) => {
+  const edges = useMemo(() => [...new Set(periods.flatMap((p) => [p.start, p.end]))], [periods]);
+  const rawTimeAt = (clientX: number) => {
     const s = useStudio.getState();
     const r = ref.current!.getBoundingClientRect();
     return s.log ? s.log.start + ((clientX - r.left) / r.width) * (s.log.end - s.log.start) : 0;
+  };
+  /** The time under the pointer, snapped to the start or end of auto or teleop within 5 px (AdvantageScope). */
+  const timeAt = (clientX: number) => {
+    const s = useStudio.getState();
+    const t = rawTimeAt(clientX);
+    if (!s.log) return t;
+    return snapToEdges(t, edges, (s.log.end - s.log.start) / Math.max(1, ref.current!.clientWidth));
   };
   const s = useStudio.getState;
   const zoomed = () => {
@@ -155,6 +175,7 @@ export function Timeline() {
           onPointerMove={(e) => {
             const d = drag.current;
             const t = timeAt(e.clientX);
+            s().setHover(t);
             if (!d) {
               (e.target as HTMLElement).style.cursor = zoomed() && inRange(t) ? "grab" : "";
               return;
@@ -163,7 +184,8 @@ export function Timeline() {
             if (d.mode === "seek") s().seek(t);
             else if (d.mode === "pan") {
               (e.target as HTMLElement).style.cursor = "grabbing";
-              s().setRange(d.r0[0] + t - d.t0, d.r0[1] + t - d.t0);
+              const dt = rawTimeAt(e.clientX) - rawTimeAt(d.x0);
+              s().setRange(d.r0[0] + dt, d.r0[1] + dt);
             } else if (d.mode === "select") s().setSelection([d.t0, t]);
           }}
           onPointerUp={(e) => {
@@ -172,8 +194,13 @@ export function Timeline() {
             if (!d) return;
             if (d.mode === "pending") s().seek(d.t0);
             if (d.mode === "pan") (e.target as HTMLElement).style.cursor = "grab";
+            const r = ref.current!.getBoundingClientRect();
+            s().setHover(e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom ? timeAt(e.clientX) : null);
             // A Shift-click without a drag selects nothing.
             if (d.mode === "select" && Math.abs(e.clientX - d.x0) < 3) s().setSelection(null);
+          }}
+          onPointerLeave={() => {
+            if (!drag.current) s().setHover(null);
           }}
           onDoubleClick={(e) => {
             const sel = s().selection;
@@ -181,10 +208,10 @@ export function Timeline() {
             if (sel && t >= sel[0] && t <= sel[1]) s().zoomSelection();
           }}
           onContextMenu={(e) => {
-            // Right-click clears the selection, as in AdvantageScope.
-            if (!s().selection) return;
+            // Right-click deselects the time (and clears a span selection), as in AdvantageScope.
             e.preventDefault();
-            s().setSelection(null);
+            if (s().selection) s().setSelection(null);
+            s().deselect();
           }}
         />
       </div>

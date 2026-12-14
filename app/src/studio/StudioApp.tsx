@@ -466,10 +466,10 @@ export function StudioApp({ host = {}, brand, libraryExtra }: { host?: StudioHos
           s.setPlaying(!s.playing);
           break;
         case "ArrowLeft":
-          s.seek(s.time - (e.shiftKey ? 5 : 0.02));
-          break;
         case "ArrowRight":
-          s.seek(s.time + (e.shiftKey ? 5 : 0.02));
+          // One AdvantageKit cycle (or 20 ms), as AdvantageScope steps; Shift jumps 5 s.
+          if (e.shiftKey) s.seek(s.time + (e.key === "ArrowRight" ? 5 : -5));
+          else s.stepCycle(e.key === "ArrowRight");
           break;
         case "Home":
           if (s.log) s.seek(s.log.start);

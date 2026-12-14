@@ -5,6 +5,7 @@ import { PALETTE, type Axis, type FieldRole, type Pane, type PaneSignal } from "
 import { alertGroup } from "../core/graphData.ts";
 import { useStudio } from "../store";
 import { openMenu, type MenuItem } from "../Menu";
+import { viewTime } from "../timeSelection";
 
 const CHIP_MIME = "application/x-mayhem-chip";
 
@@ -45,7 +46,7 @@ export function SignalChips({
   extraMenu?: (sig: PaneSignal) => MenuItem[];
 }) {
   const log = useStudio((s) => s.log);
-  const time = useStudio((s) => s.hover ?? s.time);
+  const time = useStudio(viewTime);
   const live = useStudio((s) => !!s.live);
   const [dropAt, setDropAt] = useState<number | null>(null);
   const update = (sig: PaneSignal, patch: Partial<PaneSignal>) =>

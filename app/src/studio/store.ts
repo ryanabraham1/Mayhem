@@ -10,6 +10,7 @@ import { discardOld, sidebarWanted, wantedTopics } from "./liveControl.ts";
 import { PhoenixRecorder } from "./core/phoenix.ts";
 import { phoenixTransport } from "./phoenixTransport.ts";
 import { usePrefs } from "./prefs.ts";
+import { stepCycle } from "./timeSelection.ts";
 import {
   activeDashboard,
   addPane,
@@ -100,7 +101,12 @@ export interface StudioState {
   workspace: Workspace;
   focused: string | null;
   bookmarks: Bookmark[];
+  /** The time under the pointer on a line graph, the timeline, a table or a console; views preview it while not
+   * playing (see timeSelection.ts). */
   hover: number | null;
+  /** No time is selected (AdvantageScope's idle mode, after a right-click): `time` keeps the last one for playback
+   * and stepping, cursors are hidden, and views follow the pointer. */
+  idle: boolean;
 
   /** `extra`: files opened with this one (the other half of a .dslog/.dsevents pair). */
   openBuffer(name: string, buffer: ArrayBuffer, extra?: { name: string; buffer: ArrayBuffer }[]): Promise<LogData>;
@@ -117,6 +123,11 @@ export interface StudioState {
    * open together under /Log0, /Log1…. */
   addLogs(logs: { name: string; buffer: ArrayBuffer }[][], opts?: { fresh?: boolean }): Promise<LogData>;
   seek(t: number): void;
+  /** Clears the selected time (right-click on a graph, the timeline, a table or console), as AdvantageScope does.
+   * Does nothing while playing or following live. */
+  deselect(): void;
+  /** ←/→: to the next or previous AdvantageKit cycle (its /Timestamp records), else 20 ms. */
+  stepCycle(forward: boolean): void;
   setPlaying(playing: boolean): void;
   setSpeed(speed: number): void;
   setLoop(loop: boolean): void;
@@ -275,6 +286,7 @@ export const useStudio = create<StudioState>((set, get) => {
     focused: null,
     bookmarks: [],
     hover: null,
+    idle: false,
 
     async openBuffer(name, buffer, extra) {
       get().setPlaying(false);
@@ -292,7 +304,7 @@ export const useStudio = create<StudioState>((set, get) => {
         logIndexes.set(log, result.index);
         const ms = performance.now() - started;
         fitToLog(log, "Overview");
-        set({ log, status: "ready", loadMs: ms, time: log.start, range: [log.start, log.end || log.start + 1], selection: null, bookmarks: [] });
+        set({ log, status: "ready", loadMs: ms, time: log.start, idle: false, range: [log.start, log.end || log.start + 1], selection: null, bookmarks: [] });
         return log;
       } catch (e) {
         const message = e instanceof Error ? e.message : String(e);
@@ -309,7 +321,7 @@ export const useStudio = create<StudioState>((set, get) => {
       const log = new LiveLog(opts?.source === "phoenix" ? `Phoenix · ${host}` : `Live · ${host}`);
       const source: LiveSource = opts?.source ?? "nt";
       const status: LiveStatus = { address, host, state: "connecting", following: true, ...(source === "phoenix" ? { source } : {}) };
-      set({ live: status, log: null, status: "loading", error: undefined, selection: null, bookmarks: [], loadMs: undefined });
+      set({ live: status, log: null, status: "loading", error: undefined, selection: null, bookmarks: [], loadMs: undefined, idle: false });
       const onState = (state: LiveState, detail?: string) => {
         const l = get().live;
         // The recorder reports "connecting" from its constructor, before `live` is set.
@@ -356,7 +368,7 @@ export const useStudio = create<StudioState>((set, get) => {
     },
     followLive(on) {
       const l = get().live;
-      if (l && l.following !== on) set({ live: { ...l, following: on } });
+      if (l && l.following !== on) set({ live: { ...l, following: on }, ...(on ? { idle: false } : {}) });
     },
     liveBytes() {
       return live ? live.log.bytes() : null;
@@ -411,7 +423,17 @@ export const useStudio = create<StudioState>((set, get) => {
       const log = get().log;
       if (!log) return;
       get().followLive(false);
-      set({ time: Math.min(log.end, Math.max(log.start, t)) });
+      set({ time: Math.min(log.end, Math.max(log.start, t)), idle: false });
+    },
+    deselect() {
+      const s = get();
+      if (s.playing || s.live?.following || s.idle) return;
+      set({ idle: true });
+    },
+    stepCycle(forward) {
+      const s = get();
+      if (!s.log) return;
+      s.seek(stepCycle(s.log, s.time, forward));
     },
     setPlaying(playing) {
       const s = get();
@@ -422,7 +444,7 @@ export const useStudio = create<StudioState>((set, get) => {
         s.followLive(false);
         if (s.time >= s.log.end) set({ time: s.log.start });
         last = 0;
-        set({ playing: true });
+        set({ playing: true, idle: false });
         frame = requestAnimationFrame(tick);
       } else set({ playing: false });
     },

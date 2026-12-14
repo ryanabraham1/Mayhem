@@ -139,6 +139,7 @@ kbd { font-family: var(--mx-mono); font-size: 10.5px; padding: 1px 5px; border-r
 .st-chip-x { display: grid; place-items: center; width: 18px; height: 100%; border: 0; background: transparent; color: var(--mx-faint); border-radius: 0 6px 6px 0; }
 .st-chip-x:hover { color: var(--mx-bad); }
 .st-chips.is-compact .st-chip-name { max-width: 160px; }
+.st-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .st-selection-card { position: absolute; top: 8px; right: 60px; display: flex; flex-direction: column; gap: 3px; padding: 8px 10px; border-radius: 8px; background: var(--mx-surface); border: 1px solid var(--mx-line-strong); box-shadow: var(--mx-shadow-float); font-size: 11.5px; font-family: var(--mx-mono); pointer-events: none; max-width: 70%; }
 .st-selection-card span { display: flex; align-items: center; gap: 6px; color: var(--mx-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .st-selection-card i { width: 7px; height: 7px; border-radius: 50%; flex: none; }
@@ -180,6 +181,7 @@ kbd { font-family: var(--mx-mono); font-size: 10.5px; padding: 1px 5px; border-r
 .st-table-row { position: absolute; left: 0; right: 0; height: 24px; cursor: pointer; }
 .st-table-row:hover { background: var(--mx-surface-2); }
 .st-table-row.is-cursor { background: var(--mx-accent-soft); color: var(--mx-accent-ink); }
+.st-table-row.is-hover { background: var(--mx-surface-2); }
 .st-table-time { color: var(--mx-muted); }
 .st-table-head [role="columnheader"][draggable="true"] { cursor: grab; }
 .st-table-head .is-drop-before { box-shadow: inset 2px 0 0 var(--mx-accent); }
@@ -202,6 +204,7 @@ kbd { font-family: var(--mx-mono); font-size: 10.5px; padding: 1px 5px; border-r
 .st-console-line.is-error span { color: var(--mx-bad); }
 .st-console-line.is-warning span { color: var(--mx-warn); }
 .st-console-line.is-cursor { background: var(--mx-accent-soft); }
+.st-console-line.is-hover { background: var(--mx-surface-2); }
 .st-console-line.is-future { opacity: 0.45; }
 .st-console-bar { flex-wrap: wrap; row-gap: 6px; }
 .st-console-bar .st-search { min-width: 150px; }
@@ -283,6 +286,12 @@ kbd { font-family: var(--mx-mono); font-size: 10.5px; padding: 1px 5px; border-r
 .st-entry.is-folder .st-entry-name { color: var(--mx-muted); }
 .st-entry-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .st-entry-type { font-family: var(--mx-mono); font-size: 10px; color: var(--mx-faint); flex: none; max-width: 90px; overflow: hidden; text-overflow: ellipsis; }
+/* The signal's value at the hovered or selected time (AdvantageScope's sidebar values). */
+.st-entry-value { font-family: var(--mx-mono); font-size: 11px; color: var(--mx-muted); flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.st-entry-bool { flex: none; width: 9px; height: 9px; border-radius: 50%; margin-right: 2px; }
+.st-entry-bool.is-true { background: var(--mx-good, #2f9e44); }
+.st-entry-bool.is-false { background: var(--mx-bad, #e03131); }
+.st-entry.is-selected .st-entry-value { color: inherit; opacity: 0.85; }
 
 /* Timeline */
 .st-timeline { display: flex; align-items: center; gap: 10px; height: 46px; padding: 0 10px; border-top: 1px solid var(--mx-line); background: var(--mx-surface); flex: none; }

@@ -28,8 +28,8 @@ export function PopoutApp({ target }: { target: PopoutTarget }) {
       if ((e.target as HTMLElement).closest("input, textarea, select") || e.metaKey || e.ctrlKey || e.altKey) return;
       const s = useStudio.getState();
       if (e.key === " " && !(e.target as HTMLElement).closest("button")) s.setPlaying(!s.playing);
-      else if (e.key === "ArrowLeft") s.seek(s.time - (e.shiftKey ? 5 : 0.02));
-      else if (e.key === "ArrowRight") s.seek(s.time + (e.shiftKey ? 5 : 0.02));
+      else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && e.shiftKey) s.seek(s.time + (e.key === "ArrowRight" ? 5 : -5));
+      else if (e.key === "ArrowLeft" || e.key === "ArrowRight") s.stepCycle(e.key === "ArrowRight");
       else if (e.key === "Home" && s.log) s.seek(s.log.start);
       else if (e.key === "End" && s.log) s.seek(s.log.end);
       else return;

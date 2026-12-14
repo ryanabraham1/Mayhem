@@ -69,6 +69,7 @@ export function studioStatus() {
     ...(s.live ? { live: { address: s.live.address, host: s.live.host, state: s.live.state, following: s.live.following, ...(s.live.detail ? { detail: s.live.detail } : {}) } } : {}),
     ...(s.error ? { error: s.error } : {}),
     time: log ? rel(s.time, log) : 0,
+    ...(s.idle && !s.playing ? { timeSelected: false } : {}),
     playing: s.playing,
     speed: s.speed,
     visibleRange: log ? [rel(s.range[0], log), rel(s.range[1], log)] : null,

@@ -1,12 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, Copy, Folder, Search, SlidersHorizontal, X } from "lucide-react";
-import type { LogData } from "./core/source.ts";
+import { formatValue, kindOf, type Kind, type LogData } from "./core/source.ts";
 import { PANE_LABEL, type PaneKind } from "./core/layout.ts";
 import { useStudio } from "./store";
 import { addSignalSmart } from "./actions";
 import { openMenu } from "./Menu";
 import { usePrefs } from "./prefs";
 import { setSidebarWanted } from "./liveControl";
+import { viewTime } from "./timeSelection";
 import { EntryTipBody, latestValue, ResizeHandle, sendTuned, setDragCount, SIGNALS_MIME, TuneBool, TuneInput, tunable, tunedText, tuner, useCanTune, useHoverCard, useTuning } from "./EntryExtras";
 
 export const SIGNAL_MIME = "application/x-mayhem-signal";
@@ -19,7 +20,34 @@ interface Row {
   folder?: boolean;
   expandable?: boolean;
   count?: number;
+  /** For generated rows (struct fields, array elements): the value's kind. Entries take it from `type`. */
+  kind?: Kind;
 }
+
+/** A row's value at a time, as AdvantageScope's sidebar shows it: numbers and text as text, booleans as a
+ * boolean; null for anything else (structs, arrays, raw) or before the first record. */
+function rowValue(log: LogData, id: string, kind: Kind, t: number): string | boolean | null {
+  if (kind !== "number" && kind !== "boolean" && kind !== "string") return null;
+  const v = log.valueAt(id, t);
+  if (v === undefined || v === null) return null;
+  if (typeof v === "boolean") return v;
+  if (typeof v === "number") return formatValue(v, 3);
+  return typeof v === "string" ? v : null;
+}
+
+/** The value beside a signal at the hovered (or selected) time. Each row subscribes to its own value, so moving the
+ * time re-renders only rows whose value changed, and only rows on screen exist (the list is virtualised). */
+const EntryValue = memo(function EntryValue({ log, id, kind, fallback }: { log: LogData; id: string; kind: Kind; fallback: string }) {
+  const value = useStudio((s) => (s.log === log ? rowValue(log, id, kind, viewTime(s)) : null));
+  if (value === null) return fallback ? <span className="st-entry-type">{fallback}</span> : null;
+  if (typeof value === "boolean")
+    return <span className={`st-entry-bool ${value ? "is-true" : "is-false"}`} role="img" aria-label={value ? "true" : "false"} title={value ? "true" : "false"} />;
+  return (
+    <span className="st-entry-value" title={value}>
+      {value}
+    </span>
+  );
+});
 
 const typeLabel = (type: string) =>
   type === "double" || type === "float" || type === "int64"
@@ -105,7 +133,7 @@ export function EntryBrowser() {
         const id = c.entry?.key ?? realFolderPath(c.path);
         out.push({ id, label: c.name, depth, type: c.entry?.type ?? "", folder: isFolder, expandable: isFolder || /^struct:|\[\]$/.test(c.entry?.type ?? ""), count: c.entry?.count });
         if (open.has(id)) {
-          if (c.entry && !isFolder) for (const child of log.children(c.entry.key)) out.push({ id: child.id, label: child.name, depth: depth + 1, type: child.type });
+          if (c.entry && !isFolder) for (const child of log.children(c.entry.key)) out.push({ id: child.id, label: child.name, depth: depth + 1, type: child.type, kind: child.kind });
           if (isFolder) walk(c, depth + 1);
         }
       }
@@ -279,6 +307,8 @@ export function EntryBrowser() {
                   ) : (
                     <TuneInput name={tune.name} ntType={tune.ntType} current={current} tuned={tuned.get(tune.name)} label={r.label} />
                   )
+                ) : log && !r.folder ? (
+                  <EntryValue log={log} id={r.id} kind={r.kind ?? kindOf(r.type)} fallback={r.type ? typeLabel(r.type) : ""} />
                 ) : (
                   r.type && <span className="st-entry-type">{typeLabel(r.type)}</span>
                 )}
