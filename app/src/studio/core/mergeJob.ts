@@ -3,6 +3,7 @@
 import { indexWPILog, type LogIndex } from "./wpilog.ts";
 import { toWPILog, type LogFile } from "./convert.ts";
 import { logOf, mergeOffset, writeMerged, type MergePart } from "./merge.ts";
+import { expandEmbedded } from "./embedded.ts";
 
 export interface MergeSource {
   name: string;
@@ -43,8 +44,8 @@ export function mergeLogs(req: MergeRequest): MergeResult {
     baseShift = req.base.shift;
   }
   for (const files of req.logs) {
-    const { buffer } = toWPILog(files);
-    const index = indexWPILog(buffer);
+    const converted = toWPILog(files);
+    const { buffer, index } = expandEmbedded(converted.buffer, indexWPILog(converted.buffer));
     const log = logOf(files[0].name, buffer, index);
     const offset = target ? mergeOffset(target, log) : 0;
     const prefix = `/Log${next++}`;

@@ -6,11 +6,12 @@ import { convertDSLog, dsVersion } from "./dslog.ts";
 import { convertCSV } from "./csvlog.ts";
 import { convertRLOG, isRLog } from "./rlog.ts";
 import { convertREVLOG, isRevLog } from "./revlog.ts";
+import { convertRoadRunner, isRoadRunnerLog } from "./roadrunner.ts";
 
 export type LogFormat = "wpilog" | "dslog" | "dsevents" | "csv" | "rlog" | "revlog" | "hoot" | "wpilogxz" | "roadrunner" | "unknown";
 
 /** The `accept` list for log file pickers. */
-export const LOG_FILE_ACCEPT = ".wpilog,.gz,.dslog,.dsevents,.csv,.rlog,.revlog,.hoot,.wpilogxz";
+export const LOG_FILE_ACCEPT = ".wpilog,.gz,.dslog,.dsevents,.csv,.rlog,.revlog,.hoot,.wpilogxz,.xz,.log";
 
 export const FORMAT_LABEL: Record<LogFormat, string> = {
   wpilog: "WPILOG",
@@ -34,12 +35,14 @@ const extension = (name: string) => {
 };
 
 export const isGzip = (bytes: Uint8Array) => bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
+/** xz's magic bytes, FD 37 7A 58 5A 00: a .wpilogxz (the log worker decompresses it before reading). */
+export const isXz = (bytes: Uint8Array) => bytes.length >= 6 && bytes[0] === 0xfd && bytes[1] === 0x37 && bytes[2] === 0x7a && bytes[3] === 0x58 && bytes[4] === 0x5a && bytes[5] === 0;
 
 /** The format of a (decompressed) file. */
 export function detectFormat(name: string, bytes: Uint8Array): LogFormat {
   if (isWPILog(bytes)) return "wpilog";
-  // xz magic: FD 37 7A 58 5A 00
-  if (bytes.length >= 6 && bytes[0] === 0xfd && bytes[1] === 0x37 && bytes[2] === 0x7a && bytes[3] === 0x58 && bytes[4] === 0x5a && bytes[5] === 0) return "wpilogxz";
+  if (isXz(bytes)) return "wpilogxz";
+  if (isRoadRunnerLog(bytes)) return "roadrunner";
   switch (extension(name)) {
     case "wpilog":
       return "wpilog";
@@ -85,11 +88,9 @@ function unsupported(format: LogFormat, name: string): string {
       // The store converts Hoot logs through the host first (studio/hoot.ts); this is reached only without one.
       return `${name} is a CTRE Hoot log. Studio reads Hoot logs with CTRE's owlet converter, which runs in the Mayhem desktop app: open the log there, or export it to WPILOG first (owlet "${name}" out.wpilog -f wpilog) and open the .wpilog.`;
     case "wpilogxz":
-      return `${name} is an xz-compressed WPILOG. Decompress it first (xz -d, or 7-Zip) and open the .wpilog inside.`;
-    case "roadrunner":
-      return `${name} looks like a Road Runner (FTC) log, which Studio does not read. Studio opens WPILOG, Driver Station (.dslog/.dsevents), CSV, RLOG and REVLOG files.`;
+      return `${name} is an xz-compressed WPILOG, but Studio couldn't read a WPILOG inside it.`;
     default:
-      return `Studio can't tell what kind of log ${name} is. It opens WPILOG (.wpilog, .wpilog.gz), Driver Station (.dslog, .dsevents), CSV, AdvantageKit RLOG and REVLOG files.`;
+      return `Studio can't tell what kind of log ${name} is. It opens WPILOG (.wpilog, .wpilog.gz, .wpilogxz), Driver Station (.dslog, .dsevents), CSV, AdvantageKit RLOG, REVLOG, Road Runner (.log) and CTRE Hoot files.`;
   }
 }
 
@@ -114,6 +115,8 @@ export function toWPILog(files: LogFile[]): { buffer: ArrayBuffer; format: LogFo
       return { buffer: convertRLOG(bytes), format };
     case "revlog":
       return { buffer: convertREVLOG(bytes), format };
+    case "roadrunner":
+      return { buffer: convertRoadRunner(bytes), format };
     default:
       throw new Error(unsupported(format, name));
   }

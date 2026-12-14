@@ -66,9 +66,15 @@ function pose2Of(v: unknown): Pose2 | undefined {
   return { x, y, rot: rotation2(v.rotation) ?? num(v.heading) ?? 0 };
 }
 
-/** Every 2D pose in a value: one pose, an array of poses, or a number array of [x, y, rot] triples. */
+/** A WPILib Trajectory (its protobuf or struct form): the poses of its states. */
+const trajectoryPoses = (v: unknown): unknown[] | undefined => (isObj(v) && Array.isArray(v.states) ? v.states.map((s) => (isObj(s) ? s.pose : undefined)) : undefined);
+
+/** Every 2D pose in a value: one pose, an array of poses, a Trajectory's states, or a number array of
+ * [x, y, rot] triples. */
 export function poses2(value: unknown, type = ""): Pose2[] {
   if (value === undefined || value === null) return [];
+  const states = trajectoryPoses(value);
+  if (states) return poses2(states);
   if (Array.isArray(value)) {
     if (value.length && typeof value[0] === "number") {
       const out: Pose2[] = [];
@@ -87,6 +93,8 @@ export function poses2(value: unknown, type = ""): Pose2[] {
 
 /** Every 3D pose in a value. 2D poses are lifted to the floor. */
 export function poses3(value: unknown): Pose3[] {
+  const states = trajectoryPoses(value);
+  if (states) return poses3(states);
   const one = (v: unknown): Pose3 | undefined => {
     if (!isObj(v)) return undefined;
     const t = isObj(v.translation) ? v.translation : v;
@@ -96,7 +104,8 @@ export function poses3(value: unknown): Pose3[] {
     const z = num(t.z) ?? 0;
     const q = quaternion(v.rotation);
     if (q) return { x, y, z, q };
-    const yaw = rotation2(v.rotation) ?? 0;
+    // Choreo's SwerveSample/DifferentialSample carry their yaw as `heading` (radians), not a rotation.
+    const yaw = rotation2(v.rotation) ?? num(v.heading) ?? 0;
     return { x, y, z, q: [Math.cos(yaw / 2), 0, 0, Math.sin(yaw / 2)] };
   };
   if (Array.isArray(value)) {
