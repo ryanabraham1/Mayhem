@@ -1,20 +1,28 @@
 /** The web Studio (studio.html): only Studio, no suite pages, no desktop code, relative paths so it can be
  * served from any folder (the team site serves it at /studio/). `pnpm build:studio` → dist-studio/. */
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
+import { FIELD_MODELS, fieldModels } from "./fieldModels.ts";
 
 const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 
-/** The public files the web Studio needs (the app's public/ also holds suite-only files). */
+/** The public files the web Studio needs (the app's public/ also holds suite-only files), and the season
+ * field models (ascope/: fetched by the 3D field only when a 3D view is added). */
 function studioPublicFiles(): Plugin {
   return {
     name: "studio-public-files",
     apply: "build",
     generateBundle() {
       for (const file of ["icon.svg", "licenses/AdvantageScope-Assets.txt"]) this.emitFile({ type: "asset", fileName: file, source: readFileSync(here(`public/${file}`)) });
+      for (const entry of readdirSync(FIELD_MODELS, { recursive: true, withFileTypes: true }))
+        if (entry.isFile() && !entry.parentPath.endsWith(".partial")) {
+          const path = join(entry.parentPath, entry.name);
+          this.emitFile({ type: "asset", fileName: `ascope/${relative(FIELD_MODELS, path).split("\\").join("/")}`, source: readFileSync(path) });
+        }
     },
   };
 }
@@ -79,7 +87,7 @@ function sizeReport(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), studioPublicFiles(), sizeReport(), asIndex()],
+  plugins: [react(), fieldModels(), studioPublicFiles(), sizeReport(), asIndex()],
   base: "./",
   publicDir: false,
   clearScreen: false,

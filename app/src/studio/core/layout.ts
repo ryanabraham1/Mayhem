@@ -244,19 +244,21 @@ const pick = (entries: EntrySummary[], tests: RegExp[], typeTest?: (t: string) =
 const isNumber = (t: string) => t === "double" || t === "float" || t === "int64";
 const isPose = (t: string) => t === "struct:Pose2d" || t === "struct:Pose3d" || t === "double[]";
 
-/**
- * Points the workspace at a log that was just opened (or a robot that just started streaming):
- * an empty active dashboard is built from the log; one whose signals are all absent from it (made for
- * another robot or log) gives way to the dashboard that shows the most of this log, or to a new one built
- * from it. A dashboard that already shows some of the log, or has no signals yet, is left alone.
- */
-export function fitWorkspace(w: Workspace, entries: EntrySummary[], has: (id: string) => boolean, name = "Overview"): Workspace {
+/** Older builds saved a four-view Main without asking. Keep it available in its own tab. */
+export function migrateStarter(w: Workspace): Workspace {
   const d = activeDashboard(w);
-  if (!d.root) {
-    if (!entries.length) return w;
-    const auto = autoDashboard(entries, d.name);
-    return { ...w, dashboards: w.dashboards.map((x) => (x.id === d.id ? { ...auto, id: d.id, color: d.color, folder: d.folder } : x)) };
-  }
+  if (w.dashboards.length !== 1 || d.name !== "Main" || d.locked || d.folder || d.color) return w;
+  const panes = Object.values(d.panes);
+  if (panes.map((p) => p.kind).join() !== "field2d,graph,swerve,console") return w;
+  if (panes.some((p) => Object.keys(p).some((key) => !["id", "kind", "signals"].includes(key)))) return w;
+  const blank = emptyDashboard("Blank");
+  return { ...w, active: blank.id, dashboards: [blank, d] };
+}
+
+/** Match an existing layout when switching robots. Never populate an empty tab. */
+export function fitWorkspace(w: Workspace, has: (id: string) => boolean): Workspace {
+  const d = activeDashboard(w);
+  if (!d.root) return w;
   const signals = (x: Dashboard) => Object.values(x.panes).flatMap((p) => p.signals);
   const shown = (x: Dashboard) => signals(x).filter((s) => has(s.id)).length;
   if (!signals(d).length || shown(d)) return w;
@@ -266,13 +268,7 @@ export function fitWorkspace(w: Workspace, entries: EntrySummary[], has: (id: st
     const n = shown(x);
     if (n > most) [best, most] = [x, n];
   }
-  if (best) return { ...w, active: best.id };
-  if (!entries.length) return w;
-  const taken = new Set(w.dashboards.map((x) => x.name));
-  let label = name;
-  for (let i = 2; taken.has(label); i++) label = `${name} ${i}`;
-  const auto = autoDashboard(entries, label);
-  return { ...w, dashboards: [...w.dashboards, auto], active: auto.id };
+  return best ? { ...w, active: best.id } : w;
 }
 
 /** A useful first dashboard for a log: robot pose on the field, battery and current, swerve, console. */

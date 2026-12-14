@@ -1,6 +1,7 @@
 /// <reference types="vitest/config" />
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import { fieldModels } from "./fieldModels.ts";
 
 /**
  * Which robot-pinned Mayhem commits write the same MayhemProject.h as this build
@@ -19,7 +20,7 @@ async function exporterTable() {
 
 // Tauri expects a fixed port and no clearing of its output.
 export default defineConfig(async () => ({
-  plugins: [react()],
+  plugins: [react(), fieldModels()],
   clearScreen: false,
   server: { port: 5173, strictPort: true },
   envPrefix: ["VITE_", "TAURI_"],

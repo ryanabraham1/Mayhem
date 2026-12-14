@@ -139,19 +139,24 @@ test("live: low bandwidth receives only fields in use, and tuning sends values t
   try {
     await openStudio(page);
     const section = page.getByLabel("Live robot");
-    const options = section.getByRole("button", { name: /^Options/ });
-    await options.click();
+    const settings = section.getByRole("button", { name: "Live data settings" });
+    await expect(section.getByLabel("Keep live data")).toHaveCount(0);
+    await settings.click();
     await section.getByRole("radio", { name: "Fields in use" }).check();
     await section.getByLabel("Keep live data").selectOption({ label: "Last 5 min" });
-    // What isn't the default is named on the closed disclosure.
-    await options.click();
-    await expect(options).toHaveText(/Options.*Fields in use · Keep 5 min/);
     await page.getByLabel("Robot address").fill(`localhost:${robot.port}`);
     await section.getByRole("button", { name: "Connect" }).click();
     await expect(section).toContainText("Streaming from 127.0.0.1");
+    await settings.click();
+    await expect(section.getByLabel("Keep live data")).toHaveCount(0);
+    // Closed, the section names the settings that aren't the default.
+    await expect(section).toContainText("Settings: Fields in use · Keep 5 min");
+    await settings.click();
+    await expect(section.getByLabel("Keep live data")).toHaveValue("5");
 
     // The dashboard's graph shows battery voltage: that is received. The shot counter is in no view: it isn't,
     // though it is listed.
+    await page.getByRole("button", { name: "Build from this log" }).click();
     await expect(pane(page, "Line graph")).toContainText("BatteryVoltage");
     await expect.poll(() => robot.receivers("/AdvantageKit/SystemStats/BatteryVoltage")).toBe(1);
     expect(robot.receivers("/AdvantageKit/Shooter/ShotCount")).toBe(0);
@@ -207,7 +212,9 @@ test("live: reads a robot's Phoenix Diagnostics server", async ({ page }) => {
   try {
     await openStudio(page);
     const section = page.getByLabel("Live robot");
-    await section.getByRole("button", { name: /^Options/ }).click();
+    const settings = section.getByRole("button", { name: "Live data settings" });
+    await expect(section.getByLabel("Keep live data")).toHaveCount(0);
+    await settings.click();
     await section.getByRole("radio", { name: "Phoenix" }).check();
     await section.getByRole("radio", { name: "Everything" }).check();
     await page.getByLabel("Robot address").fill(`localhost:${server.port}`);

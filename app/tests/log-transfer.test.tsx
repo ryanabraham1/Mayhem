@@ -8,7 +8,7 @@ vi.mock("../src/suite/native", () => ({
 const openInBrowser = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock("@tauri-apps/plugin-shell", () => ({ open: openInBrowser }));
 import { invoke } from "../src/suite/native";
-import { useLogSync, POLL_MS, SYNC_KEY, forgetSources, loadSyncConfig, teamSite, cloudLink } from "../src/suite/logSync";
+import { dashboardRequest, useLogSync, POLL_MS, SYNC_KEY, forgetSources, loadSyncConfig, teamSite, cloudLink } from "../src/suite/logSync";
 import { LogActions, TeamCloud } from "../src/suite/logs/LogsPage";
 import type { StoredLog } from "../src/suite/storage";
 import { useStudioLink } from "../src/suite/studio/studioLink";
@@ -47,20 +47,20 @@ const settle = () => act(async () => {});
 
 it("moves a team website saved under the old address to the new domain", () => {
   localStorage.setItem(SYNC_KEY, JSON.stringify({ site: "https://3256tools.vercel.app/" }));
-  expect(loadSyncConfig().site).toBe("https://www.warriorb.org");
+  expect(loadSyncConfig().site).toBe("https://3256-apps.vercel.app");
   localStorage.setItem(SYNC_KEY, JSON.stringify({ site: "https://example.org" }));
   expect(loadSyncConfig().site).toBe("https://example.org");
 });
 
 it("accepts bare team domains and whitespace without changing explicit protocols", () => {
-  expect(teamSite("  warriorb.org/  ")).toBe("https://www.warriorb.org");
-  expect(teamSite("www.warriorb.org")).toBe("https://www.warriorb.org");
+  expect(teamSite("  warriorb.org/  ")).toBe("https://3256-apps.vercel.app");
+  expect(teamSite("www.warriorb.org")).toBe("https://3256-apps.vercel.app");
   expect(teamSite("team.example:8443/")).toBe("https://team.example:8443");
   expect(teamSite("http://team.example")).toBe("http://team.example");
   expect(teamSite("  ")).toBe("");
-  expect(cloudLink("warriorb.org", "abc")).toBe("https://www.warriorb.org/logs?log=abc");
+  expect(cloudLink("warriorb.org", "abc")).toBe("https://3256-apps.vercel.app/logs?log=abc");
   localStorage.setItem(SYNC_KEY, JSON.stringify({ site: "warriorb.org" }));
-  expect(loadSyncConfig().site).toBe("https://www.warriorb.org");
+  expect(loadSyncConfig().site).toBe("https://3256-apps.vercel.app");
 });
 
 it("normalizes a typed bare domain before requesting the team library", async () => {
@@ -70,7 +70,7 @@ it("normalizes a typed bare domain before requesting the team library", async ()
   await settle();
   await act(() => view.result.current.refreshCloud());
   expect(invoke).toHaveBeenCalledWith("list_team_logs", expect.objectContaining({
-    site: "https://www.warriorb.org",
+    site: "https://3256-apps.vercel.app",
   }));
 });
 
@@ -192,7 +192,7 @@ it("signs in through the team website in the browser, then signs out", async () 
   vi.mocked(invoke).mockImplementation(async (name, args) => {
     if (name === "team_account") return saved as any;
     if (name === "team_sign_in_start") return { url: `${(args as { site: string }).site}/connect/mayhem?state=s` } as any;
-    if (name === "team_sign_in_finish") return (saved = { ...account, site: "https://www.warriorb.org" }) as any;
+    if (name === "team_sign_in_finish") return (saved = { ...account, site: "https://3256-apps.vercel.app" }) as any;
     if (name === "team_sign_out") return (saved = null) as any;
     throw new Error(name);
   });
@@ -201,7 +201,7 @@ it("signs in through the team website in the browser, then signs out", async () 
   expect(view.result.current.signedIn).toBe(false);
   expect(view.result.current.accountChecked).toBe(true);
   await act(() => view.result.current.signIn());
-  expect(openInBrowser).toHaveBeenCalledWith("https://www.warriorb.org/connect/mayhem?state=s");
+  expect(openInBrowser).toHaveBeenCalledWith("https://3256-apps.vercel.app/connect/mayhem?state=s");
   expect(view.result.current.account).toMatchObject({ name: "Sam", team: "3256" });
   expect(notify).toHaveBeenCalledWith("Signed in to team 3256 as Sam.");
   await act(() => view.result.current.signOut());
@@ -212,7 +212,7 @@ it("signs in through the team website in the browser, then signs out", async () 
 it("stays quiet when the sign-in is cancelled, and reports other failures", async () => {
   vi.mocked(invoke).mockImplementation(async (name) => {
     if (name === "team_account") return null as any;
-    if (name === "team_sign_in_start") return { url: "https://www.warriorb.org/connect/mayhem" } as any;
+    if (name === "team_sign_in_start") return { url: "https://3256-apps.vercel.app/connect/mayhem" } as any;
     throw new Error("Sign-in cancelled.");
   });
   const { view, notify } = setup();
@@ -222,18 +222,26 @@ it("stays quiet when the sign-in is cancelled, and reports other failures", asyn
   expect(view.result.current.signingIn).toBe(false);
 });
 
-it("moves a token pasted in an older Mayhem out of web storage into the private account file", async () => {
+it("never imports an unscoped legacy token into a migrated or custom account", async () => {
   localStorage.setItem("mayhem.upload-token.v1", "mhm_old_token");
-  vi.mocked(invoke).mockImplementation(async (name, args) => {
-    if (name === "team_account") return null as any;
-    if (name === "team_use_token") return { ...account, method: "token", site: (args as { site: string }).site } as any;
-    throw new Error(name);
-  });
+  localStorage.setItem(SYNC_KEY, JSON.stringify({ site: "https://www.warriorb.org/" }));
   const { view } = setup();
   await settle();
-  expect(invoke).toHaveBeenCalledWith("team_use_token", { site: "https://www.warriorb.org", token: "mhm_old_token" });
-  expect(view.result.current.account?.method).toBe("token");
-  expect(localStorage.getItem("mayhem.upload-token.v1")).toBeNull();
+  expect(invoke).toHaveBeenCalledWith("team_account", { site: "https://3256-apps.vercel.app" });
+  act(() => view.result.current.update({ site: "team.example" }));
+  await settle();
+  expect(invoke).not.toHaveBeenCalledWith("team_use_token", expect.anything());
+  expect(view.result.current.account).toBeNull();
+});
+
+it("uses the current site for each dashboard request and preserves conflict responses", async () => {
+  vi.mocked(invoke).mockResolvedValueOnce({ dashboards: [] }).mockResolvedValueOnce({ error: "conflict" });
+  await expect(dashboardRequest(null)).resolves.toEqual({ dashboards: [] });
+  expect(invoke).toHaveBeenCalledWith("team_dashboards", { site: "https://3256-apps.vercel.app", body: null });
+  localStorage.setItem(SYNC_KEY, JSON.stringify({ site: "team.example:8443/" }));
+  const body = { revision: 2 };
+  await expect(dashboardRequest(body)).resolves.toEqual({ error: "conflict" });
+  expect(invoke).toHaveBeenCalledWith("team_dashboards", { site: "https://team.example:8443", body });
 });
 
 it("keeps upload detail and size limit with the other collection preferences", () => {
@@ -263,7 +271,7 @@ it("lists the team cloud for the signed-in computer and pages without duplicates
   await settle();
   await act(() => view.result.current.refreshCloud());
   // The token stays in the desktop side; the web view never sends one.
-  expect(invoke).toHaveBeenCalledWith("list_team_logs", { site: "https://www.warriorb.org", before: null });
+  expect(invoke).toHaveBeenCalledWith("list_team_logs", { site: "https://3256-apps.vercel.app", before: null });
   await act(() => view.result.current.refreshCloud(true));
   expect(invoke).toHaveBeenLastCalledWith("list_team_logs", expect.objectContaining({ before: "2026-11-10T00:00:00Z" }));
   expect(view.result.current.cloud.logs.map((l) => l.name)).toEqual(["a.wpilog", "b.wpilog", "c.wpilog"]);
@@ -282,7 +290,7 @@ it("saves a downloaded team recording into the library, already marked as upload
   });
   expect(updateLog).toHaveBeenCalledWith("a".repeat(64), expect.objectContaining({
     upload: "uploaded",
-    cloudUrl: `https://www.warriorb.org/logs?log=${"a".repeat(64)}`,
+    cloudUrl: `https://3256-apps.vercel.app/logs?log=${"a".repeat(64)}`,
   }));
   expect(notify).toHaveBeenCalledWith("Saved a.wpilog to the library.");
   expect(view.result.current.saving).toEqual([]);
@@ -324,7 +332,7 @@ it("offers Sign in with 3256 Tools in the team cloud when this computer is not s
   vi.useRealTimers();
   vi.mocked(invoke).mockImplementation(async (name) => {
     if (name === "team_account") return null as any;
-    if (name === "team_sign_in_start") return { url: "https://www.warriorb.org/connect/mayhem" } as any;
+    if (name === "team_sign_in_start") return { url: "https://3256-apps.vercel.app/connect/mayhem" } as any;
     return new Promise(() => {}) as any; // still waiting for the browser
   });
   const { view } = setup();

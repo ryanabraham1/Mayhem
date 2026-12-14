@@ -1,7 +1,7 @@
 import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
 import { CAMERAS, cameraOf } from "./views/cameraModes.ts";
 import { Activity, Box, Gamepad2, Info, Map as MapIcon, Maximize2, Minimize2, MoreHorizontal, ScatterChart, Sigma, Table2, Terminal, Video, Wrench, X, Move3d, Navigation2 } from "lucide-react";
-import { PANE_KINDS, PANE_LABEL, type Dashboard, type Pane, type PaneKind, type Side, type Tile } from "./core/layout.ts";
+import { autoDashboard, PANE_KINDS, PANE_LABEL, type Dashboard, type Pane, type PaneKind, type Side, type Tile } from "./core/layout.ts";
 import { useStudio } from "./store";
 import { SIGNAL_MIME } from "./EntryBrowser";
 import { droppedSignals } from "./EntryExtras";
@@ -297,6 +297,18 @@ export function DashboardView({ d, maximized, setMaximized }: { d: Dashboard; ma
                 </button>
               );
             })}
+            {log && !d.locked && (
+              <button
+                className="st-btn"
+                onClick={() => {
+                  const entries = log.entries.map((e) => ({ id: e.key, name: e.name, type: e.type }));
+                  const { root, panes } = autoDashboard(entries);
+                  useStudio.getState().changeDashboard((current) => ({ ...current, root, panes }), d.id);
+                }}
+              >
+                Build from this log
+              </button>
+            )}
           </div>
         </div>
       </div>

@@ -2,6 +2,7 @@
  * The site says so with <meta name="mayhem-studio:cloud" content="/api/robot-logs"> in studio.html (its
  * vendor script writes it); a plain build has no library and opens files and URLs only. */
 import { create } from "zustand";
+import { isGzip } from "../core/convert";
 
 export interface HostConfig {
   /** The site's robot-log API (same origin, team sign-in cookie): GET list, GET <id>/file → { url, name }. */
@@ -43,34 +44,40 @@ export async function download(url: string, name: string, init: RequestInit = {}
     if (total && total > MAX_LOG_BYTES) throw new Error(`${name} is larger than the 250 MB limit.`);
     useDownload.setState({ current: { ...progress, total } });
     if (!response.body) return await response.arrayBuffer();
-    const reader = response.body.getReader();
-    const parts: Uint8Array[] = [];
-    let loaded = 0;
     let shown = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      parts.push(value);
-      loaded += value.byteLength;
-      if (loaded > MAX_LOG_BYTES) {
-        controller.abort();
-        throw new Error(`${name} is larger than the 250 MB limit.`);
-      }
-      // Re-render at most every 256 KB.
+    return await readLimited(response.body, name, (loaded) => {
       if (loaded - shown > 1 << 18) {
         shown = loaded;
         useDownload.setState({ current: { ...progress, total, loaded } });
       }
-    }
-    const bytes = new Uint8Array(loaded);
-    let at = 0;
-    for (const p of parts) bytes.set(p, (at += p.byteLength) - p.byteLength);
-    return bytes.buffer;
+    });
   } catch (e) {
     throw e instanceof DOMException && e.name === "AbortError" ? new Error("Download cancelled.") : e;
   } finally {
     useDownload.setState({ current: null });
   }
+}
+
+/** Enforce the same limit on transferred and expanded bytes, even without Content-Length. */
+async function readLimited(stream: ReadableStream<Uint8Array>, name: string, onProgress?: (loaded: number) => void): Promise<ArrayBuffer> {
+  const reader = stream.getReader();
+  const parts: Uint8Array[] = [];
+  let loaded = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    parts.push(value);
+    loaded += value.byteLength;
+    if (loaded > MAX_LOG_BYTES) {
+      await reader.cancel();
+      throw new Error(`${name} is larger than the 250 MB limit.`);
+    }
+    onProgress?.(loaded);
+  }
+  const bytes = new Uint8Array(loaded);
+  let at = 0;
+  for (const p of parts) bytes.set(p, (at += p.byteLength) - p.byteLength);
+  return bytes.buffer;
 }
 
 /** A log's name from its URL: the last path segment. */
@@ -111,7 +118,11 @@ const hex = (buffer: ArrayBuffer) => Array.from(new Uint8Array(buffer), (n) => n
 export async function fetchCloud(api: string, id: string): Promise<{ name: string; bytes: ArrayBuffer }> {
   if (!/^[a-f0-9]{64}$/.test(id)) throw new Error("That is not a team log id.");
   const info = await readJson<{ url: string; name: string }>(await fetch(`${api}/${id}/file`, { cache: "no-store", credentials: "same-origin" }));
-  const bytes = await download(info.url, info.name, { cache: "no-store" });
+  const stored = await download(info.url, info.name, { cache: "no-store" });
+  // The library id hashes the original WPILOG. Older recordings are stored plain.
+  const bytes = isGzip(new Uint8Array(stored))
+    ? await readLimited(new Response(stored).body!.pipeThrough(new DecompressionStream("gzip")), info.name)
+    : stored;
   if (hex(await crypto.subtle.digest("SHA-256", bytes)) !== id) throw new Error("The downloaded log does not match the team library's copy. Try again.");
   return { name: info.name, bytes };
 }

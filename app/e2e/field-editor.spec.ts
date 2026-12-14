@@ -4,6 +4,7 @@ test("shows where the pointer is, and keeps the field under the route while pann
   await page.goto("/");
   await page.getByRole("button", { name: "Autonomous", exact: true }).click();
   const editor = page.getByLabel("Autonomous field editor");
+  await expect(page.locator(".mx-field-wrap").first()).toHaveCSS("background-color", "rgb(246, 248, 251)");
   const field = page.locator(".mx-field-backdrop");
   const readout = page.locator(".mx-field-readout");
   const box = (await editor.boundingBox())!;

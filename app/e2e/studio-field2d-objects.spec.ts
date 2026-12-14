@@ -95,6 +95,7 @@ test("draws every AdvantageScope 2D field object, each source with a one-click t
   await page.goto("/");
   await page.getByRole("button", { name: "Studio", exact: true }).click();
   await page.getByLabel("Open log file").setInputFiles({ name: "field-objects.wpilog", mimeType: "application/octet-stream", buffer: fieldLog() });
+  await page.getByRole("button", { name: "Build from this log" }).click();
   const field = page.getByRole("region", { name: "2D field", exact: true });
   await field.getByRole("button", { name: "Maximize pane" }).click();
   const canvas = field.getByLabel("2D field view");

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, ChevronRight, Command, Download, FilePlus2, FileText, FolderOpen, Keyboard, Lock, MoreHorizontal, PanelLeft, PanelRight, PictureInPicture2, Plus, Radio, Search, TriangleAlert, Unplug, X } from "lucide-react";
+import { ChevronDown, ChevronRight, Command, Download, FilePlus2, FileText, FolderOpen, Keyboard, Lock, MoreHorizontal, PanelLeft, PanelRight, PictureInPicture2, Plus, Radio, Search, Settings, TriangleAlert, Unplug, X } from "lucide-react";
 import { useStudio } from "./store";
 import { activeDashboard, PANE_KINDS, PANE_LABEL, PALETTE, parseWorkspace, type Dashboard } from "./core/layout.ts";
 import { EntryBrowser } from "./EntryBrowser";
@@ -11,7 +11,8 @@ import { MenuHost, openMenu, openMenuAt, type MenuItem } from "./Menu";
 import { useStudioCommands, type StudioHost } from "./commands";
 import { addFiles, openFiles } from "./actions";
 import { addLibraryLog, OpenLogTools } from "./LogTools";
-import { LiveOptionsDisclosure } from "./LiveOptions";
+import { CloudDashboards } from "./CloudDashboards";
+import { LiveOptions, useLiveSettingsSummary } from "./LiveOptions";
 import { openExportDialog } from "./ExportDialog";
 import { useSignalTree } from "./signalTree";
 import { usePrefs } from "./prefs";
@@ -247,6 +248,8 @@ function RobotSection({ defaultAddress, setRobot }: { defaultAddress?: string; s
   useEffect(() => {
     if (setRobot && defaultAddress !== undefined) setAddress(defaultAddress);
   }, [setRobot, defaultAddress]);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const changed = useLiveSettingsSummary();
   const insecure = typeof location !== "undefined" && location.protocol === "https:";
   const connect = () => {
     const a = address.trim() || defaultAddress || "sim";
@@ -278,20 +281,31 @@ function RobotSection({ defaultAddress, setRobot }: { defaultAddress?: string; s
   const stateText = live ? (live.state === "connected" ? `Streaming from ${live.host}` : live.state === "connecting" ? `Connecting to ${live.host}…` : (live.detail ?? `Waiting for ${live.host}…`)) : "";
   return (
     <section className={`st-lib-section ${expanded ? "" : "is-collapsed"}`} aria-label="Live robot">
-      {live ? (
-        <div className="st-lib-head">
+      <div className="st-lib-head">
+        {live ? (
           <h2>
             <Radio size={14} aria-hidden /> Live robot
           </h2>
-          <span className={`st-live-dot is-${live.state}`} title={live.state} />
-        </div>
-      ) : (
-        <button type="button" className="st-lib-disclosure" aria-expanded={expanded} onClick={() => setUserOpen(!expanded)}>
-          <Radio size={14} aria-hidden />
-          <span>Live robot</span>
-          <ChevronRight size={14} aria-hidden className="st-lib-chevron" />
-        </button>
-      )}
+        ) : (
+          <button type="button" className="st-lib-disclosure" aria-expanded={expanded} onClick={() => setUserOpen(!expanded)}>
+            <Radio size={14} aria-hidden />
+            <span>Live robot</span>
+            <ChevronRight size={14} aria-hidden className="st-lib-chevron" />
+          </button>
+        )}
+        {live && <span className={`st-live-dot is-${live.state}`} title={live.state} />}
+        {expanded && (!insecure || live) && (
+          <button
+            className={settingsOpen ? "st-icon-btn is-on" : "st-icon-btn"}
+            aria-label="Live data settings"
+            title={changed.length ? `Live data settings: ${changed.join(", ")}` : "Live data settings"}
+            aria-expanded={settingsOpen}
+            onClick={() => setSettingsOpen(!settingsOpen)}
+          >
+            <Settings size={15} />
+          </button>
+        )}
+      </div>
       {live ? (
         <>
           <p className="st-lib-note" role="status">
@@ -307,7 +321,6 @@ function RobotSection({ defaultAddress, setRobot }: { defaultAddress?: string; s
               <Unplug size={13} /> Disconnect
             </button>
           </div>
-          <LiveOptionsDisclosure />
         </>
       ) : !expanded ? null : insecure ? (
         <p className="st-lib-note">Live data needs the Mayhem desktop app: browsers block robot connections from secure pages.</p>
@@ -320,14 +333,22 @@ function RobotSection({ defaultAddress, setRobot }: { defaultAddress?: string; s
           }}
         >
           <label className="st-search st-lib-address">
-            <input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="Team, address or sim" title="A team number, an address, or sim for a simulator on this computer" aria-label="Robot address" spellCheck={false} />
+            <input value={address} onChange={(e) => setAddress(e.target.value)} placeholder={defaultAddress || "Team, address or sim"} aria-label="Robot address" title="Enter a team number, an address, or sim for a local simulator" spellCheck={false} />
           </label>
           <button type="submit" className="st-btn st-btn-sm st-btn-primary">
             <Radio size={13} /> Connect
           </button>
-          <LiveOptionsDisclosure />
         </form>
       )}
+      {expanded &&
+        (settingsOpen ? (
+          <>
+            {!live && <p className="st-lib-note">Enter a team number, an address, or sim for a local simulator.</p>}
+            <LiveOptions />
+          </>
+        ) : (
+          changed.length > 0 && <p className="st-lib-note st-live-more-sum">Settings: {changed.join(" · ")}</p>
+        ))}
     </section>
   );
 }
@@ -666,6 +687,7 @@ export function StudioApp({ host = {}, brand, libraryExtra }: { host?: StudioHos
         <button className={`st-icon-btn ${library ? "is-on" : ""}`} aria-label={library ? "Hide library" : "Show library"} aria-pressed={library} data-tip={`${library ? "Hide" : "Show"} library`} onClick={() => setLibrary(!library)}>
           <PanelLeft size={15} />
         </button>
+        {host.dashboards && <CloudDashboards {...host.dashboards} />}
         <DashboardTabs editing={editing} setEditing={setEditing} importDashboards={() => importInput.current?.click()} />
         <button className="st-add-view" aria-haspopup="menu" disabled={d.locked} title={d.locked ? "This dashboard is locked" : `Add a view (${MOD}+T)`} onClick={(e) => openMenuAt(e.currentTarget, addViewItems(), "right")}>
           <Plus size={15} aria-hidden /> Add view <ChevronDown size={14} aria-hidden />

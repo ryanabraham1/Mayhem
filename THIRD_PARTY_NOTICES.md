@@ -69,8 +69,11 @@ full text is reproduced above.
 Mayhem Studio's 2D field and controller images (`app/src/studio/assets/*.webp`)
 come from AdvantageScope and its AdvantageScopeAssets releases by Littleton
 Robotics (FRC 6328 "Mechanical Advantage"), resized and re-encoded as WebP. The
-3D field and robot models are downloaded at run time from the same releases and
-are not shipped. Studio's readers for Driver Station (`.dslog`, `.dsevents`),
+current seasons' 3D field models ship with the desktop app and the web Studio:
+`scripts/fetch-field-models.mjs` downloads them from the same releases at build
+time into `app/public/ascope/` (gzipped, with the licence in
+`ascope/LICENSE.txt`). Other fields and robot models are downloaded at run time
+and are not shipped. Studio's readers for Driver Station (`.dslog`, `.dsevents`),
 CSV and RLOG files follow AdvantageScope's readers so both show the same
 values, and `app/src/studio/core/phoenixEnums.ts` (Phoenix 6 enum names) is
 copied from AdvantageScope. AdvantageScope is under the BSD 3-Clause license, Copyright (c)

@@ -18,6 +18,7 @@ async function openLog(page: Page) {
   await page.getByRole("button", { name: "Studio", exact: true }).click();
   await page.getByLabel("Open log file").setInputFiles({ name: "analysis.wpilog", mimeType: "application/octet-stream", buffer: Buffer.from(analysisLog()) });
   await expect(page.getByLabel("Library").getByText("analysis.wpilog")).toBeVisible();
+  await page.getByRole("button", { name: "Build from this log" }).click();
   await expect(pane(page, "Line graph")).toBeVisible();
   return errors;
 }

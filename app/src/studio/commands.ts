@@ -13,6 +13,7 @@ import type { VideoHost } from "./video/videoHost";
 
 /** Where Studio is hosted can add ways to open logs (the app's library, files on disk). */
 export interface StudioHost {
+  dashboards?: { request: import("./CloudDashboards").DashboardRequest; site: string };
   openLibraryLog?: (id: string) => Promise<void>;
   openPath?: (path: string) => Promise<void>;
   /** "Add log": the bytes of a library log or a file on disk, to merge into the open log. */

@@ -6,6 +6,7 @@
 // same source list as the 2D field (fieldObjects.ts). World coordinates are WPILib's field
 // coordinates: metres, origin at the blue alliance's right corner, x down the field, z up.
 import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { Settings2 } from "lucide-react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
@@ -24,6 +25,7 @@ import { readTheme, type Theme } from "./canvas";
 import { FieldSources, heatmapCanvas, inRange, seasonFor, timesBetween } from "./Field2D";
 import { AssignFooter, POSE_GROUPS } from "./AssignFooter";
 import { bestKind } from "../actions";
+import { RobotSetup } from "./RobotSetup";
 import { mechanismOf } from "./MechanismView";
 import { APRILTAG_VARIANTS, SWERVE_ORDERS, objectOptions, parents, rotationOf, type3d, type FieldType } from "./fieldObjects";
 import type { Season } from "../../suite/core/seasons.ts";
@@ -38,6 +40,7 @@ import {
   fieldModel,
   isDownloading,
   onDownload,
+  onModelLoad,
   paint,
   parseConfig,
   pieceModel,
@@ -274,6 +277,8 @@ interface Info {
   offer?: Downloadable;
   /** Why the download is not offered (offline, web build). */
   why?: string;
+  /** The app's own field model coming over the network (the web Studio): bytes so far and in all. */
+  fetching?: { received: number; total?: number };
   /** Robot models on this computer (team's first). */
   robots: Asset[];
   /** Robot drawn as CAD (its name), or the simple box. */
@@ -386,6 +391,7 @@ export default function Field3D({ pane }: { pane: Pane }) {
   const [version, setVersion] = useState(0);
   const [info, setInfo] = useState<Info>({ loading: true, robots: [], cameras: [] });
   const [progress, setProgress] = useState<{ received?: number; total?: number; error?: string } | undefined>();
+  const [setup, setSetup] = useState(false);
   const [hideNote, setHideNote] = useState(false);
   const handle = useRef<Handle>(undefined);
   const modeRef = useRef(mode);
@@ -1058,7 +1064,11 @@ export default function Field3D({ pane }: { pane: Pane }) {
           const spin = yaw - following.yaw;
           camera.position.sub(following.at).applyAxisAngle(Z, spin).add(at);
           controls.target.sub(following.at).applyAxisAngle(Z, spin).add(at);
-        } else tween.t1.copy(at);
+        } else {
+          // Seek or playback during the transition must move the camera and its target together.
+          tween.p1.sub(following.at).applyAxisAngle(Z, yaw - following.yaw).add(at);
+          tween.t1.copy(at);
+        }
         following = { at, yaw };
       }
       if (tween) {
@@ -1100,7 +1110,7 @@ export default function Field3D({ pane }: { pane: Pane }) {
     (async () => {
       let list: Asset[] = [];
       try {
-        list = desktop ? await assets() : [];
+        list = await assets();
       } catch {
         list = [];
       }
@@ -1109,9 +1119,14 @@ export default function Field3D({ pane }: { pane: Pane }) {
       setInfo((i) => ({ ...i, robots: robotAssets }));
       loadRobot(robotRef.current);
       const field = seasonField(list, season);
+      let failed: string | undefined;
       if (field) {
+        // The app's own field comes over the network on the web: say how far along it is.
+        const stopFetching = onModelLoad((d) => {
+          if (!disposed && d.path.startsWith(`${field.dir}/model`)) setInfo((i) => ({ ...i, fetching: { received: d.received, total: d.total } }));
+        });
         try {
-          const real = await fieldModel(field, season);
+          const real = await fieldModel(field, season).finally(stopFetching);
           if (disposed) return;
           const holder = new THREE.Group();
           holder.position.set(real.offset.x, real.offset.y, 0);
@@ -1133,7 +1148,7 @@ export default function Field3D({ pane }: { pane: Pane }) {
           stations = (real.config.driverStations ?? []).map(([x, y]) => [real.offset.x - x, real.offset.y - y]);
           staged = stagedPieces(real.root, real.config);
           if (!moved) setCamera(modeRef.current, false);
-          setInfo((i) => ({ ...i, loading: false, field: real.config.name ?? field.name }));
+          setInfo((i) => ({ ...i, loading: false, fetching: undefined, field: real.config.name ?? field.name }));
           schedule();
           const fieldPiece = await pieceModel(field, season.gamePiece);
           if (disposed) return;
@@ -1146,14 +1161,17 @@ export default function Field3D({ pane }: { pane: Pane }) {
           freeBall();
           schedule();
           return;
-        } catch {
-          // The simple field stays.
+        } catch (e) {
+          // The simple field stays; the desktop app downloads its own copy below.
+          failed = String(e instanceof Error ? e.message : e);
         }
       }
+      if (disposed) return;
       if (!desktop) {
-        setInfo((i) => ({ ...i, loading: false, why: "web" }));
+        setInfo((i) => ({ ...i, loading: false, fetching: undefined, why: failed ? `could not be loaded: ${failed}` : "web" }));
         return;
       }
+      setInfo((i) => ({ ...i, fetching: undefined }));
       try {
         const offered = (await downloadables()).filter((d) => season.advantageScopeField.test(d.name));
         // 2025 had two field builds; the welded one is the common one.
@@ -1259,6 +1277,12 @@ export default function Field3D({ pane }: { pane: Pane }) {
     <div className="st-graph">
       <div className="st-field-bar">
         <FieldSources pane={pane} dim="3d" />
+        {log && (
+          <button className="st-btn st-btn-sm st-field-setup" disabled={info.loading} title="Pick the robot's pose, model and mechanism signals" onClick={() => setSetup(true)}>
+            <Settings2 size={13} aria-hidden /> Set up robot
+          </button>
+        )}
+        {setup && log && <RobotSetup pane={pane} log={log} robots={info.robots} close={() => setSetup(false)} />}
       </div>
       <div className="st-graph-plot st-three" ref={host}>
         <div className="st-three-bar">
@@ -1314,7 +1338,11 @@ export default function Field3D({ pane }: { pane: Pane }) {
       </div>
       {/* Notes sit under the drawing, never over it; the drawing takes the room left. */}
       <div className="st-three-notes">
-        {info.loading && <div className="st-three-note is-quiet">Loading the 3D field…</div>}
+        {info.loading && (
+          <div className="st-three-note is-quiet" role="status" aria-label="3D field loading">
+            {info.fetching ? `Loading the ${season.year} field… ${info.fetching.total ? `${Math.min(99, Math.round((info.fetching.received / info.fetching.total) * 100))}%` : MB(info.fetching.received)}` : "Loading the 3D field…"}
+          </div>
+        )}
         {fetching && (
           <div className="st-three-note is-quiet" role="status" aria-label="3D field download">
             {pct !== undefined ? `Downloading the ${season.year} field… ${pct}%` : `Downloading the ${season.year} field…`}
@@ -1340,7 +1368,9 @@ export default function Field3D({ pane }: { pane: Pane }) {
                     ? "The real field model downloads in the Mayhem desktop app."
                     : info.why === "none"
                       ? `AdvantageScope's asset library has no ${season.year} field model.`
-                      : `The real field model could not be listed: ${info.why}`}
+                      : info.why?.startsWith("could not be loaded")
+                        ? `The real field model ${info.why}`
+                        : `The real field model could not be listed: ${info.why}`}
               </p>
             )}
             {fieldNote && info.offer && (

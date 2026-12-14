@@ -150,7 +150,13 @@ test("simulates state inputs and keeps offline setup across all pages and themes
 
 test("opens a preview from Overview and keeps navigation accessible in compact mode", async ({ page }) => {
   const toggle = page.getByRole("button", { name: "Toggle navigation" });
+  const go = (name: string) => page.getByRole("button", { name, exact: true }).click();
+  await go("Studio");
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
   await toggle.click();
+  await go("Overview");
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await page.reload();
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
   await page.getByRole("button", { name: "Preview Collect & score", exact: true }).click();
   await expect(page.getByRole("button", { name: "Pause simulation" })).toBeVisible();

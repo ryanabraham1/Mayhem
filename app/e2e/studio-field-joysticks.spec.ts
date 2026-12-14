@@ -83,6 +83,7 @@ test("draws the robot on AdvantageScope's field image, turned and re-origined fr
 
   // The pose lands on the 2026 field image (loaded now, not before), blue alliance wall on the left: the robot
   // at (2, 2) is drawn in the lower left, in its signal's color.
+  await page.getByRole("button", { name: "Build from this log" }).click();
   const field = pane(page, "2D field");
   await expect(field).toBeVisible();
   await expect(field.getByLabel("Field image")).toHaveValue("2026");

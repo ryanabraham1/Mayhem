@@ -491,6 +491,41 @@ fn team_page(page: LibraryPage) -> TeamLogPage {
         next: page.next,
     }
 }
+type DashboardBody = serde_json::Map<String, serde_json::Value>;
+
+fn dashboard_request(
+    site: reqwest::Url,
+    token: &str,
+    body: Option<DashboardBody>,
+) -> Result<serde_json::Value, String> {
+    let endpoint = site.join("/api/robot-logs/dashboards").map_err(|e| e.to_string())?;
+    let client = team_client(30)?;
+    let request = match body {
+        Some(data) => client.post(endpoint).json(&data),
+        None => client.get(endpoint),
+    };
+    let response = request
+        .bearer_auth(token)
+        .send()
+        .map_err(|_| "Could not reach the team website")?;
+    // Conflicts and other API errors carry JSON that Studio needs to resolve the sync.
+    response.json().map_err(|_| "Invalid dashboard response from team website".into())
+}
+
+#[tauri::command]
+pub async fn team_dashboards(
+    app: tauri::AppHandle,
+    site: String,
+    body: Option<DashboardBody>,
+) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let token = crate::team_auth::bearer(&app, &site, None)?;
+        dashboard_request(team_site(&site)?, &token, body)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 pub async fn list_team_logs(
     app: tauri::AppHandle,
@@ -834,6 +869,40 @@ pub async fn upload_team_log(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn dashboard_requests_preserve_json_on_conflicts_and_do_not_follow_redirects() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::net::TcpListener;
+        for (method, status, json) in [
+            ("GET", "200 OK", r#"{"dashboards":[]}"#),
+            ("POST", "409 Conflict", r#"{"error":"conflict"}"#),
+            ("GET", "302 Found", r#"{"error":"redirect"}"#),
+        ] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let site = format!("http://{}/ignored?query", listener.local_addr().unwrap());
+            let server = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(&stream);
+                let mut headers = String::new();
+                while !headers.ends_with("\r\n\r\n") {
+                    assert_ne!(reader.read_line(&mut headers).unwrap(), 0);
+                }
+                assert!(headers.starts_with(&format!("{method} /api/robot-logs/dashboards HTTP/1.1\r\n")));
+                assert!(headers.to_lowercase().contains("authorization: bearer test-token\r\n"));
+                if method == "POST" {
+                    let mut data = [0; 2];
+                    reader.read_exact(&mut data).unwrap();
+                    assert_eq!(&data, b"{}");
+                }
+                write!(stream, "HTTP/1.1 {status}\r\nLocation: /elsewhere\r\nContent-Length: {}\r\n\r\n{json}", json.len()).unwrap();
+            });
+            let body = (method == "POST").then(DashboardBody::new);
+            let result = dashboard_request(site.parse().unwrap(), "test-token", body);
+            server.join().unwrap();
+            assert_eq!(result.unwrap(), serde_json::from_str::<serde_json::Value>(json).unwrap());
+        }
+    }
+
     #[test]
     fn archived_recordings_are_verified_and_keep_the_source() {
         use sha2::{Digest, Sha256};

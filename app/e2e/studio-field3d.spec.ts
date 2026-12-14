@@ -1,5 +1,5 @@
-// Studio's 3D field: the season's real field model (downloaded from AdvantageScope's asset release
-// through the desktop app), the team's robot CAD from AdvantageScope's userAssets with its moving
+// Studio's 3D field: the season's real field model (shipped with the app, else downloaded from
+// AdvantageScope's asset release through the desktop app), the team's robot CAD from AdvantageScope's userAssets with its moving
 // parts, camera presets, and the simple field with a clear note where there is no model.
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
@@ -7,7 +7,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LiveLog, encodeValue } from "../src/studio/core/live.ts";
-import { bridgeState, createBridge, installBridge, writeFakeAscopeAsset } from "../../scripts/desktop-bridge.mjs";
+import { bridgeState, createBridge, installBridge, routeBundled, writeBundledFields, writeFakeAscopeAsset } from "../../scripts/desktop-bridge.mjs";
 
 /**
  * A 6 s log on the blue alliance: the robot drives from (2, 2) to (5, 2) facing +x, its pose
@@ -34,8 +34,11 @@ function robotLog() {
   return Buffer.from(log.bytes());
 }
 
-/** The desktop app's commands, with the team's robot CAD in a userAssets folder and no field model yet. */
-async function desktop(page: Page) {
+/**
+ * The desktop app's commands, with the team's robot CAD in a userAssets folder and no field model yet:
+ * none on this computer, and none shipped with the app unless `bundled` (a folder like public/ascope).
+ */
+async function desktop(page: Page, bundled?: string, bundledRequests?: string[]) {
   const repo = mkdtempSync(join(tmpdir(), "field3d-repo-"));
   execFileSync("git", ["init", "-q", "-b", "main", repo]);
   const state = bridgeState(repo, mkdtempSync(join(tmpdir(), "field3d-data-")));
@@ -43,7 +46,7 @@ async function desktop(page: Page) {
   writeFakeAscopeAsset(user, "Robot_TeamBot");
   state.ascope.roots = [user];
   state.ascope.source = "";
-  await installBridge(page, createBridge(state));
+  await installBridge(page, createBridge(state), { bundled, bundledRequests });
   return state;
 }
 
@@ -76,8 +79,10 @@ async function colours(page: Page, canvas: Locator) {
 
 async function openLog(page: Page) {
   await page.goto("/");
+  await page.getByRole("button", { name: "Toggle navigation" }).click();
   await page.getByRole("button", { name: "Studio", exact: true }).click();
   await page.getByLabel("Open log file").setInputFiles({ name: "drive.wpilog", mimeType: "application/octet-stream", buffer: robotLog() });
+  await page.getByRole("button", { name: "Build from this log" }).click();
   await expect(page.getByRole("region", { name: "2D field", exact: true })).toBeVisible();
 }
 
@@ -120,6 +125,7 @@ test("downloads the season's real field, draws the team's robot CAD with its mov
   await page.screenshot({ path: test.info().outputPath("simple-field.png") });
   await note.getByRole("button", { name: "Try again (4.9 MB)" }).click();
   await expect(note).toBeHidden();
+  // The note goes as the download starts; the download itself finishes a moment later.
   await expect.poll(() => state.ascope.downloads).toEqual(["Field3d_2026FRCFieldV2"]);
 
   // The real field, blue alliance on the left as seen from the scoring table, red on the right.
@@ -129,12 +135,18 @@ test("downloads the season's real field, draws the team's robot CAD with its mov
   expect(field.blue.x).toBeLessThan(0.4);
   await page.screenshot({ path: test.info().outputPath("real-field.png") });
 
-  // The robot's arm (orange) is a component: dropping the component poses on the pane swings it up.
+  // Setup picks the matching position and component array without dragging.
+  await pane.getByRole("button", { name: "Set up robot" }).click();
+  const setup = page.getByRole("dialog", { name: "Set up 3D robot" });
+  await expect(setup.getByLabel("Moving parts")).toHaveValue("/RealOutputs/Robot/Components");
+  await expect(setup.getByRole("status")).toContainText("Matched 1 component pose");
+  await setup.getByRole("button", { name: "Apply setup" }).click();
   await pane.getByRole("button", { name: "Robot", exact: true }).click();
   await expect(pane.getByRole("button", { name: "Robot", exact: true })).toHaveAttribute("aria-pressed", "true");
-  await dropOn(page, "/RealOutputs/Robot/Components", pane);
   await expect(pane.getByRole("listitem").filter({ hasText: "Components" })).toBeVisible();
   // At the start it points straight ahead, end-on to this camera; five seconds later it stands up.
+  // Wait for the 420 ms camera move before comparing the arm at two times.
+  await page.waitForTimeout(500);
   const endOn = (await colours(page, view)).orange.n;
   await page.getByRole("button", { name: "Forward 5 seconds" }).click();
   await expect.poll(async () => (await colours(page, view)).orange.n).toBeGreaterThan(Math.max(60, endOn * 3));
@@ -158,10 +170,37 @@ test("downloads the season's real field, draws the team's robot CAD with its mov
   await page.screenshot({ path: test.info().outputPath("dark.png") });
 });
 
-test("without the desktop app the 3D field is the simple one, and says where the real one comes from", async ({ page }) => {
+test("the season's field ships with the app: shown without a download, and fetched only when a 3D view is added", async ({ page }) => {
+  test.setTimeout(60_000);
   page.on("pageerror", (error) => {
     throw error;
   });
+  const bundled = writeBundledFields(mkdtempSync(join(tmpdir(), "field3d-bundled-")));
+  const requests: string[] = [];
+  const state = await desktop(page, bundled, requests);
+  // Opening a log (graphs, the 2D field) reads no field model.
+  await openLog(page);
+  expect(requests).toEqual([]);
+
+  // A 3D view draws the app's own field: blue alliance on the left, red on the right, with no note.
+  const pane = await newField3d(page, "/RealOutputs/Odometry/Robot");
+  const view = pane.getByLabel(/^3D field view/);
+  await expect.poll(async () => (await colours(page, view)).red.n).toBeGreaterThan(300);
+  const field = await colours(page, view);
+  expect(field.red.x).toBeGreaterThan(0.6);
+  expect(field.blue.x).toBeLessThan(0.4);
+  await expect(pane.getByRole("status", { name: "3D field notes" })).toHaveCount(0);
+  expect([...new Set(requests)].sort()).toEqual(["/ascope/Field3d_2026FRCFieldV2/model.glb.gz", "/ascope/Field3d_2026FRCFieldV2/model_0.glb.gz", "/ascope/index.json"]);
+  // Nothing was downloaded from AdvantageScope's release.
+  expect(state.ascope.downloads).toEqual([]);
+  await page.screenshot({ path: test.info().outputPath("bundled-field.png") });
+});
+
+test("without the desktop app or a shipped field the 3D field is the simple one, and says where the real one comes from", async ({ page }) => {
+  page.on("pageerror", (error) => {
+    throw error;
+  });
+  await routeBundled(page);
   await openLog(page);
   const pane = await newField3d(page, "/RealOutputs/Odometry/Robot");
   await expect(pane.getByLabel(/^3D field view/)).toBeVisible();

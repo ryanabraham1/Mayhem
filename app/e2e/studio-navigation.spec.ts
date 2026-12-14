@@ -24,6 +24,7 @@ async function openStudio(page: Page, errors: string[]) {
   await page.goto("/");
   await page.getByRole("button", { name: "Studio", exact: true }).click();
   await page.getByLabel("Open log file").setInputFiles({ name: "q12.wpilog", mimeType: "application/octet-stream", buffer: studioMatchLog() });
+  await page.getByRole("button", { name: "Build from this log" }).click();
   await expect(pane(page, "Line graph")).toBeVisible();
 }
 

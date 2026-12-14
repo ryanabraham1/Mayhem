@@ -11,6 +11,7 @@ async function openStudio(page: Page, errors: string[]) {
   await page.goto("/");
   await page.getByRole("button", { name: "Studio", exact: true }).click();
   await page.getByLabel("Open log file").setInputFiles({ name: "q12.wpilog", mimeType: "application/octet-stream", buffer: studioMatchLog() });
+  await page.getByRole("button", { name: "Build from this log" }).click();
   await expect(pane(page, "Line graph")).toBeVisible();
 }
 
@@ -142,18 +143,19 @@ test("the library puts the open log first, folds Live robot away while reviewing
   await expect(page.getByRole("menuitem", { name: "Close log" })).toBeVisible();
   await page.keyboard.press("Escape");
 
-  // Live robot: one row while a file is open, opening to the address, Connect and Options.
+  // Live robot: one row while a file is open, opening to the address, Connect and its settings.
   const live = library.getByRole("region", { name: "Live robot" });
   const toggle = live.getByRole("button", { name: "Live robot" });
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
   await expect(live.getByLabel("Robot address")).toHaveCount(0);
   await toggle.click();
-  await expect(live.getByLabel("Robot address")).toHaveAttribute("placeholder", "Team, address or sim");
-  const options = live.getByRole("button", { name: /^Options/ });
-  await options.click();
+  await expect(live.getByLabel("Robot address")).toBeVisible();
+  const settings = live.getByRole("button", { name: "Live data settings" });
+  await settings.click();
   await live.getByRole("radio", { name: "Phoenix" }).check();
-  await options.click();
-  await expect(options).toContainText("Phoenix");
+  await settings.click();
+  // Closed, the settings that aren't the default are named.
+  await expect(live).toContainText("Settings: Phoenix");
   // Current log comes before Live robot in the library.
   const top = async (l: typeof current) => (await l.boundingBox())!.y;
   expect(await top(current)).toBeLessThan(await top(live));

@@ -8,6 +8,7 @@ import { invoke, nativeRead } from "../native";
 import { DEFAULT_SEASON, type Season } from "../core/seasons.ts";
 import { useRobotRepo } from "../robotRepo";
 import type { Shaded, WeldPart } from "../core/weld.ts";
+import { bundledAssets, modelBytes } from "../../three/advantageScope.ts";
 
 /** Robot and field models: the robot repo's own (tools/sim/advantagescope) and AdvantageScope's asset folders. */
 export interface Asset {
@@ -33,9 +34,7 @@ const loader = new GLTFLoader();
 const models = new Map<string, Promise<THREE.Group>>();
 export function model(path: string) {
   if (!models.has(path)) {
-    const loading = invoke<ArrayBuffer | number[]>("ascope_model", { path })
-      .then((raw) => (raw instanceof ArrayBuffer ? raw : Uint8Array.from(raw).buffer))
-      .then((bytes) => new Promise<THREE.Group>((done, fail) => loader.parse(bytes, "", (g) => done(g.scene), fail)));
+    const loading = modelBytes(path).then((bytes) => new Promise<THREE.Group>((done, fail) => loader.parse(bytes, "", (g) => done(g.scene), fail)));
     // A failed load is not remembered: the next replay tries again instead of failing forever.
     loading.catch(() => models.get(path) === loading && models.delete(path));
     models.set(path, loading);
@@ -131,14 +130,16 @@ export const assets = (repo = "") => {
 
 const fetching = new Map<string, Promise<unknown>>();
 /**
- * The season's field model: AdvantageScope's copy on this computer, or else the same asset from
- * AdvantageScope's asset release (downloaded once; Mayhem keeps it). `onFetch` hears when it has
- * to download.
+ * The season's field model: AdvantageScope's copy on this computer, else the one that ships with the
+ * app (public/ascope), else the same asset from AdvantageScope's asset release (downloaded once; Mayhem
+ * keeps it). `onFetch` hears when it has to download.
  */
 export async function seasonField(season: Season, onFetch?: () => void, repo = ""): Promise<{ field: Asset; list: Asset[] }> {
   const find = (list: Asset[]) => list.find((a) => a.kind === "field" && season.advantageScopeField.test(a.name));
   let list = await assets(repo);
   let field = find(list);
+  const ours = field ? undefined : find(await bundledAssets().catch(() => []));
+  if (ours) return { field: ours, list: [...list, ours] };
   if (!field) {
     onFetch?.();
     const name = season.advantageScopeAsset;

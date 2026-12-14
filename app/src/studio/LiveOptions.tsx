@@ -1,6 +1,4 @@
 /** The Live robot section's options: where live data comes from, what is received, and how long it's kept. */
-import { useId, useState } from "react";
-import { ChevronRight } from "lucide-react";
 import { usePrefs, DEFAULT_PREFS, DISCARD_CHOICES } from "./prefs";
 import { useStudio } from "./store";
 import { Seg } from "./Seg";
@@ -63,31 +61,15 @@ export function LiveOptions() {
   );
 }
 
-/** The live options behind one "Options" disclosure, its summary naming whatever isn't the default. */
-export function LiveOptionsDisclosure() {
+/** The live settings that aren't the default, named for the Live robot section's summary. */
+export function useLiveSettingsSummary(): string[] {
   const liveMode = usePrefs((p) => p.liveMode);
   const discard = usePrefs((p) => p.discardMinutes);
   const source = usePrefs((p) => p.liveSource);
   const live = useStudio((s) => s.live);
-  const changed = [
+  return [
     (live?.source ?? source) === "phoenix" ? "Phoenix" : "",
     liveMode === "lowBandwidth" ? "Fields in use" : "",
     discard === DEFAULT_PREFS.discardMinutes ? "" : discard === null ? "Keep all" : `Keep ${discardLabel(discard)}`,
   ].filter(Boolean);
-  const [open, setOpen] = useState(false);
-  const id = useId();
-  return (
-    <div className="st-live-more">
-      <button type="button" className="st-live-more-btn" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
-        <ChevronRight size={13} aria-hidden className="st-lib-chevron" />
-        Options
-        {changed.length > 0 && <span className="st-live-more-sum">{changed.join(" · ")}</span>}
-      </button>
-      {open && (
-        <div id={id}>
-          <LiveOptions />
-        </div>
-      )}
-    </div>
-  );
 }
