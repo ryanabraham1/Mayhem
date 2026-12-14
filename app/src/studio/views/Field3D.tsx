@@ -386,6 +386,8 @@ export default function Field3D({ pane }: { pane: Pane }) {
   const log = useStudio((s) => s.log);
   const themeKey = useThemeKey();
   const [version, setVersion] = useState(0);
+  /** Kept across rebuilds of the view (a finished field download redraws it): pointer over it, and its focus. */
+  const flyKeys = useRef({ hovering: false, focused: false });
   const [info, setInfo] = useState<Info>({ loading: true, robots: [], cameras: [] });
   const [progress, setProgress] = useState<{ received?: number; total?: number; error?: string } | undefined>();
   const [setup, setSetup] = useState(false);
@@ -549,11 +551,10 @@ export default function Field3D({ pane }: { pane: Pane }) {
     };
     // The keys fly this view while the pointer is over it or its pane has focus (clicking a pane focuses the pane),
     // never while typing in one of its fields.
-    let hovering = false;
     const ours = () => {
       const active = document.activeElement as HTMLElement | null;
       if (active?.closest("input, textarea, select, [contenteditable=true]")) return false;
-      return hovering || !!(active && active !== document.body && (el.closest('[role="region"]') ?? el).contains(active));
+      return flyKeys.current.hovering || !!(active && active !== document.body && (el.closest('[role="region"]') ?? el).contains(active));
     };
     const keyDown = (e: KeyboardEvent) => {
       shiftHeld = e.shiftKey;
@@ -565,7 +566,10 @@ export default function Field3D({ pane }: { pane: Pane }) {
     };
     const keyUp = (e: KeyboardEvent) => {
       shiftHeld = e.shiftKey;
-      if (held.delete(e.code)) {
+      if (held.has(e.code)) {
+        // Move for the time since the last frame before letting go, or a short press on a slow machine is lost.
+        if (fly(shiftHeld)) schedule();
+        held.delete(e.code);
         e.preventDefault();
         if (!held.size) saveView();
       }
@@ -576,8 +580,16 @@ export default function Field3D({ pane }: { pane: Pane }) {
     window.addEventListener("keydown", keyDown, true);
     window.addEventListener("keyup", keyUp, true);
     window.addEventListener("blur", keyClear);
-    canvas.addEventListener("pointerenter", () => (hovering = true));
-    canvas.addEventListener("pointerleave", () => (hovering = false));
+    // On the holder, which outlives the canvas when the view is rebuilt.
+    const enter = () => (flyKeys.current.hovering = true);
+    const leave = () => (flyKeys.current.hovering = false);
+    el.addEventListener("pointerenter", enter);
+    el.addEventListener("pointerleave", leave);
+    // The view had focus before it was rebuilt: keep flying it.
+    if (flyKeys.current.focused) {
+      flyKeys.current.focused = false;
+      canvas.focus({ preventScroll: true });
+    }
     const flyStep = new THREE.Vector3();
     const look = new THREE.Vector3();
     const forward = new THREE.Vector3();
@@ -586,7 +598,8 @@ export default function Field3D({ pane }: { pane: Pane }) {
     const fly = (shift: boolean) => {
       if (!held.size) return false;
       const now = performance.now();
-      const dt = Math.min(0.1, (now - flyLast) / 1000);
+      // Time held since the last step, so slow frames move as far as fast ones (capped, so a stall can't jump).
+      const dt = Math.min(0.5, (now - flyLast) / 1000);
       flyLast = now;
       const speed = (shift ? 9 : 3) * dt;
       camera.getWorldDirection(forward);
@@ -624,14 +637,18 @@ export default function Field3D({ pane }: { pane: Pane }) {
     };
     // Where the person left the field camera is kept with the pane (AdvantageScope keeps it with the tab).
     let saveTimer = 0;
+    const writeView = () => {
+      saveTimer = 0;
+      if (modeRef.current !== "orbit" || !moved) return;
+      const view = [...camera.position.toArray(), ...controls.target.toArray()].map((v) => Math.round(v * 1000) / 1000).join(",");
+      if (paneRef.current.options?.view === view) return;
+      useStudio.getState().updatePane(paneRef.current.id, (p) => ({ ...p, options: { ...p.options, view } }));
+      // A rebuild in this same commit reads it before the pane re-renders.
+      paneRef.current = { ...paneRef.current, options: { ...paneRef.current.options, view } };
+    };
     const saveView = () => {
       window.clearTimeout(saveTimer);
-      saveTimer = window.setTimeout(() => {
-        if (disposed || modeRef.current !== "orbit" || !moved) return;
-        const view = [...camera.position.toArray(), ...controls.target.toArray()].map((v) => Math.round(v * 1000) / 1000).join(",");
-        if (paneRef.current.options?.view === view) return;
-        useStudio.getState().updatePane(paneRef.current.id, (p) => ({ ...p, options: { ...p.options, view } }));
-      }, 400);
+      saveTimer = window.setTimeout(() => !disposed && writeView(), 400);
     };
     controls.addEventListener("end", saveView);
     // Zooming in close to the point the camera turns around carries it forward, so scrolling keeps going.
@@ -1350,7 +1367,14 @@ export default function Field3D({ pane }: { pane: Pane }) {
       handle.current = undefined;
       cancelAnimationFrame(frame);
       ro.disconnect();
-      window.clearTimeout(saveTimer);
+      // A rebuild (or closing) must not lose where the camera was just left, nor the view's focus.
+      if (saveTimer) {
+        window.clearTimeout(saveTimer);
+        writeView();
+      }
+      flyKeys.current.focused = document.activeElement === canvas;
+      el.removeEventListener("pointerenter", enter);
+      el.removeEventListener("pointerleave", leave);
       window.removeEventListener("keydown", keyDown, true);
       window.removeEventListener("keyup", keyUp, true);
       window.removeEventListener("blur", keyClear);
