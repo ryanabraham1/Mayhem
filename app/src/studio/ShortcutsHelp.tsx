@@ -24,7 +24,7 @@ export function ShortcutsHelp({ host, close }: { host: ShortcutHost; close: () =
   }, [close]);
   return (
     <div className="st-palette-backdrop" onPointerDown={(e) => e.target === e.currentTarget && close()}>
-      <div className="st-keys" role="dialog" aria-label="Keyboard shortcuts">
+      <div className="st-keys" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts">
         <header>
           <Keyboard size={15} />
           <strong>Keyboard shortcuts</strong>

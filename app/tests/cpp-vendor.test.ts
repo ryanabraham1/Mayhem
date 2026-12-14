@@ -71,7 +71,8 @@ describe("vendoring the C++ headers into a robot project", () => {
     expect((await vendorCpp(robot)).removed).toEqual(["src/main/include/mayhem/sim/old_sim.hpp"]);
 
     await expect(vendorCpp(robot, { dest: "../elsewhere" })).rejects.toThrow(/inside the robot project/);
-  });
+    // It copies and hashes every header about ten times, which takes over 5 s on a busy CI runner.
+  }, 30_000);
 
   it("supports a custom snapshot path and reports staleness from the CLI", () => {
     const robot = join(dir, "cli-robot");

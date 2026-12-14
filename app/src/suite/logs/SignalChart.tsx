@@ -95,9 +95,16 @@ export function SignalChart({
         preserveAspectRatio="none"
         aria-label={label}
         role="img"
-        onPointerMove={(e) => setHover(timeAt(e.clientX))}
+        onPointerMove={(e) => {
+          setHover(timeAt(e.clientX));
+          // Dragging with the button down scrubs, as on the timeline.
+          if (e.buttons & 1 && e.currentTarget.hasPointerCapture?.(e.pointerId)) seek(timeAt(e.clientX));
+        }}
         onPointerLeave={() => setHover(null)}
-        onPointerDown={(e) => seek(timeAt(e.clientX))}
+        onPointerDown={(e) => {
+          e.currentTarget.setPointerCapture?.(e.pointerId);
+          seek(timeAt(e.clientX));
+        }}
       >
         {findings.map((f) => (
           <rect
@@ -195,9 +202,24 @@ export function FindingTimeline({
         if (e.key === "ArrowRight") seek(Math.min(duration, cursor + 1));
         if (e.key === "ArrowLeft") seek(Math.max(0, cursor - 1));
       }}
+      // Press and drag to scrub: the pointer stays captured, so the cursor follows it past the strip's ends.
       onPointerDown={(e) => {
-        const box = e.currentTarget.getBoundingClientRect();
-        seek(((e.clientX - box.left) / box.width) * span);
+        const el = e.currentTarget;
+        const at = (x: number) => {
+          const box = el.getBoundingClientRect();
+          return Math.min(duration, Math.max(0, ((x - box.left) / box.width) * span));
+        };
+        el.setPointerCapture?.(e.pointerId);
+        seek(at(e.clientX));
+        const move = (ev: PointerEvent) => seek(at(ev.clientX));
+        const up = () => {
+          el.removeEventListener("pointermove", move);
+          el.removeEventListener("pointerup", up);
+          el.removeEventListener("pointercancel", up);
+        };
+        el.addEventListener("pointermove", move);
+        el.addEventListener("pointerup", up);
+        el.addEventListener("pointercancel", up);
       }}
     >
       <TimelineMarks findings={findings} span={span} seek={seek} />

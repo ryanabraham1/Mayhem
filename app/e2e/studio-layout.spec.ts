@@ -22,9 +22,12 @@ async function emptyDashboard(page: Page) {
   await page.keyboard.press("Enter");
 }
 
+/** Adds a view from the Add view menu; the 2D and 3D field are its one Field view, switched in the pane's header. */
 async function addView(page: Page, name: string) {
+  const field = name === "2D field" || name === "3D field";
   await page.getByRole("button", { name: "Add view" }).click();
-  await page.getByRole("menu").getByRole("menuitem", { name }).click();
+  await page.getByRole("menu").getByRole("menuitem", { name: field ? "Field" : name }).click();
+  if (name === "3D field") await page.locator(".st-pane.is-focused").getByRole("group", { name: "Field view" }).getByRole("button", { name: "3D" }).click();
 }
 
 test("the toolbar's Add view menu lists every view with its shortcut, and a locked dashboard can't take one", async ({ page }) => {
@@ -33,7 +36,7 @@ test("the toolbar's Add view menu lists every view with its shortcut, and a lock
   await emptyDashboard(page);
   await page.getByRole("button", { name: "Add view" }).click();
   const menu = page.getByRole("menu");
-  await expect(menu.getByRole("menuitem")).toHaveText([/Line graph/, /2D field/, /3D field/, /Table/, /Console/, /Statistics/, /Swerve/, /Mechanism/, /Joysticks/, /Metadata/, /Video/, /Cameras/, /Points/]);
+  await expect(menu.getByRole("menuitem")).toHaveText([/Line graph/, /^Field/, /Table/, /Console/, /Statistics/, /Swerve/, /Mechanism/, /Joysticks/, /Metadata/, /Video/, /Cameras/, /Points/]);
   await expect(menu.getByRole("menuitem", { name: "Statistics" })).toContainText("Alt+S");
   // Keyboard: the menu opens focused on its first view; arrows move, Enter adds.
   await expect(menu.getByRole("menuitem", { name: "Line graph" })).toBeFocused();
@@ -128,9 +131,12 @@ test("the Signals list: a count and a hint, Reveal in Signals from a chip keeps 
   expect(errors).toEqual([]);
 });
 
-test("the library puts the open log first, folds Live robot away while reviewing a file, and names options that changed", async ({ page }) => {
+test("the library shows the open log; Live robot folds away above the signals while reviewing a file, and names options that changed", async ({ page }) => {
   const errors: string[] = [];
   await openStudio(page, errors);
+  // An empty library starts closed; the open log's name is above the signals.
+  await expect(page.getByRole("complementary", { name: "Signals" }).getByRole("status").filter({ hasText: "q12.wpilog" })).toBeVisible();
+  await page.getByRole("button", { name: "Show library" }).click();
   const library = page.getByRole("complementary", { name: "Library" });
   const current = library.getByRole("region", { name: "Current log" });
   await expect(current).toContainText("q12.wpilog");
@@ -143,8 +149,8 @@ test("the library puts the open log first, folds Live robot away while reviewing
   await expect(page.getByRole("menuitem", { name: "Close log" })).toBeVisible();
   await page.keyboard.press("Escape");
 
-  // Live robot: one row while a file is open, opening to the address, Connect and its settings.
-  const live = library.getByRole("region", { name: "Live robot" });
+  // Live robot (above the signals): one row while a file is open, opening to the address, Connect and its settings.
+  const live = page.getByRole("complementary", { name: "Signals" }).getByRole("region", { name: "Live robot" });
   const toggle = live.getByRole("button", { name: "Live robot" });
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
   await expect(live.getByLabel("Robot address")).toHaveCount(0);
@@ -156,9 +162,6 @@ test("the library puts the open log first, folds Live robot away while reviewing
   await settings.click();
   // Closed, the settings that aren't the default are named.
   await expect(live).toContainText("Settings: Phoenix");
-  // Current log comes before Live robot in the library.
-  const top = async (l: typeof current) => (await l.boundingBox())!.y;
-  expect(await top(current)).toBeLessThan(await top(live));
   expect(errors).toEqual([]);
 });
 

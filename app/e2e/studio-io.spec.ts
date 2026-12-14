@@ -42,10 +42,12 @@ test("adds a second log lined up by enabled time, and exports the merged data", 
   page.on("pageerror", (e) => errors.push(e.message));
   await openStudio(page);
   await page.getByLabel("Open log file").setInputFiles(wpilog("robot.wpilog", matchLog(100, 12, "robot")));
-  await expect(page.getByLabel("Library").getByText("robot.wpilog")).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "Signals" }).getByRole("status").filter({ hasText: "robot.wpilog" })).toBeVisible();
 
   // Add log: the DS log's enable (7.5 s into its clock) lines up with the robot's (112 s).
   await page.getByLabel("Add log file").setInputFiles(wpilog("ds.wpilog", matchLog(0, 7.5, "ds")));
+  // The merged logs list is in the library.
+  await page.getByRole("button", { name: "Show library" }).click();
   const merged = page.getByLabel("Merged logs");
   await expect(merged).toContainText("Log1");
   await expect(merged).toContainText("ds.wpilog");

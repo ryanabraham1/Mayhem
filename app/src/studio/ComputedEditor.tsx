@@ -143,6 +143,7 @@ function Editor({ editing }: { editing: Editing }) {
       <form
         className="st-formula"
         role="dialog"
+        aria-modal="true"
         aria-label={editing.original ? "Edit computed entry" : "New computed entry"}
         onSubmit={(e) => {
           e.preventDefault();

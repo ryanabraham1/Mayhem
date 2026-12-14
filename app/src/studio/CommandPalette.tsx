@@ -57,7 +57,7 @@ export function CommandPalette({ open, close }: { open: boolean; close: () => vo
   let group = "";
   return (
     <div className="st-palette-backdrop" onPointerDown={(e) => e.target === e.currentTarget && close()}>
-      <div className="st-palette" role="dialog" aria-label="Command palette">
+      <div className="st-palette" role="dialog" aria-modal="true" aria-label="Command palette">
         <label className="st-palette-input">
           <Search size={15} />
           <input
