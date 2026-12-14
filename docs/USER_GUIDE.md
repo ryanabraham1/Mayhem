@@ -20,6 +20,8 @@ Open `http://localhost:5173`. Pose editing, preview, state simulation and import
 
 Click **Switch project** at the top of the sidebar to create, rename, duplicate, open, or switch saved projects. Each project contains its robot limits, routines, typed inputs and state-machine manifests. Local copies are saved on this computer; use **Autonomous → Export project** for a portable JSON backup.
 
+In the desktop app, the robot code that Changes, Simulation, Robot values and the 3D views work on follows the open project: a project file inside a git repository uses that repository, and switching projects switches it (a running live sim restarts on the new robot's code). Only a project outside any repository asks for a robot code folder, remembered for that project alone. The 3D robot is the model committed in the robot code (`tools/sim/advantagescope/Robot_<name>/`); a project whose code has none shows a stand-in rather than another robot from AdvantageScope's folders, and moving parts the code logs no pose for stay where the CAD has them.
+
 Suite files use the `mayhem-suite` version 1 JSON format, conventionally `name.mayhem.json`.
 
 In the desktop app, **Agents → Save project file** creates a live file link in your robot repository. External edits reload with revision checks; app edits save back. If a conflict banner appears, export your current work before reopening and reconciling the linked file. Browser downloads are snapshots, without live file linking. **Settings → Export recovery snapshot** retrieves a recovery copy when available.

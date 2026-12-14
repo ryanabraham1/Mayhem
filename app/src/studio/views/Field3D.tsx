@@ -27,6 +27,7 @@ import { mechanismOf } from "./MechanismView";
 import { APRILTAG_VARIANTS, SWERVE_ORDERS, objectOptions, parents, rotationOf, type3d, type FieldType } from "./fieldObjects";
 import type { Season } from "../../suite/core/seasons.ts";
 import { desktop } from "../../suite/native";
+import { useRobotRepo } from "../../suite/robotRepo";
 import { tagCount, tagTexture, type TagFamily } from "../../three/aprilTags.ts";
 import {
   IN,
@@ -41,6 +42,7 @@ import {
   paint,
   parseConfig,
   pieceModel,
+  projectRobot,
   robotModel,
   rotations,
   seasonField,
@@ -395,6 +397,8 @@ export default function Field3D({ pane }: { pane: Pane }) {
   modeRef.current = mode;
   const robotRef = useRef(robotChoice);
   robotRef.current = robotChoice;
+  // The open project's robot code, whose committed robot model is the team robot shown by default.
+  const [repo] = useRobotRepo();
 
   useEffect(() => {
     let disposed = false;
@@ -568,7 +572,7 @@ export default function Field3D({ pane }: { pane: Pane }) {
     let template: Template | undefined;
     let templateFor: string | undefined = "\0";
     const pickRobot = (choice: string | undefined) =>
-      choice === BOX ? undefined : (robotAssets.find((a) => a.name === choice) ?? (choice ? undefined : robotAssets.find((a) => a.user)));
+      choice === BOX ? undefined : (robotAssets.find((a) => a.name === choice) ?? (choice ? undefined : projectRobot(robotAssets, repo)));
     const loadRobot = (choice: string | undefined) => {
       const asset = pickRobot(choice);
       const key = asset?.name;
@@ -1107,7 +1111,7 @@ export default function Field3D({ pane }: { pane: Pane }) {
     (async () => {
       let list: Asset[] = [];
       try {
-        list = await assets();
+        list = await assets(repo);
       } catch {
         list = [];
       }
@@ -1224,7 +1228,7 @@ export default function Field3D({ pane }: { pane: Pane }) {
       renderer.forceContextLoss();
       renderer.domElement.remove();
     };
-  }, [season.year, version]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [season.year, version, repo]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (themeKey) handle.current?.retheme();
@@ -1262,7 +1266,8 @@ export default function Field3D({ pane }: { pane: Pane }) {
   const types = pane.signals.filter((s) => !s.hidden).map((s) => type3d(pane, s, log ?? undefined, season.gamePiece));
   const hasRobotSignal = types.includes("robot");
   const hasOverride = types.includes("camera");
-  const showRobotNote = hasRobotSignal && !info.loading && !info.robots.some((r) => r.user) && robotChoice !== BOX;
+  const teamModel = projectRobot(info.robots, repo);
+  const showRobotNote = hasRobotSignal && !info.loading && !teamModel && !robotChoice;
   // Downloading the real field: a quiet progress line, not the simple-field note.
   const fetching = !info.loading && !info.field && !!info.offer && !progress?.error;
   const fieldNote = !info.loading && !info.field && !fetching;
@@ -1319,7 +1324,7 @@ export default function Field3D({ pane }: { pane: Pane }) {
           )}
           {info.robots.length > 0 && (
             <select className="st-three-robot" aria-label="Robot model" value={robotChoice ?? ""} onChange={(e) => setOption({ robot: e.target.value })}>
-              <option value="">{info.robots.some((r) => r.user) ? "Team robot" : "Simple robot"}</option>
+              <option value="">{teamModel ? "Team robot" : "Simple robot"}</option>
               {info.robots.map((r) => (
                 <option key={r.name} value={r.name}>
                   {parseConfig(r).name ?? r.name.replace(/^Robot_/, "")}
@@ -1387,7 +1392,15 @@ export default function Field3D({ pane }: { pane: Pane }) {
             )}
             {showRobotNote && (
               <p className="st-three-muted">
-                Simple robot shown. Put your robot's CAD in AdvantageScope's <code>userAssets</code> folder (Help › Show Assets Folder) to see it here.
+                {repo ? (
+                  <>
+                    Simple robot shown: this project's robot code has no robot model. Commit its AdvantageScope model to <code>tools/sim/advantagescope</code> in the robot code, or pick a model above.
+                  </>
+                ) : (
+                  <>
+                    Simple robot shown. Put your robot's CAD in AdvantageScope's <code>userAssets</code> folder (Help › Show Assets Folder) to see it here.
+                  </>
+                )}
               </p>
             )}
           </div>
