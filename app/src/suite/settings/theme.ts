@@ -1,3 +1,2 @@
-export const accents = ["Purple", "Blue", "Teal", "Rose"] as const;
-export type Accent = (typeof accents)[number];
+export { accents, type Accent } from "../../palette";
 export type ThemeChoice = "light" | "dark" | "system";

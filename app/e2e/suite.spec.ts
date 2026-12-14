@@ -178,23 +178,55 @@ test("keeps editor controls clear of the inspector on a small laptop", async ({ 
   await expect(page.getByText("Drag along the route")).toBeVisible();
 });
 
-test("persists accent color independently of brightness", async ({ page }) => {
+test("theme picker: preview cards, preset and custom colors tint the app and persist", async ({ page }) => {
   await page.getByRole("button", { name: "Settings", exact: true }).click();
-  const accents = page.getByRole("group", { name: "Accent color" });
-  const color = () => page.locator(".mx-brand-mark")
-    .evaluate((el) => getComputedStyle(el).backgroundColor);
-  await expect(accents.getByRole("button", { name: "Purple" })).toHaveAttribute("aria-pressed", "true");
+  const colors = page.getByRole("group", { name: "Theme color" });
+  const modes = page.getByRole("group", { name: "Theme", exact: true });
+  const css = (name: string) => page.evaluate((n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim(), name);
+  const color = () => page.locator(".mx-brand-mark").evaluate((el) => getComputedStyle(el).backgroundColor);
+  await expect(colors.getByRole("button", { name: "Purple" })).toHaveAttribute("aria-pressed", "true");
+  await expect(modes.getByRole("button")).toHaveText(["Light", "Dark", "System"]);
+  await expect(colors.getByRole("button")).toHaveText(["Purple", "Blue", "Teal", "Rose", "Neutral", "Custom"]);
   const initial = await color();
   expect(initial).toBe("rgb(106, 61, 240)");
-  for (const name of ["Blue", "Rose", "Teal"]) {
-    await accents.getByRole("button", { name }).click();
+  for (const name of ["Blue", "Rose", "Teal", "Neutral"]) {
+    await colors.getByRole("button", { name }).click();
     await expect.poll(color).not.toBe(initial);
   }
-  await page.getByRole("button", { name: "Dark", exact: true }).click();
+  // Neutral leaves the surfaces gray; a preset tints them toward its color. Canvases and three.js read these, so they are plain hex.
+  await expect.poll(() => css("--mx-surface-2")).toBe("#f7f7f9");
+  await colors.getByRole("button", { name: "Rose" }).click();
+  await expect.poll(() => css("--mx-surface-2")).toMatch(/^#[0-9a-f]{6}$/);
+  await expect.poll(() => css("--mx-surface-2")).not.toBe("#f7f7f9");
+
+  // Custom is a background and an accent for each mode, like T3 Code's theme editor; the rest is derived.
+  await expect(page.getByLabel("Background", { exact: true })).toHaveCount(0);
+  await colors.getByRole("button", { name: "Custom" }).click();
+  await page.getByLabel("Background", { exact: true }).fill("#fbf7f4");
+  await page.getByLabel("Accent", { exact: true }).fill("#22aa44");
+  await expect.poll(color).toBe("rgb(34, 170, 68)");
+  await expect.poll(() => css("--mx-surface")).toBe("#fbf7f4");
+  await expect.poll(() => css("--mx-ink")).toMatch(/^#[0-9a-f]{6}$/);
+  // A light accent gets dark text on it instead of white.
+  await page.getByLabel("Accent hex").fill("#ffee88");
+  await expect.poll(() => css("--mx-on-accent")).not.toBe("#ffffff");
+  await page.getByLabel("Accent hex").fill("#22aa44");
+  await page.getByRole("button", { name: "Dark colors" }).click();
+  await page.getByLabel("Background", { exact: true }).fill("#101820");
+  await page.getByLabel("Accent", { exact: true }).fill("#ff8844");
+  await modes.getByRole("button", { name: "Dark" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect.poll(() => css("--mx-surface")).toMatch(/^#[0-9a-f]{6}$/);
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-  await expect(accents.getByRole("button", { name: "Teal" })).toHaveAttribute("aria-pressed", "true");
-  await accents.getByRole("button", { name: "Purple" }).click();
-  await page.getByRole("button", { name: "Light", exact: true }).click();
+  await expect(colors.getByRole("button", { name: "Custom" })).toHaveAttribute("aria-pressed", "true");
+  await expect(modes.getByRole("button", { name: "Dark" })).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => css("--mx-color")).toBe("#ff8844");
+  await expect.poll(() => css("--mx-surface")).toBe("#101820");
+  await expect(page.getByLabel("Accent", { exact: true })).toHaveValue("#ff8844");
+  await colors.getByRole("button", { name: "Purple" }).click();
+  await modes.getByRole("button", { name: "Light" }).click();
   await expect.poll(color).toBe(initial);
+  // Leaving Custom drops its derived text colors, so the preset's own ones show again.
+  await expect.poll(() => css("--mx-ink")).toBe("#191d26");
 });

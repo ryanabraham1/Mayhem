@@ -80,7 +80,7 @@ async function daemon(options) {
   const { chromium } = require("@playwright/test");
   const { bridgeState, createBridge, installBridge } = await import("./desktop-bridge.mjs");
   const port = options.port;
-  const vite = spawn(join(APP, "node_modules/.bin/vite"), ["--host", "127.0.0.1", "--port", String(port), "--strictPort"], { cwd: APP, stdio: "ignore" });
+  const vite = spawn(process.execPath, [join(APP, "node_modules/vite/bin/vite.js"), "--host", "127.0.0.1", "--port", String(port), "--strictPort"], { cwd: APP, stdio: "ignore" });
   const url = `http://127.0.0.1:${port}/`;
   for (let i = 0; i < 100; i++) {
     if (await fetch(url).then((r) => r.ok, () => false)) break;

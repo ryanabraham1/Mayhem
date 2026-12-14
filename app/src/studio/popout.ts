@@ -70,7 +70,7 @@ type Message =
   | { type: "log"; to?: string; log: { name: string; buffer: ArrayBuffer; index: LogIndex; merge?: LogData["merge"] } | null; live: string | null }
   | { type: "state"; from: string; state: Partial<Shared> }
   | { type: "workspace"; from: string; workspace: Workspace }
-  | { type: "theme"; theme?: string; accent?: string }
+  | { type: "theme"; theme?: string; accent?: string; custom?: string }
   | { type: "video"; from: string; pane: string; video: SharedVideo | null };
 
 /** A video loaded in one window, so a pop-out of its pane shows it too: the file itself or where it is on disk. */
@@ -92,7 +92,7 @@ const pick = (s: StudioState): Shared => Object.fromEntries(SHARED.map((k) => [k
 
 function themeNow() {
   const d = document.documentElement.dataset;
-  return { theme: d.theme, accent: d.accent };
+  return { theme: d.theme, accent: d.accent, custom: d.custom };
 }
 
 /** Videos loaded in this window, by pane id; pop-outs of a video pane ask for them. */
@@ -138,7 +138,7 @@ export function useHubSync() {
       if (s.workspace !== prev.workspace && popouts.size) ch.postMessage({ type: "workspace", from: "hub", workspace: s.workspace } satisfies Message);
     });
     const themeWatch = new MutationObserver(() => popouts.size && ch.postMessage({ type: "theme", ...themeNow() } satisfies Message));
-    themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-accent"] });
+    themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-accent", "data-custom"] });
     ch.onmessage = (e: MessageEvent<Message>) => {
       const m = e.data;
       const s = useStudio.getState();
@@ -237,6 +237,7 @@ export function usePopoutSync(target: PopoutTarget) {
       } else if (m.type === "theme") {
         if (m.theme) document.documentElement.dataset.theme = m.theme;
         if (m.accent) document.documentElement.dataset.accent = m.accent;
+        if (m.custom) document.documentElement.dataset.custom = m.custom;
       } else if (m.type === "video" && m.from !== target.id) {
         if (m.video) sharedVideos.set(m.pane, m.video);
         else sharedVideos.delete(m.pane);
