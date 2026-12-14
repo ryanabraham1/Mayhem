@@ -256,9 +256,14 @@ export async function nodeRunner(repo) {
  * one request at a time over stdin (probe.cpp, MAYHEM_SESSION). Each request is
  * `{ steps: [probe steps], read?, topics?, devices? }`; the reply is the robot's state after them.
  */
-export async function simSession(repo, { rev = WORKTREE, alliance = "blue", field = true, steps = [] } = {}) {
+export async function simSession(repo, { rev = WORKTREE, ...options } = {}) {
   const runner = await nodeRunner(repo);
   const { dir, cached } = await runner.prepare(rev);
+  return Object.assign(await openSession(dir, options), { cached });
+}
+
+/** Starts a live session on a sim folder `prepare` built (the desktop app's sim_session_start). */
+export async function openSession(dir, { alliance = "blue", field = true, steps = [] } = {}) {
   const src = join(dir, "src"), id = `session-${Date.now().toString(36)}-${process.pid}`, out = join(dir, "sessions", id), input = join(out, "scenario.json");
   await mkdir(out, { recursive: true });
   await writeFile(input, JSON.stringify({ alliance, field, steps }));
@@ -281,6 +286,12 @@ export async function simSession(repo, { rev = WORKTREE, alliance = "blue", fiel
       else note(line + "\n");
     }
   });
+  // A program that can't start (not built, or not executable) fails the start instead of the process.
+  child.on("error", (e) => {
+    note(`${e.message}\n`);
+    if (exited === null) exited = -1;
+    for (const w of waiting.splice(0)) w.reject(new Error(`The simulation could not start: ${e.message}`));
+  });
   const closed = new Promise((done) => child.on("close", (code) => {
     exited = code;
     for (const w of waiting.splice(0)) w.reject(new Error(`The simulation exited (code ${code}).\n${tail}`));
@@ -298,7 +309,6 @@ export async function simSession(repo, { rev = WORKTREE, alliance = "blue", fiel
   return {
     id,
     dir: out,
-    cached,
     first,
     /** Runs one request; requests run in order. */
     request(req, timeoutMs = 300_000) {

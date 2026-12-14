@@ -53,7 +53,8 @@ export const FEATURES: Feature[] = [
   { page: "State machines", feature: "Trackpad zoom and pan on the graph", reach: "go State machines; pinch", proof: ["trackpad.spec.ts: pinch zooms the state graph around the cursor and two-finger scroll pans it"] },
 
   // Simulation
-  { page: "Simulation", feature: "Run team scenarios with operator, trigger, Driver Station, sensor and wait-until steps, judged on machine states, logged values and the robot's position", reach: "go Simulation; Choose robot code folder; Run simulation; Team scenarios", proof: ["sim-steps.spec.ts: runs a team scenario with operator, wait-until, match time and logged-value checks"] },
+  { page: "Simulation", feature: "Drive the robot code live: 3D field with a robot close-up, keyboard or controller driving, go to a state, tap or hold any button, match and sensor controls", reach: "go Simulation; Start", proof: ["live-sim.spec.ts: drives the robot code live: 3D by default, keyboard driving, robot modes, go to a state, controller buttons and match controls"] },
+  { page: "Simulation", feature: "Run team scenarios with operator, trigger, Driver Station, sensor and wait-until steps, judged on machine states, logged values and the robot's position", reach: "go Simulation; Scenarios; Choose robot code folder; Run simulation; Team scenarios", proof: ["sim-steps.spec.ts: runs a team scenario with operator, wait-until, match time and logged-value checks"] },
   { page: "Simulation", feature: "Simulate a machine by setting its inputs", reach: "go Simulation", proof: ["suite.spec.ts: simulates state inputs and keeps offline setup across all pages and themes"] },
 
   // Logs
