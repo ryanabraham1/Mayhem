@@ -11,6 +11,8 @@ import { robotAddress } from "../../studio/core/nt4";
 import { dsPartner } from "../../studio/core/convert";
 import { convertHootOnDesktop, CtreLicenseDialog } from "./hoot";
 import { desktopVideoHost, openDesktopWindow } from "./desktopStudio";
+import { desktopCameraHost } from "../cameras";
+import { showCamerasFor } from "../../studio/video/cameraPane";
 
 /** Studio inside the app: logs from the app's library and, on the desktop, from disk. */
 export default function StudioPage() {
@@ -39,6 +41,7 @@ export default function StudioPage() {
         const log = logs.find((l) => l.id === id);
         if (!log) throw new Error(`No log ${id} in the library.`);
         await useStudio.getState().openBuffer(log.name, await readStoredLog(log));
+        if (desktop) void showCamerasFor(desktopCameraHost);
       },
       readLibraryLog: async (id) => {
         const log = logs.find((l) => l.id === id);
@@ -50,6 +53,7 @@ export default function StudioPage() {
             dashboards: { request: dashboardRequest, site: loadSyncConfig().site },
             convertHoot: convertHootOnDesktop,
             video: desktopVideoHost,
+            cameras: desktopCameraHost,
             openWindow: openDesktopWindow,
             // A file on disk with its Driver Station partner, if any: the files of one log.
             readPath: async (path: string) => {

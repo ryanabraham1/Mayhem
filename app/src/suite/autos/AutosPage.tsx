@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { FieldView } from "../FieldView";
 import { PreviewRobot, PreviewTrail } from "./PreviewRobot";
+import { simulate } from "../core/runtime.ts";
 import { routineLegs } from "../core/legs.ts";
 import { resolveConstraints } from "../core/model.ts";
 import { type PlaceTool, type SuiteState } from "../useSuiteProject";
@@ -150,26 +151,35 @@ export function AutosPage({ s }: { s: SuiteState }) {
     return () => window.removeEventListener("keydown", handler);
   }, []);
 
+  // Only this editor needs the full 60-second trace and timeline.
+  const { project, routine, signals, previewMode, actions, freezeDrive } = s;
+  const forecast = useMemo(
+    () => simulate(project, routine, signals, { mode: previewMode, actions, freezeDrive, maxSeconds: 60 }),
+    [project, routine, signals, previewMode, actions, freezeDrive],
+  );
   // The whole forecast route, colored by speed on the field.
   const speedPath = useMemo(
     () =>
-      s.forecast.frames.map((f) => ({
+      forecast.frames.map((f) => ({
         x: f.pose.x,
         y: f.pose.y,
         speed: Math.hypot(f.velocity.vx, f.velocity.vy),
         node: f.node,
       })),
-    [s.forecast],
+    [forecast],
   );
-  const maxSpeed = Math.max(
-    ...s.forecast.frames.map((f) => Math.hypot(f.velocity.vx, f.velocity.vy)),
-    resolveConstraints(s.project.robot.constraints, s.routine.constraints)
-      .maxVelocity,
-  );
+  const maxSpeed = useMemo(() => {
+    let max = resolveConstraints(project.robot.constraints, routine.constraints).maxVelocity;
+    for (const p of speedPath) max = Math.max(max, p.speed);
+    return max;
+  }, [speedPath, project.robot.constraints, routine.constraints]);
   const legSpeeds = useMemo(() => {
     const byNode = new Map<string, number[]>();
-    for (const p of speedPath)
-      byNode.set(p.node, [...(byNode.get(p.node) ?? []), p.speed]);
+    for (const p of speedPath) {
+      const speeds = byNode.get(p.node);
+      if (speeds) speeds.push(p.speed);
+      else byNode.set(p.node, [p.speed]);
+    }
     return new Map(
       legs.flatMap((l) => {
         const v = l.nodeIds.flatMap((id) => byNode.get(id) ?? []);
@@ -181,7 +191,7 @@ export function AutosPage({ s }: { s: SuiteState }) {
   }, [legs, speedPath, maxSpeed]);
   const steps = s.routine.nodes.filter((n) => n.kind !== "finish").length;
   const errors = s.issues.filter((i) => i.severity === "error").length;
-  const runTime = s.forecast.status === "completed" ? s.forecast.frame.time : undefined;
+  const runTime = forecast.status === "completed" ? forecast.frame.time : undefined;
   const AUTO_PERIOD_SECONDS = seasonOf(s.project.field).autoSeconds;
   const fits = runTime !== undefined && runTime <= AUTO_PERIOD_SECONDS;
 
@@ -326,7 +336,7 @@ export function AutosPage({ s }: { s: SuiteState }) {
               }, id)
             }
           />
-          <PreviewBar s={s} />
+          <PreviewBar s={s} forecast={forecast} />
         </section>
         {inspectorOpen && (
           <aside className="mx-inspector" aria-label="Inspector">

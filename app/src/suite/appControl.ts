@@ -3,7 +3,8 @@ import { registerCommands } from "../control/registry";
 import { bridgeEnabled, onBridgeEnabled, startBridge } from "../control/bridge";
 import { useLogLibrary } from "./logLibrary";
 import { desktop } from "./native";
-import { accents, type Accent, type ThemeChoice } from "./settings/SettingsPage";
+import { accents, type Accent, type ThemeChoice } from "./settings/theme";
+import { formatCustom, isHexColor, parseCustom } from "../palette";
 import type { SuiteState } from "./useSuiteProject";
 import { openInStudio } from "./studio/studioLink";
 import appPackage from "../../package.json";
@@ -19,6 +20,8 @@ interface Control {
   setTheme: (t: ThemeChoice) => void;
   accent: Accent;
   setAccent: (a: Accent) => void;
+  customColor: string;
+  setCustomColor: (color: string) => void;
   s: SuiteState;
 }
 
@@ -32,7 +35,7 @@ export function useAppControl(control: Control) {
   useEffect(() => {
     const status = () => {
       const c = latest.current;
-      return { page: PAGE_NAMES[c.page], pages: PAGES.map((p) => PAGE_NAMES[p]), theme: c.theme, accent: c.accent, project: c.s.project.name, projectFile: c.s.projectPath ?? null, desktop };
+      return { page: PAGE_NAMES[c.page], pages: PAGES.map((p) => PAGE_NAMES[p]), theme: c.theme, accent: c.accent, customColor: c.customColor, project: c.s.project.name, projectFile: c.s.projectPath ?? null, desktop };
     };
     const unregister = registerCommands([
       { name: "app.status", description: "Which page is open, the theme and accent color, and the open project.", run: status },
@@ -50,12 +53,32 @@ export function useAppControl(control: Control) {
       },
       {
         name: "app.theme",
-        description: `Sets light, dark or system mode and/or the accent color (${accents.join(", ")}).`,
-        params: { mode: { type: "string", description: "Light or dark", enum: ["light", "dark", "system"] }, accent: { type: "string", description: "Accent color", enum: accents } },
+        description: `Sets light, dark or system mode and/or the theme color (${accents.join(", ")}). Custom is a background and an accent color for each of light and dark mode; giving any of them picks Custom.`,
+        params: {
+          mode: { type: "string", description: "Light or dark", enum: ["light", "dark", "system"] },
+          accent: { type: "string", description: "Theme color", enum: accents },
+          lightBackground: { type: "string", description: "Custom light mode background, #rrggbb" },
+          lightAccent: { type: "string", description: "Custom light mode accent, #rrggbb" },
+          darkBackground: { type: "string", description: "Custom dark mode background, #rrggbb" },
+          darkAccent: { type: "string", description: "Custom dark mode accent, #rrggbb" },
+        },
         run: (a) => {
+          const keys = ["lightBackground", "lightAccent", "darkBackground", "darkAccent"] as const;
+          for (const key of keys) {
+            if (a[key] !== undefined && !isHexColor(String(a[key]))) throw new Error(`${key} must be #rrggbb, not "${a[key]}".`);
+          }
           if (a.mode) latest.current.setTheme(a.mode as ThemeChoice);
-          if (a.accent) latest.current.setAccent(a.accent as Accent);
-          return { mode: a.mode ?? latest.current.theme, accent: a.accent ?? latest.current.accent };
+          const old = parseCustom(latest.current.customColor);
+          const pick = (key: (typeof keys)[number], fallback: string) => (a[key] === undefined ? fallback : String(a[key]).toLowerCase());
+          const custom = {
+            light: { background: pick("lightBackground", old.light.background), accent: pick("lightAccent", old.light.accent) },
+            dark: { background: pick("darkBackground", old.dark.background), accent: pick("darkAccent", old.dark.accent) },
+          };
+          const changed = keys.some((key) => a[key] !== undefined);
+          if (changed) latest.current.setCustomColor(formatCustom(custom));
+          const accent = changed ? "Custom" : (a.accent as Accent | undefined);
+          if (accent) latest.current.setAccent(accent);
+          return { mode: a.mode ?? latest.current.theme, accent: accent ?? latest.current.accent, custom };
         },
       },
       {

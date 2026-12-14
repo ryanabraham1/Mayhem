@@ -61,33 +61,91 @@
   padding: 5px;
   border-radius: 8px;
   background: var(--mx-color);
-  color: white;
+  color: var(--mx-on-accent);
 }
-.mx-accents { display: flex; flex-wrap: wrap; gap: 8px; }
-.mx-accents button {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 7px 10px;
-  font-size: 13px;
+/* Settings, Appearance: preview cards for light/dark/system and theme color cards (settings/ThemePicker.tsx). */
+.mx-theme-picker { display: grid; gap: 10px; }
+.mx-theme-picker h3 { margin: 4px 0 0; font-size: 13px; font-weight: 610; color: var(--mx-ink); }
+.mx-theme-modes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.mx-theme-colors { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px; }
+.mx-theme-card {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 8px 8px 9px;
   border: 1px solid var(--mx-line);
-  border-radius: var(--mx-r-md);
-  background: var(--mx-surface);
+  border-radius: var(--mx-r-lg);
+  background: var(--mx-surface-2);
+  color: var(--mx-ink-2);
+  font-size: 13px;
+  cursor: pointer;
 }
-.mx-accents button:hover { background: var(--mx-surface-2); }
-.mx-accents button[aria-pressed="true"] {
-  background: var(--mx-accent-soft);
-  color: var(--mx-accent-ink);
-  border-color: var(--mx-accent-ink);
+.mx-theme-card:hover { border-color: var(--mx-line-strong); color: var(--mx-ink); }
+.mx-theme-card[aria-pressed="true"] {
+  border-color: var(--mx-accent);
+  box-shadow: 0 0 0 1px var(--mx-accent);
+  color: var(--mx-ink);
   font-weight: 600;
 }
-.mx-accents i {
-  width: 13px;
-  height: 13px;
-  border-radius: 50%;
+:root[data-theme="dark"] .mx-theme-card[aria-pressed="true"] { border-color: var(--mx-highlight); box-shadow: 0 0 0 1px var(--mx-highlight); }
+.mx-theme-card:focus-visible { outline: 2px solid var(--mx-accent); outline-offset: 2px; }
+.mx-theme-colors .mx-theme-card { padding: 14px 8px 10px; }
+
+.mx-theme-preview {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  border-radius: var(--mx-r-md);
+  overflow: hidden;
+  border: 1px solid var(--mx-line);
+}
+.mx-theme-preview-half { position: absolute; inset: 0; clip-path: inset(0 0 0 50%); }
+.mx-theme-window { position: absolute; inset: 0; display: flex; background: var(--mx-surface); }
+.mx-theme-window-side {
+  width: 25%;
+  padding: 9% 6%;
+  background: var(--mx-surface-2);
+  border-right: 1px solid var(--mx-line);
+}
+.mx-theme-window[data-dark="false"] .mx-theme-window-side { background: var(--mx-sunken); }
+.mx-theme-window-side i { display: block; height: 8%; min-height: 4px; border-radius: 99px; background: color-mix(in srgb, var(--mx-color) 30%, var(--mx-surface)); }
+.mx-theme-window-main { position: relative; flex: 1; padding: 9% 8%; display: grid; align-content: start; gap: 7%; }
+.mx-theme-window-main i { display: block; height: 7px; border-radius: 99px; background: var(--mx-sunken); width: 72%; }
+.mx-theme-window-main i + i { width: 42%; }
+.mx-theme-window[data-dark="true"] .mx-theme-window-main i { background: var(--mx-line-strong); }
+.mx-theme-window-main b {
+  position: absolute;
+  right: 8%;
+  bottom: 10%;
+  width: 30%;
+  height: 9%;
+  min-height: 5px;
+  border-radius: 99px;
   background: var(--mx-color);
 }
-:root[data-theme="dark"] .mx-accents i { background: var(--mx-highlight); }
+.mx-theme-window[data-dark="true"] .mx-theme-window-main b { background: var(--mx-highlight); }
+
+.mx-theme-orbs { display: flex; gap: 6px; }
+.mx-theme-orbs i {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  box-shadow: inset 0 -2px 4px rgba(0, 0, 0, 0.18), 0 1px 2px rgba(0, 0, 0, 0.2);
+}
+
+.mx-theme-custom { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--mx-line); border-radius: var(--mx-r-lg); background: var(--mx-surface-2); }
+.mx-theme-field { display: grid; grid-template-columns: 36px 1fr 96px; align-items: center; gap: 10px; font-size: 13px; color: var(--mx-ink); }
+.mx-theme-field input[type="color"] {
+  width: 36px;
+  height: 28px;
+  padding: 2px;
+  border: 1px solid var(--mx-line-strong);
+  border-radius: var(--mx-r-sm);
+  background: var(--mx-surface);
+  cursor: pointer;
+}
+.mx-app .mx-theme-field input[type="text"] { height: 30px; font-family: var(--mx-mono); font-size: 12px; }
 
 .mx-project-switch {
   display: flex;
@@ -377,7 +435,7 @@
 .mx-btn-primary {
   border-color: var(--mx-accent);
   background: var(--mx-accent);
-  color: #fff;
+  color: var(--mx-on-accent);
 }
 .mx-btn-primary:hover:not(:disabled) {
   background: var(--mx-accent-hover);
@@ -465,7 +523,7 @@ label.mx-btn {
   font-size: 12px;
   color: var(--mx-muted);
 }
-.mx-app input:not([type="checkbox"]):not([type="range"]):not([type="radio"]),
+.mx-app input:not([type="checkbox"]):not([type="range"]):not([type="radio"]):not([type="color"]),
 .mx-app select,
 .mx-app textarea,
 .mx-dialog input {
@@ -1246,7 +1304,7 @@ label.mx-btn {
 }
 .mx-step.is-running .mx-step-glyph {
   background: var(--mx-accent);
-  color: #fff;
+  color: var(--mx-on-accent);
   box-shadow: 0 0 0 3px var(--mx-accent-soft);
 }
 .mx-step-text {
@@ -1592,7 +1650,7 @@ svg.mx-field {
   display: grid;
   place-items: center;
   background: var(--mx-accent);
-  color: #fff;
+  color: var(--mx-on-accent);
 }
 .mx-play:hover {
   background: var(--mx-accent-hover);
@@ -2273,6 +2331,48 @@ svg.mx-field {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* Logs page: Orion camera recordings (logs/OrionCameras.tsx). */
+.mx-orion-host {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.mx-app .mx-orion-host input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  font-family: var(--mx-mono);
+  font-size: 12.5px;
+}
+.mx-cloud-log .mx-orion-error {
+  color: var(--mx-bad);
+  white-space: normal;
+}
+.mx-cloud-log progress {
+  width: 100%;
+  height: 5px;
+  accent-color: var(--mx-accent);
+}
+.mx-orion-device + .mx-orion-device {
+  margin-top: 6px;
+}
+.mx-orion-device-name {
+  margin: 4px 0 2px 10px;
+  font-size: 12px;
+  color: var(--mx-muted);
+}
+.mx-orion-device-name strong {
+  color: var(--mx-ink);
+  font-weight: 600;
+}
+.mx-rail-note.is-muted {
+  color: var(--mx-muted);
+}
+.mx-orion-have {
+  flex: none;
+  margin-right: 8px;
+  color: var(--mx-good);
 }
 .is-spinning svg {
   animation: mx-spin 0.9s linear infinite;

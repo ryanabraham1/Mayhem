@@ -1,10 +1,8 @@
 /* Mayhem's design tokens: accent swatches (data-accent), light and dark surfaces, ink, lines, status colors,
  * radii and fonts. Shared by the app (suite.css) and the web Studio, so both look the same. */
-/* Color choice is independent of light/dark mode and robot status colors. */
-:root, [data-swatch="Purple"] { --mx-color: #6a3df0; --mx-highlight: #c6b4ff; }
-:root[data-accent="Blue"], [data-swatch="Blue"] { --mx-color: #2859da; --mx-highlight: #a6c6ff; }
-:root[data-accent="Teal"], [data-swatch="Teal"] { --mx-color: #00796f; --mx-highlight: #73e2d4; }
-:root[data-accent="Rose"], [data-swatch="Rose"] { --mx-color: #be3069; --mx-highlight: #ffa9ca; }
+/* The theme color and the tinted surfaces below are set on <html> by src/palette.ts for the chosen theme
+ * (Settings, Appearance); these are the Purple defaults it starts from. Robot status colors never change. */
+:root { --mx-color: #6a3df0; --mx-highlight: #c6b4ff; --mx-on-accent: #ffffff; }
 
 /* Workspace colors and typography. */
 :root {

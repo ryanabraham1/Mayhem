@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { Bot, CalendarDays, History, Keyboard, LifeBuoy, Monitor, Moon, Palette, RefreshCw, Sun } from "lucide-react";
+import { Bot, CalendarDays, History, Keyboard, LifeBuoy, Palette, RefreshCw } from "lucide-react";
 import { bridgeConnected, bridgeEnabled, onBridge, onBridgeEnabled, setBridgeEnabled } from "../../control/bridge";
 import { desktop } from "../native";
 import { SEASONS } from "../core/seasons.ts";
@@ -11,6 +11,7 @@ import { AgentsPage } from "../agents/AgentsPage";
 import type { SuiteState } from "../useSuiteProject";
 
 import { accents, type Accent, type ThemeChoice } from "./theme";
+import { ThemePicker } from "./ThemePicker";
 export { accents, type Accent, type ThemeChoice };
 
 export function SettingsPage({
@@ -18,12 +19,16 @@ export function SettingsPage({
   setTheme,
   accent,
   setAccent,
+  customColor,
+  setCustomColor,
   notify,
   version,
   s,
 }: {
   accent: Accent;
   setAccent: (color: Accent) => void;
+  customColor: string;
+  setCustomColor: (color: string) => void;
   theme: ThemeChoice;
   setTheme: (t: ThemeChoice) => void;
   notify: (m: string) => void;
@@ -53,29 +58,14 @@ export function SettingsPage({
             </p>
           </Panel>
           <Panel title="Appearance" icon={Palette}>
-            <Segmented<ThemeChoice>
-              label="Theme"
-              value={theme}
-              onChange={setTheme}
-              options={[
-                { value: "light", label: "Light", icon: Sun },
-                { value: "dark", label: "Dark", icon: Moon },
-                { value: "system", label: "Match system", icon: Monitor },
-              ]}
+            <ThemePicker
+              theme={theme}
+              setTheme={setTheme}
+              accent={accent}
+              setAccent={setAccent}
+              customColor={customColor}
+              setCustomColor={setCustomColor}
             />
-            <div className="mx-accents" role="group" aria-label="Accent color">
-              {accents.map((color) => (
-                <button
-                  key={color}
-                  type="button"
-                  aria-pressed={color === accent}
-                  onClick={() => setAccent(color)}
-                >
-                  <i data-swatch={color} aria-hidden="true" />
-                  {color}
-                </button>
-              ))}
-            </div>
           </Panel>
           <Panel title="Keyboard shortcuts" icon={Keyboard}>
             {shortcutGroups.map((group) => (

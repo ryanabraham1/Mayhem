@@ -16,7 +16,7 @@ export interface MatchInfo {
   matchNumber: number;
 }
 
-const SYSTEM_TIME_KEYS = ["/SystemStats/EpochTime", "NT:/AdvantageKit/SystemStats/EpochTime", "/SystemStats/EpochTimeMicros", "NT:/AdvantageKit/SystemStats/EpochTimeMicros", "systemTime"];
+export const SYSTEM_TIME_KEYS = ["/SystemStats/EpochTime", "NT:/AdvantageKit/SystemStats/EpochTime", "/SystemStats/EpochTimeMicros", "NT:/AdvantageKit/SystemStats/EpochTimeMicros", "systemTime"];
 const EVENT_KEYS = ["/DriverStation/EventName", "NT:/AdvantageKit/DriverStation/EventName", "DS:/Dscomm/Control/Robot/MatchInfo/EventName", "NT:/DriverStation/EventName", "NT:/FMSInfo/EventName", "NT:/Netcomm/Control/MatchInfo/EventName", "DS:matchInfo/eventName"];
 const MATCH_TYPE_KEYS = ["/DriverStation/MatchType", "NT:/AdvantageKit/DriverStation/MatchType", "DS:/Dscomm/Control/Robot/MatchInfo/MatchType", "NT:/DriverStation/MatchType", "NT:/FMSInfo/MatchType", "NT:/Netcomm/Control/MatchInfo/MatchType", "DS:matchInfo/matchType"];
 const MATCH_NUMBER_KEYS = ["/DriverStation/MatchNumber", "NT:/AdvantageKit/DriverStation/MatchNumber", "DS:/Dscomm/Control/Robot/MatchInfo/MatchNumber", "NT:/DriverStation/MatchNumber", "NT:/FMSInfo/MatchNumber", "NT:/Netcomm/Control/MatchInfo/MatchNumber", "DS:matchInfo/matchNumber"];

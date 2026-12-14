@@ -48,6 +48,7 @@ import {
 } from "../ui";
 import { AtPlayhead, usePlayhead } from "./playhead";
 import { FindingTimeline, SignalChart } from "./SignalChart";
+import { OrionCameras } from "./OrionCameras";
 
 type Tab = "health" | "power" | "signals" | "field";
 const numeric = ["double", "float", "int64", "number"];
@@ -470,6 +471,7 @@ export function LogsPage({ notify, openRobot, season }: { notify: (m: string) =>
             </Button>
           )}
           <TeamCloud sync={sync} logs={lib.logs} query={query} open={(l) => void lib.open(l)} openRobot={openRobot} />
+          <OrionCameras robot={lib.robot} query={query} notify={notify} />
         </aside>
 
         <section className="mx-report">

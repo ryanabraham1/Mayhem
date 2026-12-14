@@ -1,6 +1,6 @@
 import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
 import { CAMERAS, cameraOf } from "./views/cameraModes.ts";
-import { Activity, Box, Gamepad2, Info, Map as MapIcon, Maximize2, Minimize2, MoreHorizontal, ScatterChart, Sigma, Table2, Terminal, Video, Wrench, X, Move3d, Navigation2 } from "lucide-react";
+import { Activity, Box, Camera, Gamepad2, Info, Map as MapIcon, Maximize2, Minimize2, MoreHorizontal, ScatterChart, Sigma, Table2, Terminal, Video, Wrench, X, Move3d, Navigation2 } from "lucide-react";
 import { activeDashboard, autoDashboard, PANE_KINDS, PANE_LABEL, type Dashboard, type Pane, type PaneKind, type Side, type Tile } from "./core/layout.ts";
 import { useStudio } from "./store";
 import { SIGNAL_MIME } from "./EntryBrowser";
@@ -26,6 +26,7 @@ import { SEASONS } from "../suite/core/seasons.ts";
 // The 3D field and video load only when a dashboard shows them, so the first paint (and the web build) stays small.
 const Field3D = lazy(() => import("./views/Field3D"));
 const VideoView = lazy(() => import("./views/VideoView").then((m) => ({ default: m.VideoView })));
+const CamerasView = lazy(() => import("./views/CamerasView").then((m) => ({ default: m.CamerasView })));
 
 export const PANE_ICON: Record<PaneKind, typeof Activity> = {
   graph: Activity,
@@ -39,6 +40,7 @@ export const PANE_ICON: Record<PaneKind, typeof Activity> = {
   joysticks: Gamepad2,
   metadata: Info,
   video: Video,
+  cameras: Camera,
   points: ScatterChart,
 };
 
@@ -72,6 +74,12 @@ function PaneBody({ pane }: { pane: Pane }) {
       return (
         <Suspense fallback={<div className="st-empty-hint">Loading video…</div>}>
           <VideoView pane={pane} />
+        </Suspense>
+      );
+    case "cameras":
+      return (
+        <Suspense fallback={<div className="st-empty-hint">Loading cameras…</div>}>
+          <CamerasView pane={pane} />
         </Suspense>
       );
     case "points":
@@ -129,7 +137,7 @@ function paneMenu(pane: Pane, maximize: () => void, maximized: boolean, rename: 
     }
   }
   items.push({ separator: true });
-  items.push(...PANE_KINDS.filter((k) => k !== pane.kind && k !== "metadata").map((k) => ({ label: `Show as ${PANE_LABEL[k].toLowerCase()}`, run: () => s.updatePane(pane.id, (p) => ({ ...p, kind: k })) })));
+  items.push(...PANE_KINDS.filter((k) => k !== pane.kind && k !== "metadata" && k !== "cameras").map((k) => ({ label: `Show as ${PANE_LABEL[k].toLowerCase()}`, run: () => s.updatePane(pane.id, (p) => ({ ...p, kind: k })) })));
   items.push({ separator: true }, { label: "Close pane", danger: true, run: () => s.removePane(pane.id) });
   return items;
 }

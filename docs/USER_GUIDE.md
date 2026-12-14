@@ -94,7 +94,7 @@ In **Logs**, import a `.wpilog` recording, then select it in the library. Origin
 
 Export the original or the analysis report from the recording header. **Studio** opens the recording in Mayhem's own log viewer (graphs, 2D and 3D field, swerve, tables and more); no outside viewer is needed.
 
-Imports support WPILOG 1.0 scalars, numeric/boolean/string arrays and structs, read from the schemas the log carries (AdvantageKit and custom structs included; common WPILib types keep their `/x`, `/y`, `/heading` names). Unknown types and missing diagnostic coverage are reported. Files open up to 512 MB. Above two million decoded samples, runs of repeated values collapse to their first and last sample, which changes nothing you can see; if that isn't enough, high-rate signals are thinned keeping each stretch's lowest and highest values. Battery voltage, total current and loop timing are never thinned, and Log coverage names the signals that were. Agent tools (CLI/MCP) read up to ten million samples before thinning. Uploads to the team website are gzipped (about a third of the size), so logs up to 512 MB fit its 250 MB storage limit. Findings depend on available signals and should be checked against their evidence; real match diagnostic accuracy remains unvalidated.
+Imports support WPILOG 1.0 scalars, numeric/boolean/string arrays and structs, read from the schemas the log carries (AdvantageKit and custom structs included; common WPILib types keep their `/x`, `/y`, `/heading` names). Unknown types and missing diagnostic coverage are reported. Files open up to 512 MB. Above two million decoded samples, runs of repeated values collapse to their first and last sample, which changes nothing you can see; if that isn't enough, high-rate signals are thinned keeping each stretch's lowest and highest values. Battery voltage, total current and loop timing are never thinned, and Log coverage names the signals that were. A log that still doesn't fit (states and flags alone over the limit) is read up to that point, with a warning saying how much of the match was analyzed, instead of failing. Agent tools (CLI/MCP) read up to ten million samples before thinning. Uploads to the team website are gzipped (about a third of the size), so logs up to 512 MB fit its 250 MB storage limit. Findings depend on available signals and should be checked against their evidence; real match diagnostic accuracy remains unvalidated.
 
 ## View logs in Studio
 
@@ -105,6 +105,11 @@ Studio is the log viewer. Open a file (WPILOG, `.dslog`/`.dsevents`, CSV, RLOG, 
 - **Timeline:** click or drag to seek, scroll to zoom, drag to pan, and zoom to the enabled period or a selection. `?` lists the keyboard shortcuts.
 - **Live:** under Robot, **Connect** to the robot (team number, `sim` or an address) and Studio streams NetworkTables; **Back to live** returns to the newest data after you scrub. Each live session is saved as it records, so it survives a closed app; the last three are under **Recent live sessions**.
 - **Video:** load a file, a YouTube link or the match video from The Blue Alliance, then sync it to the log.
+- **Cameras (desktop):** a log with Orion camera recordings on this computer opens with a **Cameras** view (Alt+O) playing every camera together, lined up by the robot clock. **Add camera** adds a recording the log doesn't name.
+
+## Download Orion camera recordings
+
+On **Logs → Cameras** (desktop), Mayhem asks the robot which Orion coprocessors are connected (they show up as NetworkTables clients `orion-<name>`), so every Orion is found without typing an address. Each one's recordings are listed under its name. Download one, use **Download all**, or turn on **Download new recordings automatically** to check every minute while Mayhem is open. Orion converts a recording to MP4 before it is sent. Add an Orion that isn't connected to the robot under **Other Orions**. Recordings are stored per Orion in the app's `cameras` folder; delete them from the **On this computer** list.
 
 ## Connect and collect recordings
 

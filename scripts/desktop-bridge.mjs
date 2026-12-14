@@ -54,6 +54,12 @@ const MATCH_VIDEO = join(dirname(fileURLToPath(import.meta.url)), "../app/tests/
  *   key it accepts (any non-empty one if empty); `responses`, its answers by path (events/<year>,
  *   event/<key>, match/<key>); `requests`: paths asked for, recorded.
  * - `windows`: Studio pop-out windows opened (label, url, title), recorded; the page opens each with window.open.
+ * - `orion`: Orion vision coprocessors (cameras.rs). An address answers with `byHost[address]` if set, else
+ *   `recordings` (Orion's `Recording[]`), except those in `offline`; a recording's files are read from
+ *   `dir/<recording id>/<file>`.
+ *   An MP4 conversion finishes at once: each camera's `mp4` becomes its video's name with .mp4 (that file must
+ *   be in `dir`); `exports`: recording ids converted, recorded; `unavailable`: why the Orion can't convert
+ *   (empty = it can). Downloads copy into `<dataDir>/cameras/<device>__<id>/` as the app does; `downloads`: `<device>/<id>`, recorded.
  */
 export function bridgeState(repo, dataDir = join(tmpdir(), `mayhem-bridge-${process.pid}`)) {
   return {
@@ -74,6 +80,7 @@ export function bridgeState(repo, dataDir = join(tmpdir(), `mayhem-bridge-${proc
     video: { file: "", downloads: [], fail: "", titles: {} },
     tba: { key: "", responses: {}, requests: [] },
     windows: [],
+    orion: { recordings: [], byHost: {}, dir: "", offline: [], exports: [], unavailable: "", downloads: [] },
     hoot: { licenseAccepted: false, builds: [{ version: "26.3.0", compliancy: 19 }, { version: "25.4.0", compliancy: 17 }, { version: "24.3.0", compliancy: 6 }], downloads: [], conversions: [] },
   };
 }
@@ -299,6 +306,19 @@ export function createBridge(state) {
   const hootWaiting = new Map();
   const video = state.video ?? bridgeState(repo).video;
   const tba = state.tba ?? bridgeState(repo).tba;
+  const orion = (state.orion ??= bridgeState(repo).orion);
+  const cameras = join(state.dataDir, "cameras");
+  const cameraJobs = new Map();
+  const safeName = (n) => typeof n === "string" && /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,199}$/.test(n);
+  const orionAt = (host) => {
+    const h = String(host ?? "").trim().replace(/^https?:\/\//i, "").split("/")[0];
+    if (!h || !/^[A-Za-z0-9.:_-]+$/.test(h)) throw new Error(`"${host}" is not an Orion address. Use its name or IP address, e.g. orion.local or 10.32.56.11.`);
+    if (orion.offline.includes(h)) throw new Error(`Can't reach Orion at ${h.includes(":") ? h : `${h}:5800`}. Is it on, and is this computer on the robot's network?`);
+    return h;
+  };
+  const listed = (host) => orion.byHost?.[host] ?? orion.recordings;
+  const deviceKey = (d) => String(d ?? "").trim().slice(0, 64).replace(/[^A-Za-z0-9._-]/g, "-").replace(/^\.+/, "") || "orion";
+  const exportState = () => ({ state: orion.exports.length ? "done" : "idle", recording: orion.exports.at(-1) ?? null, video: null, outputs: [], index: 0, count: 0, frame: 0, frames: 0, encoder: "libx264", error: null, available: !orion.unavailable, unavailableReason: orion.unavailable || null });
   const windows = (state.windows ??= []);
   const videoWaiting = new Map();
   let videoJobs = 0;
@@ -739,6 +759,91 @@ export function createBridge(state) {
       hootWaiting.delete(args.id);
       return wpilog.toString("base64");
     }
+    // Orion camera recordings (cameras.rs): fake Orions from `orion`, real files in <dataDir>/cameras.
+    if (cmd === "orion_recordings") {
+      return JSON.stringify(listed(orionAt(args.host)));
+    }
+    if (cmd === "orion_export_state") {
+      orionAt(args.host);
+      return JSON.stringify(exportState());
+    }
+    if (cmd === "orion_export") {
+      const rec = listed(orionAt(args.host)).find((r) => r.id === args.id);
+      if (!rec) throw new Error("no such recording");
+      if (orion.unavailable) throw new Error(orion.unavailable);
+      for (const f of rec.files) f.mp4 ??= f.video.replace(/\.mkv$/, ".mp4");
+      orion.exports.push(rec.id);
+      return JSON.stringify(exportState());
+    }
+    if (cmd === "camera_download") {
+      orionAt(args.host);
+      const rec = JSON.parse(String(args.recording ?? "null"));
+      if (!rec || !safeName(rec.id)) throw new Error("That is not an Orion recording id.");
+      const names = [];
+      for (const f of rec.files ?? []) {
+        if (!f.mp4) throw new Error(`Camera ${f.camera} has no MP4 yet; Orion has to convert it first.`);
+        names.push(f.mp4, ...[f.index, f.meta].filter(Boolean));
+      }
+      if (!names.every(safeName)) throw new Error("Orion named a file Mayhem won't write.");
+      const key = `${deviceKey(args.device)}__${rec.id}`;
+      const dest = join(cameras, key);
+      rmSync(dest, { recursive: true, force: true });
+      mkdirSync(dest, { recursive: true });
+      let bytes = 0;
+      for (const n of names) {
+        const from = join(orion.dir, rec.id, n);
+        if (!existsSync(from)) throw new Error(`Orion wouldn't send ${n}: no such file`);
+        copyFileSync(from, join(dest, n));
+        bytes += statSync(from).size;
+      }
+      writeFileSync(join(dest, "recording.json"), JSON.stringify({ ...rec, host: String(args.host).trim(), device: String(args.device ?? "").trim() || "orion", downloadedAt: Date.now() }, null, 2));
+      orion.downloads.push(`${args.device}/${rec.id}`);
+      const job = `cam${cameraJobs.size + 1}`;
+      cameraJobs.set(job, { state: "done", doneBytes: bytes, detail: null });
+      return job;
+    }
+    if (cmd === "camera_job") {
+      const job = cameraJobs.get(args.job);
+      if (!job) throw new Error("No such download.");
+      return job;
+    }
+    if (cmd === "camera_cancel") return null;
+    if (cmd === "camera_list") {
+      if (!existsSync(cameras)) return [];
+      return readdirSync(cameras)
+        .filter((d) => !d.endsWith(".part") && existsSync(join(cameras, d, "recording.json")))
+        .map((d) => ({ ...JSON.parse(readFileSync(join(cameras, d, "recording.json"), "utf8")), dir: join(cameras, d), key: d }));
+    }
+    if (cmd === "camera_frame_times") {
+      if (!safeName(args.key) || !safeName(args.index)) throw new Error("That is not a downloaded camera recording.");
+      const [head, ...rows] = readFileSync(join(cameras, args.key, args.index), "utf8").trim().split(/\r?\n/);
+      const cols = head.split(",").map((c) => c.trim());
+      const fi = cols.indexOf("frame_index"),
+        mi = cols.indexOf("capture_mono_us");
+      const out = [];
+      let first = null;
+      for (const row of rows) {
+        const c = row.split(",");
+        const i = Number(c[fi]),
+          mono = Number(c[mi]);
+        if (!Number.isInteger(i) || !Number.isFinite(mono)) continue;
+        first ??= mono;
+        while (out.length <= i) out.push(-1);
+        out[i] = mono - first;
+      }
+      return out;
+    }
+    if (cmd === "camera_delete") {
+      if (!safeName(args.key)) throw new Error("That is not a downloaded camera recording.");
+      rmSync(join(cameras, args.key), { recursive: true, force: true });
+      return null;
+    }
+    // What the page's mayhem-camera:// URLs load (installBridge routes them here): a file in the cameras folder.
+    if (cmd === "__camera_file") {
+      const [id, name] = decodeURIComponent(String(args.path ?? "")).split("/");
+      if (!safeName(id) || !safeName(name) || !existsSync(join(cameras, id, name))) return null;
+      return readFileSync(join(cameras, id, name));
+    }
     // Studio's video pane (video.rs): YouTube downloads finish at once with `video.file`; TBA answers from `tba`.
     if (cmd === "video_download") {
       const url = String(args.url ?? "");
@@ -856,6 +961,20 @@ function unzip(zip) {
  */
 export async function installBridge(page, handle, { agents = false, bundled, bundledRequests } = {}) {
   if (bundled !== true) await routeBundled(page, bundled, bundledRequests);
+  // Orion camera videos (convertFileSrc(…, "mayhem-camera") below): served from the bridge's cameras folder.
+  await page.route(/^http:\/\/mayhem-camera\.localhost\//, async (route) => {
+    const body = await handle("__camera_file", { path: new URL(route.request().url()).pathname.slice(1) });
+    if (!body) return route.fulfill({ status: 404 });
+    const webm = body[0] === 0x1a && body[1] === 0x45 && body[2] === 0xdf && body[3] === 0xa3;
+    const contentType = webm ? "video/webm" : "video/mp4";
+    // Byte ranges, as cameras.rs answers them: the player only seeks in a video it can ask parts of.
+    const range = /^bytes=(\d*)-(\d*)$/.exec(route.request().headers().range ?? "");
+    if (!range) return route.fulfill({ status: 200, contentType, headers: { "Accept-Ranges": "bytes" }, body });
+    const first = range[1] ? Number(range[1]) : Math.max(0, body.length - Number(range[2]));
+    const last = range[1] && range[2] ? Math.min(Number(range[2]), body.length - 1) : body.length - 1;
+    if (first >= body.length || last < first) return route.fulfill({ status: 416, headers: { "Content-Range": `bytes */${body.length}` } });
+    return route.fulfill({ status: 206, contentType, headers: { "Accept-Ranges": "bytes", "Content-Range": `bytes ${first}-${last}/${body.length}` }, body: body.subarray(first, last + 1) });
+  });
   // File bytes cross as base64 in slices: one Playwright message can't carry a 100 MB log.
   const SLICE = 8 * 1024 * 1024;
   const parked = new Map();
@@ -910,6 +1029,8 @@ export async function installBridge(page, handle, { agents = false, bundled, bun
           return bytes.buffer;
         },
         transformCallback: () => 1,
+        // As Tauri's on Windows: a custom scheme's files load from http://<scheme>.localhost/<path>.
+        convertFileSrc: (path, protocol = "asset") => `http://${protocol}.localhost/${encodeURIComponent(path)}`,
         metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
       };
       // listen()'s unlisten calls into the event plugin's own globals.

@@ -68,7 +68,10 @@ async function cacheDir(root) {
  */
 export async function commitFingerprint(commit, root = ROOT) {
   const full = await git(root, "rev-parse", "--verify", `${commit}^{commit}`);
-  const dir = await cacheDir(root);
+  return resolvedFingerprint(full, root, await cacheDir(root));
+}
+
+async function resolvedFingerprint(full, root, dir) {
   const cached = await readFile(join(dir, full), "utf8").catch(() => undefined);
   if (cached !== undefined) return cached.trim() || null;
   const work = await mkdtemp(join(tmpdir(), "mayhem-exporter-"));
@@ -111,20 +114,26 @@ export async function compareWithCommit(commit, root = ROOT, exporter) {
  * matches this working tree. Built into the desktop app, which has no git at run time.
  */
 export async function exporterTable(root = ROOT) {
-  const self = await selfFingerprint(root);
-  const tags = (await git(root, "tag", "--list", "v*")).split("\n").filter(Boolean);
+  // Resolve release tags together (including annotated tags). Starting three Git
+  // processes per tag used to dominate even a fully cached dev-server launch.
+  const [self, dir, refs] = await Promise.all([
+    selfFingerprint(root),
+    cacheDir(root),
+    git(root, "for-each-ref", "--format=%(refname)", "refs/tags/v*"),
+  ]);
+  const revisions = ["HEAD", ...refs.split("\n").filter(Boolean)].map((ref) => `${ref}^{commit}`);
   const commits = new Set();
-  for (const tag of tags) commits.add(await git(root, "rev-parse", `${tag}^{commit}`));
-  const compatible = [], known = [];
-  for (const commit of commits) {
-    known.push(commit);
-    if ((await commitFingerprint(commit, root)) === self) compatible.push(commit);
+  // Bound the command line on Windows, even in repositories with many long tag names.
+  for (let i = 0; i < revisions.length; i += 64) {
+    const batch = revisions.slice(i, i + 64);
+    const hashes = (await git(root, "rev-parse", ...batch)).split("\n");
+    if (hashes.length !== batch.length || hashes.some((hash) => !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(hash)))
+      throw new Error("Could not resolve release commits.");
+    for (const hash of hashes) commits.add(hash);
   }
-  // HEAD itself when the exporter in the working tree is what HEAD committed.
-  const head = await git(root, "rev-parse", "HEAD");
-  if (!known.includes(head)) {
-    known.push(head);
-    if ((await commitFingerprint(head, root)) === self) compatible.push(head);
+  const compatible = [], known = [...commits];
+  for (const commit of commits) {
+    if ((await resolvedFingerprint(commit, root, dir)) === self) compatible.push(commit);
   }
   return { fingerprint: self, compatible: compatible.sort(), known: known.sort() };
 }

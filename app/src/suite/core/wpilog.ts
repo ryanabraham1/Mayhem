@@ -7,7 +7,12 @@ import type { Channel, Recording, Sample } from "./analysis.ts";
  * high-rate numeric signals are thinned so the rest fits: plain numbers and numeric arrays keep the lowest
  * and highest value of each run of records (peaks and dips survive), structs keep one record per run so
  * their fields stay aligned. States, text and booleans are never thinned. Thinned channels carry
- * `sourceSamples` and the recording gets a warning naming them. */
+ * `sourceSamples` and the recording gets a warning naming them.
+ *
+ * The budget bounds memory (each kept sample is a JS object, about 80 bytes), not the file: a full match log
+ * of 500 signals at 50 Hz (several million samples) loads thinned. If a log still can't fit (states and flags
+ * alone over the budget), it is read up to the point where the hard cap is reached and the recording says how
+ * much of the match that covers, so the page still has an analysis. */
 export interface ParseOptions {
   /** Most samples kept in memory (about 80 bytes each). */
   maxSamples?: number;
@@ -296,9 +301,11 @@ export function parseWPILog(buffer: ArrayBuffer, name: string, options: ParseOpt
   // Pass 1: entries, schemas and how much each signal holds.
   const stats = new Map<string, Stats>(),
     schemas = new Map<string, string>();
+  let fileStart = Infinity,
+    fileEnd = 0;
   {
     const active = new Map<number, Stats>();
-    readRecords(bytes, view, (id, size, _time, offset, end) => {
+    readRecords(bytes, view, (id, size, time, offset, end) => {
       if (id === 0) {
         if (!size) return;
         const control = bytes[offset];
@@ -316,6 +323,8 @@ export function parseWPILog(buffer: ArrayBuffer, name: string, options: ParseOpt
       }
       const s = active.get(id);
       if (!s) return;
+      if (time < fileStart) fileStart = time;
+      if (time > fileEnd) fileEnd = time;
       s.records++;
       s.bytes += size;
       if (samePayload(bytes, s.last, offset, end)) s.run++;
@@ -372,11 +381,9 @@ export function parseWPILog(buffer: ArrayBuffer, name: string, options: ParseOpt
         costs.push({ key: k, cost: keptCost(s, Math.ceil(elements) * layout.leaves.length), mode: "stride", records: s.kept });
       }
     }
-    if (fixed > budget)
-      throw new Error(
-        `This recording has more than ${budget.toLocaleString("en-US")} state, text and flag samples, which are never thinned. No partial analysis was produced.`,
-      );
-    let left = budget - fixed;
+    // States, text and flags alone over the budget: thin everything else as far as it goes; the hard cap in pass 2
+    // then ends the read early and says how much of the match was covered.
+    let left = Math.max(budget - fixed, 0);
     costs.sort((a, b) => a.cost - b.cost);
     const thinned: { name: string; keeps: number }[] = [];
     costs.forEach((c, i) => {
@@ -414,12 +421,16 @@ export function parseWPILog(buffer: ArrayBuffer, name: string, options: ParseOpt
     buckets = new Map<Channel, { n: number; low: Sample; high: Sample }>();
   let minTime = Infinity,
     maxTime = 0,
-    sampleCount = 0;
+    sampleCount = 0,
+    /** Time of the record that hit the hard cap; nothing after it is read. */
+    stoppedAt: number | undefined;
+  const cap = Math.floor(budget * 1.25);
   const push = (target: Channel, sample: Sample) => {
-    if (++sampleCount > budget * 1.25)
-      throw new Error(
-        `This recording exceeds the ${budget.toLocaleString("en-US")} sample limit even after thinning. No partial analysis was produced.`,
-      );
+    if (sampleCount >= cap) {
+      stoppedAt ??= sample.time;
+      return;
+    }
+    sampleCount++;
     target.samples.push(sample);
   };
   const flush = (target: Channel) => {
@@ -585,6 +596,7 @@ export function parseWPILog(buffer: ArrayBuffer, name: string, options: ParseOpt
       } else if (control === 1) active.delete(view.getUint32(offset + 1, true));
       return;
     }
+    if (stoppedAt !== undefined) return;
     const state = active.get(id);
     if (!state) {
       warn("Some records referenced unknown entry IDs and were skipped.");
@@ -622,6 +634,20 @@ export function parseWPILog(buffer: ArrayBuffer, name: string, options: ParseOpt
       if (target.samples.length) target.sourceSamples = state.seen;
   }
   if (minTime === Infinity) minTime = 0;
+  if (stoppedAt !== undefined) {
+    // Records are written in time order, so everything up to the stop is complete. Drop anything a held-back
+    // repeat or thinning bucket added later so every channel ends at the same time.
+    maxTime = Math.min(maxTime, stoppedAt);
+    for (const c of channels) {
+      const keep = c.samples.filter((s) => s.time <= stoppedAt!);
+      if (keep.length !== c.samples.length) c.samples = keep;
+    }
+    const covered = Math.max(0, stoppedAt - fileStart),
+      span = Math.max(covered, fileEnd - fileStart);
+    warn(
+      `Partial analysis: this recording is too large to read whole (over ${budget.toLocaleString("en-US")} samples even after thinning), so only the first ${covered.toFixed(1)} s of ${span.toFixed(1)} s were analyzed.`,
+    );
+  }
   for (const c of channels) {
     c.samples.sort((a, b) => a.time - b.time);
     for (const s of c.samples) s.time -= minTime;

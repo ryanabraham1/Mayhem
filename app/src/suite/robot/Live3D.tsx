@@ -127,11 +127,12 @@ export function Live3D({
   const [isStandIn, setStandIn] = useState(false);
   /** The sim can't keep up even with the view at its lowest quality. */
   const [struggling, setStruggling] = useState(false);
-  const [inset, setInset] = useState<InsetView>(() => savedInset(repo).view);
+  const [initialInset] = useState(() => savedInset(repo));
+  const [inset, setInset] = useState<InsetView>(initialInset.view);
   const insetRef = useRef(inset);
   insetRef.current = inset;
   /** The close-up's camera: turned by hand (drag to orbit, right-drag or two fingers to pan, scroll or pinch to zoom), kept per robot code. */
-  const insetCamera = useRef<InsetCamera>(savedInset(repo));
+  const insetCamera = useRef<InsetCamera>(initialInset);
   const [turnsWithRobot, setTurnsWithRobot] = useState(insetCamera.current.frame === "robot");
   const surface = useRef<HTMLDivElement>(null);
   /** Tells the drawing loop the close-up's camera changed (set by it). */
@@ -191,6 +192,8 @@ export function Live3D({
     let quality = 0;
     let judged = performance.now();
     let lastDraw = 0;
+    let measureDraw = false;
+    let resumeAt = 0;
     renderer.setPixelRatio(steps[0][0]);
     renderer.setScissorTest(true);
     renderer.toneMapping = THREE.NeutralToneMapping;
@@ -301,6 +304,14 @@ export function Live3D({
       // Every 2 s: a sim falling behind real time takes a step down in quality; one that has kept
       // up for 20 s takes a step back up.
       const t = performance.now();
+      // With software WebGL even one field render can stall the UI for several
+      // probe ticks. Give the probe a turn before drawing again, even when the
+      // frame-rate cap expired during the stall itself.
+      if (measureDraw) {
+        measureDraw = false;
+        const delay = t - lastDraw;
+        if (delay > 100) resumeAt = t + Math.min(250, delay);
+      }
       const slow = speedRef.current < 0.9;
       if (t - judged > (slow ? 2000 : 20000)) {
         judged = t;
@@ -308,14 +319,16 @@ export function Live3D({
         setStruggling(slow && quality === steps.length - 1);
         if (next !== quality) {
           quality = next;
-          renderer.setPixelRatio(steps[quality][0]);
           dirty = true;
         }
       }
-      if (t - lastDraw < steps[quality][1]) return;
+      if (t < resumeAt || t - lastDraw < steps[quality][1]) return;
       const w = el.clientWidth,
         h = el.clientHeight;
       if (!w || !h) return;
+      // Resizing clears WebGL's drawing buffer. Do it only on a frame we will paint,
+      // never before returning early to give the simulator time to catch up.
+      if (renderer.getPixelRatio() !== steps[quality][0]) renderer.setPixelRatio(steps[quality][0]);
       if (renderer.domElement.width !== Math.floor(w * renderer.getPixelRatio()) || renderer.domElement.height !== Math.floor(h * renderer.getPixelRatio())) {
         renderer.setSize(w, h, false);
         dirty = true;
@@ -324,12 +337,13 @@ export function Live3D({
       // model is large, and drawing it every frame would take the time the sim needs.
       controls.update();
       const s = live.current;
-      const p2 = poseRef.current;
+      const p2 = s.robot ? undefined : poseRef.current;
       const frameBox = frame.current?.getBoundingClientRect();
-      const inputs = [s, p2, robot, insetRef.current, insetVersion, frameBox?.width, frameBox?.height, frameBox?.left, frameBox?.top];
+      const inputs = [s, p2?.x, p2?.y, p2?.heading, robot, insetRef.current, insetVersion, frameBox?.width, frameBox?.height, frameBox?.left, frameBox?.top];
       if (!dirty && inputs.every((v, i) => v === drawn[i])) return;
       dirty = false;
       lastDraw = t;
+      measureDraw = true;
       drawn = inputs;
       if (robot) {
         if (s.robot) {
@@ -353,6 +367,7 @@ export function Live3D({
         followed = now;
       }
       pieces?.draw(s, offset);
+      pieces?.setFuelDetail(quality > 0);
       // The field.
       grid.visible = false;
       world.background = arena;
@@ -387,7 +402,11 @@ export function Live3D({
       close.updateProjectionMatrix();
       renderer.setViewport(x, y, bw, bh);
       renderer.setScissor(x, y, bw, bh);
+      // The field pass just updated the entire scene. Only the inset grid moved.
+      grid.updateMatrixWorld();
+      world.matrixWorldAutoUpdate = false;
       renderer.render(world, close);
+      world.matrixWorldAutoUpdate = true;
       if (fieldRoot) fieldRoot.visible = true;
       if (pieces) pieces.group.visible = true;
       world.fog = fog;

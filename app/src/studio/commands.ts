@@ -11,6 +11,7 @@ import { doglogCommands } from "./doglogCommands";
 import type { HootConverter } from "./hoot";
 import type { WindowOpener } from "./popout";
 import type { VideoHost } from "./video/videoHost";
+import type { CameraHost } from "./video/cameraHost";
 
 /** Where Studio is hosted can add ways to open logs (the app's library, files on disk). */
 export interface StudioHost {
@@ -33,6 +34,8 @@ export interface StudioHost {
   openWindow?: WindowOpener;
   /** Downloads YouTube and The Blue Alliance match videos (the desktop app runs yt-dlp); without it only local files load. */
   video?: VideoHost;
+  /** Camera recordings downloaded from Orion (the desktop app keeps them on disk); without it the Cameras view is empty. */
+  cameras?: CameraHost;
 }
 
 const need = (): LogData => {
@@ -230,7 +233,7 @@ export function studioCommands(host: StudioHost): Command[] {
     },
     {
       name: "studio.configure_pane",
-      description: "Changes a pane: title, kind, or options (field: season 2025|2026, robotSize (30|27|24 inches, project, or meters), trail s, camera orbit|follow|ds|fixed, station auto|0-5 (blue 1-3, red 1-3), fixedCamera index, fov degrees, view x,y,z,tx,ty,tz (saved field camera position and target, m), robot model name; swerve: maxSpeed m/s, sizeX/sizeY m (frame), orientation 0|90|180|270 (where the robot front points, degrees counterclockwise from right; 90 = up); points: width/height (camera resolution px, 0 = fit to the points), orientation xr,yd|xr,yu|xu,yl, origin ul|ur|ll|lr|c (per-signal settings: studio.signal_options); joysticks: joystick 0-5; video: offset s, locked).",
+      description: "Changes a pane: title, kind, or options (field: season 2025|2026, robotSize (30|27|24 inches, project, or meters), trail s, camera orbit|follow|ds|fixed, station auto|0-5 (blue 1-3, red 1-3), fixedCamera index, fov degrees, view x,y,z,tx,ty,tz (saved field camera position and target, m), robot model name; swerve: maxSpeed m/s, sizeX/sizeY m (frame), orientation 0|90|180|270 (where the robot front points, degrees counterclockwise from right; 90 = up); points: width/height (camera resolution px, 0 = fit to the points), orientation xr,yd|xr,yu|xu,yl, origin ul|ur|ll|lr|c (per-signal settings: studio.signal_options); joysticks: joystick 0-5; video: offset s, locked; cameras: cameras, Orion camera recordings added by hand as <recording key>/<camera> keys separated by commas).",
       params: { pane: { type: "string", description: "Pane id", required: true }, title: { type: "string", description: "New title" }, kind: { type: "string", description: "New view type", enum: PANE_KINDS }, options: { type: "object", description: "Options to merge" } },
       run: (a) =>
         st().updatePane(String(a.pane), (p) => ({
