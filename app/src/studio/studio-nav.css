@@ -96,3 +96,19 @@
 .st-app.st-app.st-app .st-video .st-opts input[type="number"] { width: 72px; }
 .st-opts input[type="number"] { appearance: textfield; -moz-appearance: textfield; }
 .st-opts input[type="number"]::-webkit-inner-spin-button, .st-opts input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+/* Orion cameras live (CamerasView): Orion's preview video, or the simulator's camera drawn from the 3D field with the tags it saw. */
+.st-camera img { width: 100%; height: 100%; object-fit: contain; }
+.st-camera-stats { margin-left: 0; }
+.st-camera-render { position: absolute; inset: 0; }
+.st-camera-render > .st-graph { position: absolute; inset: 0; }
+.st-three-embedded .st-graph-plot { position: absolute; inset: 0; }
+.st-camera-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.st-camera-overlay polygon { fill: rgb(34 197 94 / 0.14); stroke: #f59e0b; stroke-width: 2; }
+.st-camera-overlay .is-used polygon { stroke: #22c55e; }
+.st-camera-overlay text { fill: #fff; font-family: var(--mx-mono); font-weight: 600; paint-order: stroke; stroke: rgb(0 0 0 / 0.7); stroke-width: 3px; }
+.st-camera-sim:not(.sees-tags) { outline: 2px solid rgb(245 158 11 / 0.55); outline-offset: -2px; }
+.st-camera-sim.sees-tags { outline: 2px solid rgb(34 197 94 / 0.6); outline-offset: -2px; }
+.st-camera-render .st-three-embedded, .st-camera-render .st-three { background: #000; }
+.st-camera figcaption span:first-child { flex-shrink: 0; max-width: 45%; }
+.st-camera figcaption .st-camera-stats { min-width: 0; flex-shrink: 1; }
+.st-camera-sim figcaption, .st-camera-sim .st-camera-note { z-index: 2; }

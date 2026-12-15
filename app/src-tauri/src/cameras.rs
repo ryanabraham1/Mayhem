@@ -104,6 +104,14 @@ pub async fn orion_recordings(host: String) -> Result<String, String> {
     blocking(move || get_text(&base, "recordings")).await
 }
 
+/// An Orion's cameras (`GET /cameras`), as Orion's JSON (`Camera[]`, each with its `id` and `config.nickname`):
+/// the live Cameras view plays each one's `stream.mjpg`.
+#[tauri::command]
+pub async fn orion_cameras(host: String) -> Result<String, String> {
+    let base = api_base(&host)?;
+    blocking(move || get_text(&base, "cameras")).await
+}
+
 /// Asks an Orion to convert a recording's videos to MP4 (`POST /recordings/{id}/export`); returns its
 /// `ExportState` JSON. Orion converts one recording at a time, and not while it is recording.
 #[tauri::command]
