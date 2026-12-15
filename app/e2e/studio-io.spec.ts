@@ -198,7 +198,8 @@ test("live: low bandwidth receives only fields in use, and tuning sends values t
     await page.keyboard.press("Control+k");
     await page.getByRole("dialog", { name: "Command palette" }).getByLabel("Command").fill("Copy tuned values");
     await page.keyboard.press("Enter");
-    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('/Tuning/Kp = 0.9\n/Tuning/Enabled = false\n/Tuning/Mode = "Manual"');
+    // The Windows clipboard hands text back with CRLF line endings.
+    await expect.poll(() => page.evaluate(async () => (await navigator.clipboard.readText()).replace(/\r\n/g, "\n"))).toBe('/Tuning/Kp = 0.9\n/Tuning/Enabled = false\n/Tuning/Mode = "Manual"');
 
     // Clearing a field stops sending it.
     await kp.fill("");

@@ -47,12 +47,8 @@ fn platform() -> (&'static str, &'static str) {
 fn exe_path(src: &Path) -> PathBuf {
     let (_, dir) = platform();
     let release = src.join("build/install/frcUserProgramTest").join(dir).join("release");
-    // On Windows the install folder holds a .bat launcher and, in lib/, the program beside its DLLs.
-    if cfg!(target_os = "windows") {
-        release.join("lib").join("frcUserProgramTest.exe")
-    } else {
-        release.join("frcUserProgramTest")
-    }
+    // On Windows the install folder holds a .bat launcher; the program itself is beside its DLLs in lib.
+    if cfg!(target_os = "windows") { release.join("lib").join("frcUserProgramTest.exe") } else { release.join("frcUserProgramTest") }
 }
 
 /// Copies `paths` (relative to `from`) into `to`, rewriting only files whose content changed so
@@ -224,7 +220,8 @@ fn gradle_build(src: &Path, sha: &str) -> Result<String, String> {
     }
     let mut log = String::new();
     for offline in [true, false] {
-        let mut cmd = Command::new(gradlew);
+        // By its full path on Windows: a relative program is looked up from this process's folder, not `src`.
+        let mut cmd = if cfg!(target_os = "windows") { Command::new(src.join(gradlew)) } else { Command::new(gradlew) };
         cmd.current_dir(src).arg(&task).arg("-q").env("MAYHEM_BUILD_SHA", sha).env("MAYHEM_BUILD_BRANCH", "sim proof");
         if offline {
             cmd.arg("--offline");
@@ -685,6 +682,18 @@ pub fn stop_all_sessions() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exe_path_is_where_gradle_installs_the_test_program() {
+        let path = exe_path(Path::new("src"));
+        let (_, dir) = platform();
+        let release = Path::new("src/build/install/frcUserProgramTest").join(dir).join("release");
+        if cfg!(target_os = "windows") {
+            assert_eq!(path, release.join("lib").join("frcUserProgramTest.exe"));
+        } else {
+            assert_eq!(path, release.join("frcUserProgramTest"));
+        }
+    }
 
     #[test]
     fn mac_available_counts_free_inactive_and_speculative_pages() {

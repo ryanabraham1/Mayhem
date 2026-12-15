@@ -188,6 +188,8 @@ export interface StoredLog {
   cloudUrl?: string;
   uploadError?: string;
   archived?: boolean;
+  /** The team-cloud folder its team copy is in, when known (Studio's library groups by it). */
+  teamFolder?: string;
   /** Cached analysis headline so lists don't need to re-read the file. */
   summary?: LogSummary;
 }

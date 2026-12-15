@@ -435,6 +435,37 @@ test("2025 REEFSCAPE: Pivotvator's live sim draws every coral and algae where it
   // AdvantageScope keeps 2025's AndyMark field too, listed before the welded one: the view must still draw WPILib's welded field.
   await openLive(page, repo, frames, "Competition", "Field3d_2025FRCFieldAndyMarkV3");
 
+  // The sim ticks every few milliseconds; while nothing on the field moves, the large field is not drawn again
+  // (on a machine without a GPU each draw takes seconds, and the page would do nothing else).
+  await showFrame(page, frames, 0);
+  const sent = () => page.evaluate(() => ((window as any).__visualSent ?? []).length as number);
+  // openLive paused the sim (holdQuality); it runs only for these few seconds. The view may step down a
+  // little meanwhile: the first steps lower the frame rate, not the pixels.
+  const paused = await sent();
+  await page.getByRole("button", { name: "Resume" }).click();
+  await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
+  // Resuming draws once more, and after a slow draw the view lets the sim tick before drawing again
+  // (software WebGL takes seconds over a draw on CI): time the still field once the sim is ticking and
+  // the view has gone quiet. A view that drew on every tick would never go quiet.
+  await expect.poll(sent, { timeout: 60_000 }).toBeGreaterThan(paused + 2);
+  let seen = -1;
+  const quiet = async () => {
+    const drawn = (await report(page)).frames;
+    const still = drawn === seen;
+    seen = drawn;
+    return still;
+  };
+  await expect.poll(quiet, { message: "the view stops drawing while nothing moves", intervals: [500], timeout: 60_000 }).toBe(true);
+  const [before, ticked] = [await report(page), await sent()];
+  await page.waitForTimeout(1500);
+  expect(await sent(), "the sim kept ticking").toBeGreaterThanOrEqual(ticked + 5);
+  // One more draw at most (the camera settling), besides one for each quality step the view took (a slow
+  // sim steps it down); before, it drew again on every tick.
+  const after = await report(page);
+  const stepped = after.quality!.changes - before.quality!.changes;
+  expect(after.frames - before.frames - stepped, "redraws while nothing moves").toBeLessThanOrEqual(1);
+  await holdQuality(page);
+
   // Every frame of the run: pieces, robot parts, nothing off the field (and the view keeps up).
   for (let i = 0; i < frames.length; i += 8) checkFrame(await showFrame(page, frames, i), frames[i], field, { coral: true, algae: true });
 
@@ -559,7 +590,9 @@ test("the robot close-up orbits, pans and zooms by hand, resets on double-click,
   const frames = fixture("offseason-2026.json");
   const repo = projectRepo({ name: "2026 REBUILT", width: 16.541, height: 8.0692 }, { x: frames[0].RobotPose[0], y: frames[0].RobotPose[1] });
   await openLive(page, repo, frames, "Competition");
-  await showFrame(page, frames, 0);
+  const start = await showFrame(page, frames, 0);
+  // No robot model in this robot code: the stand-in, on its wheels on the carpet (its lowest point at the pose's z), not floating.
+  expect(start.robot!.box.min[2] - frames[0].RobotPose[2], "the stand-in robot stands on the carpet").toBeCloseTo(0, 2);
   const cameras = () => page.evaluate(() => (document.querySelector(".mx-live-3d canvas") as any).mayhem3d.cameras()) as Promise<{ main: V3; inset: V3 }>;
   const before = await cameras();
   const robot = frames[0].RobotPose.slice(0, 3) as V3;

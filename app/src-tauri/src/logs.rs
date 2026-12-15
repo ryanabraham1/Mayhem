@@ -430,6 +430,19 @@ pub(crate) fn team_client(timeout: u64) -> Result<reqwest::blocking::Client, Str
 struct LibraryDevice {
     name: String,
 }
+/// Longest folder name the team website stores (robot_logs.folder).
+const MAX_FOLDER: usize = 80;
+/** A folder name from the website, or None if it isn't one the website would store. */
+fn safe_folder(folder: Option<String>) -> Option<String> {
+    folder.filter(|f| {
+        !f.is_empty()
+            && f.chars().count() <= MAX_FOLDER
+            && !f.chars().any(char::is_control)
+            && !f.starts_with('/')
+            && !f.ends_with('/')
+            && !f.contains("//")
+    })
+}
 #[derive(Deserialize)]
 struct LibraryRow {
     sha256: String,
@@ -438,6 +451,9 @@ struct LibraryRow {
     created_at: String,
     #[serde(default)]
     device: Option<LibraryDevice>,
+    /// The folder it is filed in (sites with folders), e.g. "Week 2/Quals".
+    #[serde(default)]
+    folder: Option<String>,
     /// SHA-256 of the full recording this light copy was made from (sites with compaction).
     #[serde(default)]
     source_sha256: Option<String>,
@@ -446,10 +462,19 @@ struct LibraryRow {
     #[serde(default)]
     stored_size: Option<u64>,
 }
+#[derive(Deserialize, Serialize, Debug, PartialEq)]
+pub struct LibraryFolder {
+    name: String,
+    /// Recordings directly in it.
+    count: u64,
+}
 #[derive(Deserialize)]
 struct LibraryPage {
     logs: Vec<LibraryRow>,
     next: Option<String>,
+    /// Every folder in use (sites with folders).
+    #[serde(default)]
+    folders: Vec<LibraryFolder>,
 }
 #[derive(Serialize, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -464,11 +489,14 @@ pub struct TeamLog {
     /// The full recording's size, and what the website stores.
     source_size: Option<u64>,
     stored_size: Option<u64>,
+    /// The folder it is filed in, or None when unfiled.
+    folder: Option<String>,
 }
 #[derive(Serialize, Debug)]
 pub struct TeamLogPage {
     logs: Vec<TeamLog>,
     next: Option<String>,
+    folders: Vec<LibraryFolder>,
 }
 /** Keep only well-formed rows; the website is trusted for access, not for filenames or sizes. */
 fn team_page(page: LibraryPage) -> TeamLogPage {
@@ -486,9 +514,15 @@ fn team_page(page: LibraryPage) -> TeamLogPage {
                 source: row.source_sha256.filter(|h| valid_hash(h)),
                 source_size: row.source_size,
                 stored_size: row.stored_size,
+                folder: safe_folder(row.folder),
             })
             .collect(),
         next: page.next,
+        folders: page
+            .folders
+            .into_iter()
+            .filter(|f| safe_folder(Some(f.name.clone())).is_some())
+            .collect(),
     }
 }
 type DashboardBody = serde_json::Map<String, serde_json::Value>;
@@ -532,12 +566,17 @@ pub async fn list_team_logs(
     site: String,
     token: Option<String>,
     before: Option<String>,
+    folder: Option<String>,
 ) -> Result<TeamLogPage, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let token = crate::team_auth::bearer(&app, &site, token)?;
         let mut endpoint = team_site(&site)?.join("/api/robot-logs").map_err(|e| e.to_string())?;
         if let Some(before) = before.filter(|b| !b.is_empty()) {
             endpoint.query_pairs_mut().append_pair("before", &before);
+        }
+        // One folder's recordings (not its subfolders'), for a folder whose older ones aren't loaded.
+        if let Some(folder) = folder.filter(|f| !f.is_empty()) {
+            endpoint.query_pairs_mut().append_pair("folder", &folder);
         }
         let response = team_client(30)?
             .get(endpoint)
@@ -549,6 +588,62 @@ pub async fn list_team_logs(
         }
         let page: LibraryPage = response.json().map_err(|_| "Invalid response from team website")?;
         Ok(team_page(page))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+/** A folder change on the website: `path` is /api/robot-logs (move recordings) or /api/robot-logs/folders (rename). */
+fn folder_request(site: reqwest::Url, token: &str, path: &str, body: serde_json::Value) -> Result<serde_json::Value, String> {
+    let endpoint = site.join(path).map_err(|e| e.to_string())?;
+    let response = team_client(30)?
+        .patch(endpoint)
+        .bearer_auth(token)
+        .json(&body)
+        .send()
+        .map_err(|_| "Could not reach the team website")?;
+    let status = response.status();
+    if status.is_success() {
+        return response.json().map_err(|_| "Invalid response from team website".into());
+    }
+    let message = response.json::<SiteError>().ok().and_then(|e| e.error);
+    Err(match (status.as_u16(), message) {
+        (401 | 403, _) => read_denied(status),
+        (404 | 405, None) => "The team website doesn't have folders yet. Ask an admin to update it.".into(),
+        (_, Some(message)) => message,
+        (code, None) => format!("The team website refused the change ({code})."),
+    })
+}
+/** Files team recordings into `folder`, or out of their folder with None. At most 100 at a time. */
+#[tauri::command]
+pub async fn move_team_logs(
+    app: tauri::AppHandle,
+    site: String,
+    token: Option<String>,
+    ids: Vec<String>,
+    folder: Option<String>,
+) -> Result<serde_json::Value, String> {
+    if ids.is_empty() || ids.len() > 100 || !ids.iter().all(|id| valid_hash(id)) {
+        return Err("Expected 1 to 100 recording IDs".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let token = crate::team_auth::bearer(&app, &site, token)?;
+        folder_request(team_site(&site)?, &token, "/api/robot-logs", serde_json::json!({ "ids": ids, "folder": folder }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+/** Renames a team folder (and the folders inside it); `to: None` deletes it, leaving its recordings unfiled. */
+#[tauri::command]
+pub async fn rename_team_log_folder(
+    app: tauri::AppHandle,
+    site: String,
+    token: Option<String>,
+    from: String,
+    to: Option<String>,
+) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let token = crate::team_auth::bearer(&app, &site, token)?;
+        folder_request(team_site(&site)?, &token, "/api/robot-logs/folders", serde_json::json!({ "from": from, "to": to }))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -757,6 +852,7 @@ pub async fn upload_team_log(
     expected_hash: String,
     detail: Option<String>,
     max_bytes: Option<u64>,
+    folder: Option<String>,
 ) -> Result<Uploaded, String> {
     tauri::async_runtime::spawn_blocking(move || {
         use sha2::{Digest, Sha256};
@@ -796,6 +892,8 @@ pub async fn upload_team_log(
                 "encoding": "gzip",
                 "sourceSha256": expected_hash,
                 "sourceSize": size,
+                // A new recording goes into this folder (Robot › Team upload › Upload folder).
+                "folder": folder.filter(|f| !f.trim().is_empty()),
             }))
             .send()
             .map_err(|_| "Could not reach the team website")?;
@@ -935,6 +1033,63 @@ mod tests {
         assert_eq!(logs[1].size, 2);
         assert!(local_listing(&root.join("missing")).is_err());
         let _ = fs::remove_dir_all(&root);
+    }
+    #[test]
+    fn team_library_folders_are_kept_only_when_the_website_could_store_them() {
+        let page: LibraryPage = serde_json::from_value(serde_json::json!({
+            "logs": [
+                {"sha256": "a".repeat(64), "name": "Q1.wpilog", "size": 10, "created_at": "2026-12-14T00:00:00Z", "folder": "Week 2/Quals"},
+                {"sha256": "b".repeat(64), "name": "Q2.wpilog", "size": 10, "created_at": "2026-12-14T00:00:00Z", "folder": "/etc"},
+                {"sha256": "c".repeat(64), "name": "Q3.wpilog", "size": 10, "created_at": "2026-12-14T00:00:00Z", "folder": "x".repeat(81)},
+                {"sha256": "d".repeat(64), "name": "Q4.wpilog", "size": 10, "created_at": "2026-12-14T00:00:00Z"}
+            ],
+            "next": null,
+            "folders": [{"name": "Week 2/Quals", "count": 3}, {"name": "a//b", "count": 1}]
+        }))
+        .unwrap();
+        let page = team_page(page);
+        let folders: Vec<_> = page.logs.iter().map(|l| l.folder.as_deref()).collect();
+        assert_eq!(folders, [Some("Week 2/Quals"), None, None, None]);
+        assert_eq!(page.folders, [LibraryFolder { name: "Week 2/Quals".into(), count: 3 }]);
+        // A website from before folders sends neither.
+        let old: LibraryPage = serde_json::from_value(serde_json::json!({"logs": [], "next": null})).unwrap();
+        assert!(team_page(old).folders.is_empty());
+    }
+    #[test]
+    fn folder_changes_are_patch_requests_that_report_the_websites_reason() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::net::TcpListener;
+        for (path, body, status, reply, expected) in [
+            ("/api/robot-logs", serde_json::json!({"ids": ["a".repeat(64)], "folder": "Week 2"}), "200 OK", r#"{"moved":1,"folder":"Week 2"}"#, Ok(())),
+            ("/api/robot-logs/folders", serde_json::json!({"from": "Week 2", "to": null}), "200 OK", r#"{"moved":4}"#, Ok(())),
+            ("/api/robot-logs/folders", serde_json::json!({"from": "A", "to": "B"}), "400 Bad Request", r#"{"error":"A folder inside \"A\" would be longer than 80 characters."}"#, Err("A folder inside \"A\" would be longer than 80 characters.")),
+            ("/api/robot-logs", serde_json::json!({"ids": [], "folder": null}), "405 Method Not Allowed", "", Err("The team website doesn't have folders yet. Ask an admin to update it.")),
+            ("/api/robot-logs", serde_json::json!({"ids": [], "folder": null}), "401 Unauthorized", r#"{"error":"no"}"#, Err("The team website refused this computer's sign-in. It may have been revoked: sign out and choose Sign in with 3256 Tools again.")),
+        ] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let site = format!("http://{}/", listener.local_addr().unwrap());
+            let sent = body.to_string();
+            let server = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(&stream);
+                let mut headers = String::new();
+                while !headers.ends_with("\r\n\r\n") {
+                    assert_ne!(reader.read_line(&mut headers).unwrap(), 0);
+                }
+                assert!(headers.starts_with(&format!("PATCH {path} HTTP/1.1\r\n")), "{headers}");
+                assert!(headers.to_lowercase().contains("authorization: bearer test-token\r\n"));
+                let mut data = vec![0; sent.len()];
+                reader.read_exact(&mut data).unwrap();
+                assert_eq!(String::from_utf8(data).unwrap(), sent);
+                write!(stream, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{reply}", reply.len()).unwrap();
+            });
+            let result = folder_request(site.parse().unwrap(), "test-token", path, body);
+            server.join().unwrap();
+            match expected {
+                Ok(()) => assert_eq!(result.unwrap(), serde_json::from_str::<serde_json::Value>(reply).unwrap()),
+                Err(message) => assert_eq!(result.unwrap_err(), message),
+            }
+        }
     }
     #[test]
     fn team_library_rows_are_sanitized() {

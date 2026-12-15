@@ -5,6 +5,7 @@ import { exportInWorker, useStudio } from "./store";
 import { DEFAULT_EXPORT, exportFields, FORMAT_EXT, type ExportFormat, type ExportOptions, type SamplingMode } from "./core/export.ts";
 import { formatLogTime } from "./prefs";
 import { saveFile } from "./saveFile";
+import { ModalLayer } from "./ModalLayer";
 import { Seg } from "./Seg";
 import "./studio-io.css";
 
@@ -122,8 +123,8 @@ export function ExportDialog() {
     }
   };
   return (
-    <div className="st-modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && !busy && close()}>
-      <div className="st-modal" role="dialog" aria-modal="true" aria-label="Export data" ref={first}>
+    <ModalLayer className="st-modal-backdrop" label="Export data" close={() => !busy && close()}>
+      <div className="st-modal" ref={first}>
         <div className="st-modal-head">
           <h2>Export data</h2>
           <button className="st-icon-btn" aria-label="Close" onClick={close}>
@@ -233,6 +234,6 @@ export function ExportDialog() {
           </button>
         </div>
       </div>
-    </div>
+    </ModalLayer>
   );
 }

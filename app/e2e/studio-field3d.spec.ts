@@ -279,13 +279,26 @@ test("moves freely around the 3D field: W A S D fly, Q and E go down and up, and
   expect(belowDown[2]).toBeLessThan(aboveDown[2]);
 
   // I/J/K/L look around from where the camera is: the picture changes, the camera stays put.
+  // The view reports the camera a frame after it moves (a key-up applies one last step), rounded to the centimetre:
+  // wait for it to settle, then allow one reported step, far less than flying moves it (3 m/s).
+  const settled = async () => {
+    let last = "";
+    await expect
+      .poll(async () => {
+        const now = (await view.getAttribute("data-camera"))!;
+        return [now === last, (last = now)][0];
+      }, { intervals: [250], message: "the camera settles" })
+      .toBe(true);
+    return last.split(",").map(Number);
+  };
   for (const key of ["j", "i", "l", "k"]) {
-    const [before, from] = [await aim(), await at()];
+    const [before, from] = [await aim(), await settled()];
     await page.keyboard.down(key);
     await page.waitForTimeout(400);
     await page.keyboard.up(key);
     await expect.poll(aim, { message: `look key ${key}` }).not.toBe(before);
-    expect(await at()).toEqual(from);
+    const moved = (await settled()).map((v, i) => Math.abs(v - from[i]));
+    expect(Math.max(...moved), `look key ${key} moved the camera from ${from} by ${moved}`).toBeLessThanOrEqual(0.011);
   }
 
   // Scrolling in never stops at a point: it keeps carrying the camera forward.

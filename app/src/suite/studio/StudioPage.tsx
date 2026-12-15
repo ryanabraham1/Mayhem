@@ -40,7 +40,7 @@ export default function StudioPage() {
         updateRobot({ address: !shorthand ? address.trim() : at.port === 5810 ? at.host : `${at.host}:${at.port}` });
       },
       openLogs: showLogsPage,
-      library: () => logs.filter((l) => !l.archived).map((l) => ({ id: l.id, name: l.name, duration: l.summary?.duration, importedAt: new Date(l.added).toISOString() })),
+      library: () => logs.filter((l) => !l.archived).map((l) => ({ id: l.id, name: l.name, duration: l.summary?.duration, importedAt: new Date(l.added).toISOString(), folder: l.teamFolder })),
       openLibraryLog: async (id) => {
         const log = logs.find((l) => l.id === id);
         if (!log) throw new Error(`No log ${id} in the library.`);

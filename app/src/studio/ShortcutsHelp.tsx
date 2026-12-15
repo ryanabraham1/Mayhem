@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from "react";
 import { Keyboard, X } from "lucide-react";
 import { shortcutList, type ShortcutGroup, type ShortcutHost } from "./shortcuts";
+import { ModalLayer } from "./ModalLayer";
 import "./studio-nav.css";
 
 const ORDER: ShortcutGroup[] = ["Playback", "Timeline", "Dashboards", "Views", "Windows", "Video"];
@@ -23,8 +24,8 @@ export function ShortcutsHelp({ host, close }: { host: ShortcutHost; close: () =
     return () => window.removeEventListener("keydown", key, true);
   }, [close]);
   return (
-    <div className="st-palette-backdrop" onPointerDown={(e) => e.target === e.currentTarget && close()}>
-      <div className="st-keys" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts">
+    <ModalLayer className="st-palette-backdrop" label="Keyboard shortcuts" close={close}>
+      <div className="st-keys">
         <header>
           <Keyboard size={15} />
           <strong>Keyboard shortcuts</strong>
@@ -50,6 +51,6 @@ export function ShortcutsHelp({ host, close }: { host: ShortcutHost; close: () =
           ))}
         </div>
       </div>
-    </div>
+    </ModalLayer>
   );
 }

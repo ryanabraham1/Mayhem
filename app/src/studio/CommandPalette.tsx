@@ -4,6 +4,7 @@ import { paletteCommands, runCommand } from "../control/registry";
 import { PANE_KINDS, PANE_LABEL } from "./core/layout.ts";
 import { useStudio } from "./store";
 import { addSignalSmart } from "./actions";
+import { ModalLayer } from "./ModalLayer";
 
 interface Item {
   id: string;
@@ -56,8 +57,8 @@ export function CommandPalette({ open, close }: { open: boolean; close: () => vo
   };
   let group = "";
   return (
-    <div className="st-palette-backdrop" onPointerDown={(e) => e.target === e.currentTarget && close()}>
-      <div className="st-palette" role="dialog" aria-modal="true" aria-label="Command palette">
+    <ModalLayer className="st-palette-backdrop" label="Command palette" close={close}>
+      <div className="st-palette">
         <label className="st-palette-input">
           <Search size={15} />
           <input
@@ -97,6 +98,6 @@ export function CommandPalette({ open, close }: { open: boolean; close: () => vo
           {!items.length && <div className="st-empty-hint is-static">Nothing matches</div>}
         </div>
       </div>
-    </div>
+    </ModalLayer>
   );
 }

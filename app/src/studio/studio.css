@@ -102,6 +102,12 @@ kbd { font-family: var(--mx-mono); font-size: 10.5px; padding: 1px 5px; border-r
 .st-library.is-overlay { position: absolute; z-index: 60; inset: 0 auto 0 0; box-shadow: var(--mx-shadow-float); }
 .st-library-scrim { position: absolute; z-index: 59; inset: 0; background: color-mix(in srgb, var(--mx-ink) 8%, transparent); }
 .st-lib-list { list-style: none; margin: 0 -6px; padding: 0; display: flex; flex-direction: column; gap: 1px; }
+.st-lib-folder button { display: flex; align-items: center; gap: 6px; width: 100%; height: 26px; margin-top: 4px; padding: 0 6px; border: 0; border-radius: 7px; background: transparent; text-align: left; font-size: 12px; font-weight: 600; color: var(--mx-ink); }
+.st-lib-folder button:hover { background: var(--mx-surface-2); }
+.st-lib-folder button svg { flex: none; color: var(--mx-muted); }
+.st-lib-folder span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-lib-folder em { font-style: normal; font-family: var(--mx-mono); font-size: 11px; font-weight: 400; color: var(--mx-faint); }
+.sw-folder-more { margin: 2px 0 4px 24px; font-size: 12px; }
 .st-lib-item { display: flex; align-items: center; gap: 8px; width: 100%; height: 30px; padding: 0 6px; border: 0; border-radius: 7px; background: transparent; text-align: left; font-size: 12.5px; color: var(--mx-ink); }
 .st-lib-item span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .st-lib-item em { font-style: normal; font-family: var(--mx-mono); font-size: 11px; color: var(--mx-faint); flex: none; }
@@ -404,6 +410,9 @@ kbd { font-family: var(--mx-mono); font-size: 10.5px; padding: 1px 5px; border-r
 .st-menu-swatches { display: flex; gap: 6px; padding: 6px 8px; }
 .st-menu-swatches button { width: 18px; height: 18px; border-radius: 50%; border: 2px solid transparent; padding: 0; }
 .st-menu-swatches button.is-on { border-color: var(--mx-ink); }
+/* ModalLayer: a full-window modal <dialog> that holds an overlay panel; the layer itself is the dimmed backdrop. */
+:where(dialog.st-modal-layer) { position: fixed; inset: 0; width: auto; height: auto; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; overflow: hidden; color: var(--mx-ink); }
+dialog.st-modal-layer::backdrop { background: transparent; }
 .st-palette-backdrop { position: fixed; inset: 0; z-index: 900; background: rgba(10, 8, 20, 0.28); display: flex; justify-content: center; padding-top: 12vh; }
 .st-palette { width: min(620px, calc(100vw - 32px)); max-height: 64vh; display: flex; flex-direction: column; border-radius: 14px; background: var(--mx-surface); border: 1px solid var(--mx-line-strong); box-shadow: 0 24px 70px rgba(0, 0, 0, 0.3); overflow: hidden; }
 .st-palette-input { display: flex; align-items: center; gap: 10px; height: 50px; padding: 0 14px; border-bottom: 1px solid var(--mx-line); color: var(--mx-faint); }

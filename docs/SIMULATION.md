@@ -453,8 +453,12 @@ a triangle whose apex is always its lowest rim point, so it pivots on the base e
 high and slides when pushed low (then trips when it stops, as mu 0.8 > r / h_cm). Rolling
 resistance is a torque `rollingResistance * N * radius` about the axis. Prisms, bumper boxes
 (`bumperBottomM` up to `robotBoxTopM` or `RobotHeight()`) and polygon colliders are convex hulls
-tested on their face normals, which can stop a piece up to `r (sqrt 2 - 1)` (2.4 cm for coral)
-early near a hull's edge. The contact face is the one the piece is least deep behind, measured on
+tested on their face normals, then on each edge crossed with the piece's axis and the direction
+from the axis to each vertex, so a piece beside an edge parallel to its axis is exactly clear of it
+(between an edge and a rim, a piece can still be stopped up to `r (sqrt 2 - 1)`, 2.4 cm for coral,
+early). (Before 0.17.1 only the face normals were tested: a standing coral that came up against an
+end effector between its two wheel stacks, clear of both, was pushed at its base by a stack's front
+face extended past its edge, so it was carried along upright instead of tipping over.) The contact face is the one the piece is least deep behind, measured on
 the part of the piece inside the hull, so a shape smaller than the piece (a bar or the sloped face
 of an end effector against a standing coral) pushes with the face that touches it: the coral tips
 over its base edge when pushed above `r / mu` (7 cm) and slides when pushed lower. (Before 0.14.0
