@@ -439,11 +439,16 @@ test("2025 REEFSCAPE: Pivotvator's live sim draws every coral and algae where it
   // (on a machine without a GPU each draw takes seconds, and the page would do nothing else).
   await showFrame(page, frames, 0);
   const sent = () => page.evaluate(() => ((window as any).__visualSent ?? []).length as number);
+  // openLive paused the sim (holdQuality); it runs only for this check. In 1.5 s the view takes at most one quality
+  // step down, and the first steps lower the frame rate, not the pixels.
+  await page.getByRole("button", { name: "Resume" }).click();
+  await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
   const [drawn, ticked] = [(await report(page)).frames, await sent()];
   await page.waitForTimeout(1500);
   expect(await sent(), "the sim kept ticking").toBeGreaterThanOrEqual(ticked + 5);
   // One more draw at most (the camera settling); before, it drew again on every tick.
   expect((await report(page)).frames - drawn, "redraws while nothing moves").toBeLessThanOrEqual(1);
+  await holdQuality(page);
 
   // Every frame of the run: pieces, robot parts, nothing off the field (and the view keeps up).
   for (let i = 0; i < frames.length; i += 8) checkFrame(await showFrame(page, frames, i), frames[i], field, { coral: true, algae: true });

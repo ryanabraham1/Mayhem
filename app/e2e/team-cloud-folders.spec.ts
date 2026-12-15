@@ -77,7 +77,7 @@ test("organizes the team cloud into folders: move, drag, rename, delete, and a r
   await rename.getByRole("combobox", { name: "New folder name" }).fill("Champs");
   await rename.getByRole("button", { name: "Rename", exact: true }).click();
   await expect(header("Champs/Quals")).toBeVisible();
-  expect(folderOf(bridge, "Q1.wpilog")).toBe("Champs/Quals");
+  await expect.poll(() => folderOf(bridge, "Q1.wpilog")).toBe("Champs/Quals");
 
   // The website refuses: the move is undone, with its reason.
   bridge.teamFolderError = "Database offline";
@@ -93,7 +93,7 @@ test("organizes the team cloud into folders: move, drag, rename, delete, and a r
   await page.getByRole("menuitem", { name: "Delete folder…" }).click();
   await page.getByRole("dialog", { name: "Delete the folder Practice day?" }).getByRole("button", { name: "Delete folder" }).click();
   await expect(header("Practice day")).toHaveCount(0);
-  expect(folderOf(bridge, "P1.wpilog")).toBeNull();
+  await expect.poll(() => folderOf(bridge, "P1.wpilog")).toBeNull();
   expect(bridge.team).toHaveLength(4);
   await page.screenshot({ path: info.outputPath("team-cloud-after.png") });
 });
