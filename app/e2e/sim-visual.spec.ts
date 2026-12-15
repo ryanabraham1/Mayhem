@@ -441,8 +441,12 @@ test("2025 REEFSCAPE: Pivotvator's live sim draws every coral and algae where it
   const sent = () => page.evaluate(() => ((window as any).__visualSent ?? []).length as number);
   // openLive paused the sim (holdQuality); it runs only for this check. In 1.5 s the view takes at most one quality
   // step down, and the first steps lower the frame rate, not the pixels.
+  const paused = await sent();
   await page.getByRole("button", { name: "Resume" }).click();
   await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
+  // The first tick after resuming draws once more (software WebGL takes seconds over it on CI); time
+  // the still field from when the sim is ticking again and that draw is done.
+  await expect.poll(sent, { timeout: 60_000 }).toBeGreaterThan(paused + 2);
   const [drawn, ticked] = [(await report(page)).frames, await sent()];
   await page.waitForTimeout(1500);
   expect(await sent(), "the sim kept ticking").toBeGreaterThanOrEqual(ticked + 5);
