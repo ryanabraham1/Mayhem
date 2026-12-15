@@ -15,7 +15,8 @@ const RED = 0xd8433f;
 
 /**
  * A stand-in until the team's CAD robot is added to AdvantageScope (tools/sim/cad-to-advantagescope.py):
- * frame, bumpers in the alliance colour, and an arrow on its front.
+ * frame, bumpers in the alliance colour, an arrow on its front, and four swerve wheels on the carpet
+ * and a shadow under it (without them the frame and bumpers, 3-8 cm up, looked like they floated over it).
  */
 function standIn(red: boolean) {
   const root = new THREE.Group();
@@ -34,7 +35,23 @@ function standIn(red: boolean) {
   const front = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.2, 3), new THREE.MeshStandardMaterial({ color: 0xf5f6f8, roughness: 0.6 }));
   front.rotation.z = -Math.PI / 2;
   front.position.set(0.2, 0, 0.26);
-  root.add(frame, bumpers, front);
+  // Four 4 in swerve wheels in the frame's corners, touching the carpet (the robot's z = 0).
+  const wheel = new THREE.CylinderGeometry(0.0508, 0.0508, 0.038, 24);
+  const tread = new THREE.MeshStandardMaterial({ color: 0x1b1c20, roughness: 0.9 });
+  const wheels = [-1, 1].flatMap((sx) =>
+    [-1, 1].map((sy) => {
+      const w = new THREE.Mesh(wheel, tread);
+      w.position.set(sx * 0.255, sy * 0.255, 0.0508);
+      return w;
+    }),
+  );
+  // A soft shadow on the carpet under it (the view draws no shadows): what shows a box is standing on the floor.
+  const shadow = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.98, 0.98),
+    new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.35, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4 }),
+  );
+  shadow.position.z = 0.001;
+  root.add(frame, bumpers, front, ...wheels, shadow);
   root.name = "robot";
   return root;
 }
