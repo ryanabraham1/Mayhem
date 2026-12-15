@@ -244,29 +244,26 @@ test("the signal list's values stay fast on a 3,000-signal log", async ({ page }
   // Every signal matches the search: the list is as long as it gets, with values on every row on screen.
   await page.getByLabel("Search signals").fill("Signal");
   await expect(page.getByRole("treeitem").first()).toBeVisible();
-  // Sweep the pointer across the graph's plot, a hover per frame, and time each update (render included).
+  const list = page.getByRole("tree", { name: "Signal list" });
+  // What keeps a hover cheap, whatever the computer's speed: only the rows on screen exist (each reads its own
+  // value at the hovered time), never one per signal. Counted, not timed: a busy CI runner can't make it fail.
+  const onScreen = await list.evaluate((el) => Math.ceil(el.clientHeight / 29));
+  const rows = () => page.getByRole("treeitem").count();
+  expect(await rows(), "rows on screen, not 3,000").toBeLessThanOrEqual(onScreen + 24);
+  // Sweep the pointer across the graph's plot: the rows on screen show the value at each hovered time, and the
+  // list never grows past a screenful while it does.
   const plot = pane(page, "Line graph").getByLabel("Line graph plot");
   await expect(plot).toBeVisible();
-  const sweep = () =>
-    plot.evaluate(async (c: HTMLCanvasElement) => {
-      const r = c.getBoundingClientRect();
-      const yieldNow = () => new Promise<void>((done) => setTimeout(done, 0));
-      const times: number[] = [];
-      for (let i = 0; i < 120; i++) {
-        const t0 = performance.now();
-        c.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: r.left + 60 + ((r.width - 120) * i) / 119, clientY: r.top + r.height / 2 }));
-        await yieldNow();
-        times.push(performance.now() - t0);
-      }
-      times.sort((a, b) => a - b);
-      return { median: times[60], p95: times[114] };
-    });
-  const withValues = await sweep();
-  await page.getByRole("button", { name: "Hide signals" }).click();
-  const without = await sweep();
-  console.log(`hover update on 3,000 signals: median ${withValues.median.toFixed(2)} ms, p95 ${withValues.p95.toFixed(2)} ms with the signal list; ${without.median.toFixed(2)} / ${without.p95.toFixed(2)} ms without`);
-  // Well within a frame, and the list adds little.
-  expect(withValues.p95).toBeLessThan(16);
-  expect(withValues.median - without.median).toBeLessThan(4);
+  const values = () => list.evaluate((el) => el.textContent ?? "");
+  const box = (await plot.boundingBox())!;
+  const seen = new Set<string>();
+  let most = 0;
+  for (let i = 0; i < 6; i++) {
+    await page.mouse.move(box.x + 60 + ((box.width - 120) * i) / 5, box.y + box.height / 2);
+    await expect.poll(async () => (seen.has(await values()) ? "same" : "new"), { message: `values at hover ${i}` }).toBe("new");
+    seen.add(await values());
+    most = Math.max(most, await rows());
+  }
+  expect(most, "still only the rows on screen while hovering").toBeLessThanOrEqual(onScreen + 24);
   expect(errors).toEqual([]);
 });

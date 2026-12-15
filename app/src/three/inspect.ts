@@ -121,6 +121,9 @@ export interface Picked {
   path: string;
   distance: number;
   point: V3;
+  /** The normal the surface is shaded with at that point (blended from its vertices), and its triangle's own (field frame). */
+  shading?: V3;
+  face?: V3;
 }
 
 /** The surfaces seen through pixel (x, y) of `canvas`, nearest first: what draws a pixel. */
@@ -137,9 +140,29 @@ export function pickAt(scene: THREE.Scene, camera: THREE.Camera, canvas: HTMLCan
       const names: string[] = [];
       for (let o: THREE.Object3D | null = h.object; o; o = o.parent) if (o.name) names.unshift(o.name);
       const material = (h.object as THREE.Mesh).material as THREE.Material | undefined;
-      return { path: `${h.object.type}: ${names.join(" / ")}${material && !Array.isArray(material) ? ` [${material.name || material.type}${material.transparent ? ", see-through" : ""}]` : ""}`, distance: h.distance, point: v(h.point, offset) };
+      // The normal it is shaded with there (its vertices' normals, blended), and its face's own.
+      const g = (h.object as THREE.Mesh).geometry as THREE.BufferGeometry | undefined;
+      const normals = g?.getAttribute("normal");
+      let shading: V3 | undefined, face: V3 | undefined;
+      if (h.face && normals && h.barycoord) {
+        const n = new THREE.Vector3();
+        for (const [k, w] of [[h.face.a, h.barycoord.x], [h.face.b, h.barycoord.y], [h.face.c, h.barycoord.z]]) n.addScaledVector(new THREE.Vector3().fromBufferAttribute(normals, k), w);
+        n.transformDirection(h.object.matrixWorld);
+        shading = [n.x, n.y, n.z];
+        const f = h.face.normal.clone().transformDirection(h.object.matrixWorld);
+        face = [f.x, f.y, f.z];
+      }
+      return { path: `${h.object.type}: ${names.join(" / ")}${material && !Array.isArray(material) ? ` [${material.name || material.type}${material.transparent ? ", see-through" : ""}]` : ""}`, distance: h.distance, point: v(h.point, offset), shading, face };
     });
 }
+
+/**
+ * The depth range of a whole-field view's camera (metres): near enough to look at a tag from 0.3 m, far
+ * enough for the field and its stands, and no wider. A 24-bit depth buffer splits it unevenly (most of
+ * its precision sits by the near plane), so a smaller near plane costs precision everywhere else:
+ * at 0.05 m, faces a fraction of a millimetre apart on a reef 5 m away fought over pixels.
+ */
+export const FIELD_DEPTH = { near: 0.1, far: 120, minDistance: 0.3 } as const;
 
 /** Hangs the view's report (and a camera to aim) on its canvas: `canvas.mayhem3d`, for the visual check. */
 export function exposeScene(canvas: HTMLCanvasElement, view: Inspectable) {

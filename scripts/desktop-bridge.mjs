@@ -40,7 +40,8 @@ const MATCH_VIDEO = join(dirname(fileURLToPath(import.meta.url)), "../app/tests/
  *   userAssets holds the team's own; MAYHEM_FAKE_ASCOPE_ROOTS); `offers`: what the fake GitHub release offers; `source`: a
  *   folder of real extracted assets a download copies from (MAYHEM_FAKE_ASCOPE_ASSETS), otherwise a
  *   download writes a small generated model; `downloads`: names downloaded, recorded; `fail`: the
- *   error the next download throws.
+ *   error the next download throws; `home`: also list this computer's real AdvantageScope folders
+ *   (the app driver does; browser tests don't, so they never depend on what someone has installed).
  * - `hoot`: CTRE's owlet Hoot converter (hoot.rs). `licenseAccepted`: whether CTRE's license was
  *   accepted (conversions are refused until it is); `builds`: what the fake CTRE index offers this
  *   computer, `{ version, compliancy }` each; `downloads`: builds downloaded (`owlet-<version>-C<n>`),
@@ -75,7 +76,7 @@ export function bridgeState(repo, dataDir = join(tmpdir(), `mayhem-bridge-${proc
     mainUpdates: [],
     pulls: [],
     opens: [],
-    ascope: { roots: (process.env.MAYHEM_FAKE_ASCOPE_ROOTS ?? "").split(delimiter).filter(Boolean), offers: ASCOPE_OFFERS.map((o) => ({ ...o })), source: process.env.MAYHEM_FAKE_ASCOPE_ASSETS ?? "", downloads: [], fail: "" },
+    ascope: { roots: (process.env.MAYHEM_FAKE_ASCOPE_ROOTS ?? "").split(delimiter).filter(Boolean), offers: ASCOPE_OFFERS.map((o) => ({ ...o })), source: process.env.MAYHEM_FAKE_ASCOPE_ASSETS ?? "", downloads: [], fail: "", home: true },
     video: { file: "", downloads: [], fail: "", titles: {} },
     tba: { key: "", responses: {}, requests: [] },
     windows: [],
@@ -299,6 +300,7 @@ export function createBridge(state) {
   const incoming = join(state.dataDir, "logs");
   const ascopeCache = join(state.dataDir, "advantagescope-assets");
   const ascope = state.ascope ?? bridgeState(repo).ascope;
+  const homeRoots = () => (ascope.home === false ? [] : ascopeRoots());
   const hoot = state.hoot ?? bridgeState(repo).hoot;
   const owletDir = join(state.dataDir, "owlet");
   const hootWaiting = new Map();
@@ -695,7 +697,7 @@ export function createBridge(state) {
     // 3D models: the robot repo's own (tools/sim/advantagescope), AdvantageScope's folders on this
     // computer, extra test folders and Mayhem's downloads.
     if (cmd === "ascope_assets")
-      return [...(args.repo ? [[join(args.repo, "tools/sim/advantagescope"), true]] : []), ...[...ascopeRoots(), ...ascope.roots, ascopeCache].map((r) => [r, false])].flatMap(([root, team]) => {
+      return [...(args.repo ? [[join(args.repo, "tools/sim/advantagescope"), true]] : []), ...[...homeRoots(), ...ascope.roots, ascopeCache].map((r) => [r, false])].flatMap(([root, team]) => {
         try {
           return readdirSync(root).flatMap((n) => (n.endsWith(".partial") ? [] : (readAsset(join(root, n), basename(root) === "userAssets", team) ?? [])));
         } catch {
@@ -886,7 +888,7 @@ export function createBridge(state) {
     // it, else the real public file (as the desktop app gets it), so the app driver shows the real field.
     if (cmd === "ascope_fetch_field") {
       if (!/^Field3d_[A-Za-z0-9]+$/.test(args.name)) throw new Error(`${args.name} is not an AdvantageScope field asset.`);
-      if ([...ascopeRoots(), ...ascope.roots, ascopeCache].some((r) => existsSync(join(r, args.name, "model.glb")))) return null;
+      if ([...homeRoots(), ...ascope.roots, ascopeCache].some((r) => existsSync(join(r, args.name, "model.glb")))) return null;
       if (ascope.offers.some((o) => o.name === args.name)) return (await handle("ascope_download", { name: args.name }), null);
       const reply = await fetch(`https://github.com/Mechanical-Advantage/AdvantageScopeAssets/releases/download/archive-v1/${args.name}.zip`);
       if (!reply.ok) throw new Error(`Could not download the field model (${args.name}): HTTP ${reply.status}`);
