@@ -81,7 +81,7 @@ export function bridgeState(repo, dataDir = join(tmpdir(), `mayhem-bridge-${proc
     video: { file: "", downloads: [], fail: "", titles: {} },
     tba: { key: "", responses: {}, requests: [] },
     windows: [],
-    orion: { recordings: [], byHost: {}, dir: "", offline: [], exports: [], unavailable: "", downloads: [] },
+    orion: { recordings: [], byHost: {}, dir: "", offline: [], exports: [], unavailable: "", downloads: [], cameras: [{ id: "usb-front", config: { nickname: "front" } }] },
     hoot: { licenseAccepted: false, builds: [{ version: "26.3.0", compliancy: 19 }, { version: "25.4.0", compliancy: 17 }, { version: "24.3.0", compliancy: 6 }], downloads: [], conversions: [] },
   };
 }
@@ -801,6 +801,10 @@ export function createBridge(state) {
     // Orion camera recordings (cameras.rs): fake Orions from `orion`, real files in <dataDir>/cameras.
     if (cmd === "orion_recordings") {
       return JSON.stringify(listed(orionAt(args.host)));
+    }
+    if (cmd === "orion_cameras") {
+      orionAt(args.host);
+      return JSON.stringify(orion.cameras ?? []);
     }
     if (cmd === "orion_export_state") {
       orionAt(args.host);

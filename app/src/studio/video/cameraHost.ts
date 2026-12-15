@@ -49,6 +49,17 @@ export interface CameraHost {
   url(recording: CameraRecording, file: CameraFile): string;
   /** Each frame's video time in microseconds, by frame index (-1 for a frame not in the CSV). */
   frameTimes(recording: CameraRecording, file: CameraFile): Promise<number[]>;
+  /** The Orions connected to the robot at `robot` (its NetworkTables client list), for live video. */
+  orions?(robot: string): Promise<{ name: string; host: string }[]>;
+  /** An Orion's cameras: Orion's id and the nickname its NetworkTables topics use (`/orion/<nickname>/`). */
+  orionCameras?(host: string): Promise<{ id: string; nickname: string }[]>;
+}
+
+/** Where an Orion camera's live preview plays from (Orion's `stream.mjpg`, docs/API.md): with Orion's own tag
+ * outlines, at half size and 15 frames a second, which the robot radio can carry. */
+export function orionStreamUrl(host: string, id: string): string {
+  const h = host.includes(":") && !host.startsWith("[") ? host : `${host}:5800`;
+  return `http://${h}/api/v1/cameras/${encodeURIComponent(id)}/stream.mjpg?overlay=1&scale=2&fps=15&quality=60`;
 }
 
 let host: CameraHost | null = null;

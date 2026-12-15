@@ -394,4 +394,19 @@ export const desktopCameraHost: CameraHost = {
   },
   url: (r, f) => (toUrl && f.mp4 ? toUrl(`${r.key}/${f.mp4}`, SCHEME) : ""),
   frameTimes: (r, f) => invoke<number[]>("camera_frame_times", { key: r.key, index: f.index }),
+  orions: async (robot) => {
+    const found = await orionsOnRobot(robot).catch(() => []);
+    // No robot list (a simulator, or a robot that didn't say): Orion's own name on the network.
+    return found.length ? found : [{ name: "orion", host: "orion.local" }];
+  },
+  orionCameras: async (host) => {
+    const list = JSON.parse(await invoke<string>("orion_cameras", { host })) as unknown;
+    if (!Array.isArray(list)) return [];
+    return list.flatMap((c) => {
+      const cam = c as { id?: unknown; nickname?: unknown; config?: { nickname?: unknown; enabled?: unknown } };
+      const nickname = cam.config?.nickname ?? cam.nickname;
+      if (typeof cam.id !== "string" || typeof nickname !== "string" || cam.config?.enabled === false) return [];
+      return [{ id: cam.id, nickname }];
+    });
+  },
 };

@@ -7,6 +7,7 @@
 // `tunables: true` adds /Tuning/Kp, /Tuning/Enabled and /Tuning/Mode for trying tuning mode, and `value(name)`
 // reads any topic's latest value (what a client set, for example). `orions: [{ name, conn }]` puts Orion vision
 // coprocessors in the server's `$clients` list (as NetworkTables clients `orion-<name>` connected from `conn`).
+// `orionSim: true` (--orion-sim) publishes Orion's vision simulator: two cameras' true poses, lenses and detections.
 import { createServer } from "node:http";
 import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
@@ -162,13 +163,87 @@ function sample(t) {
 }
 
 const TYPE_IDS = { boolean: 0, double: 1, int: 2, float: 3, string: 4, json: 4 };
+
+// ---- Orion's vision simulator (orion-vision docs/SIMULATION.md, NT_SCHEMA.md), for `orionSim: true` ----
+// Two cameras on a robot parked 1.4 m in front of the 2026 blue hub: "front" pitched up at its tag 26 (WPILib
+// field (4.0215, 4.0345, 1.124), facing -x), which it sees; "back" looking down at the carpet behind the robot, which has no tags.
+const TAG26 = { x: 16.541 / 2 - 4.249, y: 8.069 / 2, z: 1.124, size: 0.1651 };
+export const ORION_SIM = {
+  info: [1280, 800, 900, 900, 640, 400, 0, 0, 0, 0, 0],
+  front: { x: 2.6, y: TAG26.y, z: 0.55, pitch: -Math.atan2(TAG26.z - 0.55, TAG26.x - 2.6) },
+  back: { x: 2.4, y: TAG26.y, z: 0.3, pitch: 0.6, yaw: Math.PI },
+};
+/** Where a field point lands in a camera's image (WPILib camera frame: x out of the lens, y left, z up), pitch only. */
+export function orionProject(cam, [px, py, pz]) {
+  const [, , fx, fy, cx, cy] = ORION_SIM.info;
+  const dx = px - cam.x,
+    dy = py - cam.y,
+    dz = pz - cam.z;
+  const c = Math.cos(cam.pitch),
+    s = Math.sin(cam.pitch);
+  const xc = c * dx - s * dz,
+    zc = s * dx + c * dz;
+  return [cx + fx * (-dy / xc), cy + fy * (-zc / xc)];
+}
+/** Tag 26's corners as the front camera sees them, in Orion's order (bottom-left, bottom-right, top-right, top-left as seen). */
+export function orionTagCorners() {
+  const h = TAG26.size / 2;
+  return [
+    [TAG26.x, TAG26.y + h, TAG26.z - h],
+    [TAG26.x, TAG26.y - h, TAG26.z - h],
+    [TAG26.x, TAG26.y - h, TAG26.z + h],
+    [TAG26.x, TAG26.y + h, TAG26.z + h],
+  ].map((p) => orionProject(ORION_SIM.front, p));
+}
+/** An orion.obs.v1 observation (NT_SCHEMA.md) of `tags` ([{ id, corners }]). */
+function orionObservation(frameSeq, captureUs, tags) {
+  const b = Buffer.alloc(40 + 100 + 112 * tags.length);
+  b.writeUInt8(1, 0);
+  b.writeUInt8(1, 1); // TIME_SYNCED
+  b.writeUInt16LE(tags.length, 2);
+  b.writeUInt32LE(frameSeq, 4);
+  b.writeBigInt64LE(BigInt(captureUs), 8);
+  b.writeUInt32LE(12000, 16); // 12 ms latency
+  b.writeUInt32LE(800, 20);
+  b.writeUInt16LE(1280, 24);
+  b.writeUInt16LE(800, 26);
+  b.writeFloatLE(50, 28);
+  tags.forEach((t, i) => {
+    const at = 140 + 112 * i;
+    b.writeInt16LE(t.id, at);
+    b.writeFloatLE(120, at + 4);
+    t.corners.forEach(([u, v], c) => (b.writeFloatLE(u, at + 8 + c * 8), b.writeFloatLE(v, at + 12 + c * 8)));
+  });
+  return new Uint8Array(b);
+}
+const pose3 = (x, y, z, roll, pitch, yaw) => {
+  // WPILib's Rotation3d from roll, pitch, yaw (extrinsic X, Y, Z) as a quaternion.
+  const [cr, sr, cp, sp, cy, sy] = [Math.cos(roll / 2), Math.sin(roll / 2), Math.cos(pitch / 2), Math.sin(pitch / 2), Math.cos(yaw / 2), Math.sin(yaw / 2)];
+  return [x, y, z, cr * cp * cy + sr * sp * sy, sr * cp * cy - cr * sp * sy, cr * sp * cy + sr * cp * sy, cr * cp * sy - sr * sp * cy];
+};
+const ORION_TOPICS = [
+  { name: "/.schema/struct:Translation3d", type: "structschema", schema: "double x;double y;double z" },
+  { name: "/.schema/struct:Quaternion", type: "structschema", schema: "double w;double x;double y;double z" },
+  { name: "/.schema/struct:Rotation3d", type: "structschema", schema: "Quaternion q" },
+  { name: "/.schema/struct:Pose3d", type: "structschema", schema: "Translation3d translation;Rotation3d rotation" },
+  { name: "/orion/sim/active", type: "boolean" },
+  ...["front", "back"].flatMap((cam) => [
+    { name: `/orion/${cam}/camera_pose`, type: "struct:Pose3d" },
+    { name: `/orion/${cam}/camera_info`, type: "double[]" },
+    { name: `/orion/${cam}/sim/robot_to_camera`, type: "double[]" },
+    { name: `/orion/${cam}/observation`, type: "raw" },
+    { name: `/orion/${cam}/tag_ids`, type: "int[]" },
+    { name: `/orion/${cam}/fps`, type: "double" },
+    { name: `/orion/${cam}/latency_ms`, type: "double" },
+  ]),
+];
 const TUNABLES = [
   { name: "/Tuning/Kp", type: "double", value: 0.5 },
   { name: "/Tuning/Enabled", type: "boolean", value: true },
   { name: "/Tuning/Mode", type: "string", value: "Auto" },
 ];
 
-export function startFakeNT4({ port = 5810, host = "127.0.0.1", hz = 50, tunables = false, orions = [] } = {}) {
+export function startFakeNT4({ port = 5810, host = "127.0.0.1", hz = 50, tunables = false, orions = [], orionSim = false } = {}) {
   const started = performance.now();
   const now = () => Math.round((performance.now() - started) * 1000) + 5_000_000; // robot clock, µs
   const clients = new Set();
@@ -177,6 +252,11 @@ export function startFakeNT4({ port = 5810, host = "127.0.0.1", hz = 50, tunable
   const last = new Map();
   for (const [name, text] of Object.entries(SCHEMAS)) last.set(topics.findIndex((x) => x.name === name), [5, new Uint8Array(Buffer.from(text))]);
   if (tunables) for (const t of TUNABLES) last.set(topics.push({ name: t.name, type: t.type }) - 1, [TYPE_IDS[t.type], t.value]);
+  if (orionSim)
+    for (const t of ORION_TOPICS) {
+      const i = topics.push({ name: t.name, type: t.type }) - 1;
+      if (t.schema) last.set(i, [5, new Uint8Array(Buffer.from(t.schema))]);
+    }
   // The server's meta topic: every client connected, as MessagePack [{ id, conn }].
   const clientsTopic = topics.push({ name: "$clients", type: "msgpack" }) - 1;
   last.set(clientsTopic, [5, new Uint8Array(pack(orions.map((o) => ({ id: `orion-${o.name}`, conn: o.conn }))))]);
@@ -277,6 +357,29 @@ export function startFakeNT4({ port = 5810, host = "127.0.0.1", hz = 50, tunable
       [id("/AdvantageKit/RealOutputs/Superstructure/State"), 4, s.state],
       [id("/AdvantageKit/Shooter/ShotCount"), 2, s.shots],
     ];
+    if (orionSim) {
+      const frameSeq = Math.floor(t / 20000);
+      const { front, back } = ORION_SIM;
+      const f = pose3(front.x, front.y, front.z, 0, front.pitch, 0),
+        b = pose3(back.x, back.y, back.z, 0, back.pitch, back.yaw);
+      values.push(
+        [id("/orion/sim/active"), 0, true],
+        [id("/orion/front/camera_pose"), 5, f64(...f)],
+        [id("/orion/back/camera_pose"), 5, f64(...b)],
+        [id("/orion/front/camera_info"), 17, ORION_SIM.info],
+        [id("/orion/back/camera_info"), 17, ORION_SIM.info],
+        [id("/orion/front/sim/robot_to_camera"), 17, [0.3, 0, 0.55, ...f.slice(3)]],
+        [id("/orion/back/sim/robot_to_camera"), 17, [-0.3, 0, 0.5, ...b.slice(3)]],
+        [id("/orion/front/observation"), 5, orionObservation(frameSeq, t, [{ id: 26, corners: orionTagCorners() }])],
+        [id("/orion/back/observation"), 5, orionObservation(frameSeq, t, [])],
+        [id("/orion/front/tag_ids"), 18, [26]],
+        [id("/orion/back/tag_ids"), 18, []],
+        [id("/orion/front/fps"), 1, 50],
+        [id("/orion/back/fps"), 1, 50],
+        [id("/orion/front/latency_ms"), 1, 12],
+        [id("/orion/back/latency_ms"), 1, 12],
+      );
+    }
     for (const [topic, type, value] of values) last.set(topic, [type, value]);
     for (const c of clients) {
       const mine = values.filter(([topic]) => c.wanted.has(topic));
@@ -309,6 +412,6 @@ export function startFakeNT4({ port = 5810, host = "127.0.0.1", hz = 50, tunable
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const i = process.argv.indexOf("--port");
-  const nt = await startFakeNT4({ port: i > 0 ? Number(process.argv[i + 1]) : 5810, tunables: process.argv.includes("--tunables") });
+  const nt = await startFakeNT4({ port: i > 0 ? Number(process.argv[i + 1]) : 5810, tunables: process.argv.includes("--tunables"), orionSim: process.argv.includes("--orion-sim") });
   console.log(`Fake robot publishing NetworkTables 4 on 127.0.0.1:${nt.port}. Connect Studio to "localhost:${nt.port}".`);
 }
