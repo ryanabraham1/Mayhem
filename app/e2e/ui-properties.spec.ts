@@ -53,6 +53,7 @@ for (const seed of SEEDS)
     await page.locator("#mx-project-import").setInputFiles({ name: "robot.mayhem.json", mimeType: "application/json", buffer: Buffer.from(text) });
     const random = rng(seed);
     const steps: string[] = [];
+    let covered = 0;
     for (let i = 0; i < STEPS; i++) {
       // Controls behind a modal (a <dialog> or an aria-modal overlay like the command palette) stay visible but are inert until it closes.
       const modal = page.locator("dialog:modal, [role=dialog][aria-modal=true]").last();
@@ -83,8 +84,14 @@ for (const seed of SEEDS)
             steps.push(`click ${name || tag}`);
             await target.click({ timeout: 2000 });
           }
-        } catch {
+          covered = 0;
+        } catch (e) {
           steps.push("  (not clickable: covered or gone)");
+          // An overlay that covers the page must be a modal <dialog> (so its controls are the only ones on offer):
+          // one that isn't leaves every pick waiting out its timeout behind it, and Tab reaches what it hides.
+          const by = /<.*?> (?:from <.*?> subtree )?intercepts pointer events/.exec(String(e))?.[0];
+          const blocked = by && ++covered >= 3 ? [`the page is covered by something that isn't a modal dialog: ${by}`] : [];
+          expect(blocked, `seed ${seed}, after:\n${steps.slice(-8).join("\n")}`).toEqual([]);
           continue;
         }
       }
