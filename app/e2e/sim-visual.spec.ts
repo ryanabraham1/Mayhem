@@ -435,6 +435,16 @@ test("2025 REEFSCAPE: Pivotvator's live sim draws every coral and algae where it
   // AdvantageScope keeps 2025's AndyMark field too, listed before the welded one: the view must still draw WPILib's welded field.
   await openLive(page, repo, frames, "Competition", "Field3d_2025FRCFieldAndyMarkV3");
 
+  // The sim ticks every few milliseconds; while nothing on the field moves, the large field is not drawn again
+  // (on a machine without a GPU each draw takes seconds, and the page would do nothing else).
+  await showFrame(page, frames, 0);
+  const sent = () => page.evaluate(() => ((window as any).__visualSent ?? []).length as number);
+  const [drawn, ticked] = [(await report(page)).frames, await sent()];
+  await page.waitForTimeout(1500);
+  expect(await sent(), "the sim kept ticking").toBeGreaterThanOrEqual(ticked + 5);
+  // One more draw at most (the camera settling); before, it drew again on every tick.
+  expect((await report(page)).frames - drawn, "redraws while nothing moves").toBeLessThanOrEqual(1);
+
   // Every frame of the run: pieces, robot parts, nothing off the field (and the view keeps up).
   for (let i = 0; i < frames.length; i += 8) checkFrame(await showFrame(page, frames, i), frames[i], field, { coral: true, algae: true });
 
