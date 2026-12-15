@@ -13,6 +13,8 @@ export interface PieceReport {
 export interface SceneReport {
   /** Frames drawn so far. */
   frames: number;
+  /** The live view's quality step (0 = best) and how many times it has changed: each change draws again. */
+  quality?: { step: number; changes: number };
   /** Drawn pieces by kind ("coral", "algae", "fuel"…), from the views' instanced meshes. */
   pieces: Record<string, PieceReport[]>;
   /** The field model's staged pieces by kind: shown or not. */

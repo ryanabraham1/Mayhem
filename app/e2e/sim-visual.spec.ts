@@ -439,19 +439,31 @@ test("2025 REEFSCAPE: Pivotvator's live sim draws every coral and algae where it
   // (on a machine without a GPU each draw takes seconds, and the page would do nothing else).
   await showFrame(page, frames, 0);
   const sent = () => page.evaluate(() => ((window as any).__visualSent ?? []).length as number);
-  // openLive paused the sim (holdQuality); it runs only for this check. In 1.5 s the view takes at most one quality
-  // step down, and the first steps lower the frame rate, not the pixels.
+  // openLive paused the sim (holdQuality); it runs only for these few seconds. The view may step down a
+  // little meanwhile: the first steps lower the frame rate, not the pixels.
   const paused = await sent();
   await page.getByRole("button", { name: "Resume" }).click();
   await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
-  // The first tick after resuming draws once more (software WebGL takes seconds over it on CI); time
-  // the still field from when the sim is ticking again and that draw is done.
+  // Resuming draws once more, and after a slow draw the view lets the sim tick before drawing again
+  // (software WebGL takes seconds over a draw on CI): time the still field once the sim is ticking and
+  // the view has gone quiet. A view that drew on every tick would never go quiet.
   await expect.poll(sent, { timeout: 60_000 }).toBeGreaterThan(paused + 2);
-  const [drawn, ticked] = [(await report(page)).frames, await sent()];
+  let seen = -1;
+  const quiet = async () => {
+    const drawn = (await report(page)).frames;
+    const still = drawn === seen;
+    seen = drawn;
+    return still;
+  };
+  await expect.poll(quiet, { message: "the view stops drawing while nothing moves", intervals: [500], timeout: 60_000 }).toBe(true);
+  const [before, ticked] = [await report(page), await sent()];
   await page.waitForTimeout(1500);
   expect(await sent(), "the sim kept ticking").toBeGreaterThanOrEqual(ticked + 5);
-  // One more draw at most (the camera settling); before, it drew again on every tick.
-  expect((await report(page)).frames - drawn, "redraws while nothing moves").toBeLessThanOrEqual(1);
+  // One more draw at most (the camera settling), besides one for each quality step the view took (a slow
+  // sim steps it down); before, it drew again on every tick.
+  const after = await report(page);
+  const stepped = after.quality!.changes - before.quality!.changes;
+  expect(after.frames - before.frames - stepped, "redraws while nothing moves").toBeLessThanOrEqual(1);
   await holdQuality(page);
 
   // Every frame of the run: pieces, robot parts, nothing off the field (and the view keeps up).
