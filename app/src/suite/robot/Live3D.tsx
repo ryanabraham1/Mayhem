@@ -207,6 +207,7 @@ export function Live3D({
       [0.75, 250],
     ];
     let quality = 0;
+    let qualityChanges = 0;
     let judged = performance.now();
     let lastDraw = 0;
     let measureDraw = false;
@@ -217,7 +218,7 @@ export function Live3D({
     el.prepend(renderer.domElement);
     let frames = 0;
     exposeScene(renderer.domElement, {
-      report: () => sceneReport(world, offset, frames),
+      report: () => ({ ...sceneReport(world, offset, frames), quality: { step: quality, changes: qualityChanges } }),
       look: (eye, at) => {
         aim(camera, controls.target, offset, eye, at);
         dirty = true;
@@ -336,6 +337,7 @@ export function Live3D({
         setStruggling(slow && quality === steps.length - 1);
         if (next !== quality) {
           quality = next;
+          qualityChanges++;
           dirty = true;
         }
       }
