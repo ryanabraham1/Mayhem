@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   CloudDownload,
   FileChartColumn,
+  FolderInput,
   FolderOpen,
   FolderSearch,
   Map as MapIcon,
@@ -33,6 +34,8 @@ import { desktop, invoke } from "../native";
 import { download, type StoredLog } from "../storage";
 import { useLogLibrary } from "../logLibrary";
 import { loadSyncConfig, type LogSync, type TeamLog } from "../logSync";
+import { folderGroups, folderNames, hiddenByCollapse, LOG_DRAG_TYPE } from "../logFolders";
+import { FolderDialog, FolderHeader, useCollapsedFolders, type FolderDialogState } from "./TeamFolders";
 import { copyText, openContextMenu } from "../ContextMenu";
 import {
   Badge,
@@ -182,13 +185,38 @@ export function TeamCloud({
   }, [signedIn, cloud.loaded, cloud.loading, refreshCloud]);
   const filter = query.trim().toLowerCase();
   const shown = cloud.logs.filter((l) => l.name.toLowerCase().includes(filter));
+  // Folders in name order, then unfiled recordings. While filtering, only folders with a match show.
+  const { collapsed, toggle } = useCollapsedFolders();
+  const [dialog, setDialog] = useState<FolderDialogState | null>(null);
+  const allGroups = folderGroups(cloud.logs, cloud.folders);
+  const hasFolders = allGroups.length > 1;
+  const groups = filter ? folderGroups(shown).filter((g) => g.logs.length) : allGroups;
+  const moveDialog = (l: TeamLog) => setDialog({ kind: "move", ids: [l.sha256], label: l.name, current: l.folder ?? null });
   const row = (l: TeamLog) => {
     // A compacted cloud copy has its own id; the full recording it came from may be in the library.
     const local = logs.find((saved) => saved.id === l.sha256 || (!!l.source && saved.id === l.source));
     const saving = sync.saving.includes(l.sha256);
     const uploaded = Date.parse(l.uploaded);
     return (
-      <div key={l.sha256} className="mx-cloud-log">
+      <div
+        key={l.sha256}
+        className="mx-cloud-log"
+        draggable
+        onDragStart={(e) => {
+          e.dataTransfer.setData(LOG_DRAG_TYPE, l.sha256);
+          e.dataTransfer.effectAllowed = "move";
+        }}
+        onContextMenu={(e) =>
+          openContextMenu(
+            e,
+            [
+              { label: "Move to folder…", icon: FolderInput, onSelect: () => moveDialog(l) },
+              !!l.folder && { label: "Remove from folder", onSelect: () => void sync.moveCloudLogs([l.sha256], null) },
+            ],
+            l.name,
+          )
+        }
+      >
         <span>
           <strong title={l.name}>{l.name.replace(/\.wpilog$/i, "")}</strong>
           <small>
@@ -209,6 +237,13 @@ export function TeamCloud({
             onClick={() => void sync.saveFromCloud(l)}
           />
         )}
+        <IconButton
+          label={`Move ${l.name} to a folder`}
+          title={l.folder ? `In ${l.folder}. Move to another folder…` : "Move to folder…"}
+          icon={FolderInput}
+          className="mx-cloud-move"
+          onClick={() => moveDialog(l)}
+        />
       </div>
     );
   };
@@ -252,7 +287,34 @@ export function TeamCloud({
         <p className="mx-rail-note" role="alert">{cloud.error}</p>
       ) : (
         <div className="mx-log-list">
-          {shown.map(row)}
+          {hasFolders
+            ? groups.map((group) => {
+                const key = group.path ?? "";
+                const open = !!filter || !collapsed.has(key);
+                if (!filter && hiddenByCollapse(group.path, collapsed)) return null;
+                if (group.path === null && !group.logs.length) return null;
+                return (
+                  <section key={key} className="mx-cloud-group" aria-label={group.path ?? "Unfiled"} style={{ marginLeft: group.depth * 12 }}>
+                    <FolderHeader
+                      path={group.path}
+                      label={group.label}
+                      total={filter ? group.logs.length : group.total}
+                      open={open}
+                      toggle={() => toggle(key)}
+                      onDropLogs={(ids) => void sync.moveCloudLogs(ids, group.path)}
+                      rename={() => group.path && setDialog({ kind: "rename", path: group.path })}
+                      remove={() => group.path && setDialog({ kind: "delete", path: group.path, total: group.total })}
+                    />
+                    {open && group.logs.map(row)}
+                    {open && !filter && group.path && group.unloaded > 0 && (
+                      <button type="button" className="mx-link mx-cloud-more" onClick={() => void sync.loadCloudFolder(group.path!)}>
+                        Show {group.unloaded} older in this folder
+                      </button>
+                    )}
+                  </section>
+                );
+              })
+            : shown.map(row)}
           {cloud.loaded && !shown.length && (
             <p className="mx-rail-note">{cloud.logs.length ? "No team recordings match." : "No recordings in the team cloud yet."}</p>
           )}
@@ -263,6 +325,15 @@ export function TeamCloud({
             </Button>
           )}
         </div>
+      )}
+      {dialog && (
+        <FolderDialog
+          state={dialog}
+          folders={folderNames(allGroups)}
+          onClose={() => setDialog(null)}
+          onMove={(ids, folder) => void sync.moveCloudLogs(ids, folder)}
+          onRename={(from, to) => void sync.renameCloudFolder(from, to)}
+        />
       )}
     </section>
   );

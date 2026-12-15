@@ -29,7 +29,8 @@ const MATCH_VIDEO = join(dirname(fileURLToPath(import.meta.url)), "../app/tests/
  * - `answers`: buttons the next ask/confirm dialogs click, in order (otherwise the OK one).
  * - `robot`: `stamp` (the build stamp read off the robot; empty = no robot), `deploys` (recorded,
  *   never run) and `logs` (a folder whose .wpilog files the robot "has").
- * - `team`: the team website's library, `{ name, sha256, size, path, uploaded }` each.
+ * - `team`: the team website's library, `{ name, sha256, size, path, uploaded, folder }` each.
+ *   `teamFolderError`: when set, the website refuses folder changes with this message.
  * - `teamAccount`: who "Sign in with 3256 Tools" signed this computer in as (team_auth.rs), with the
  *   token the fake Rust side keeps (never returned to the app), or null. `teamSignIn`: what the fake
  *   website does when the browser opens: "approve" (default), "deny", or "wait" (until Cancel).
@@ -669,7 +670,39 @@ export function createBridge(state) {
     }
     if (cmd === "list_team_logs") {
       signedIn(args.site);
-      return { logs: state.team.map(({ path, ...log }) => log), next: null };
+      // Like the website: newest first, one folder on request, and every folder's count.
+      const ready = [...state.team].sort((a, b) => b.uploaded.localeCompare(a.uploaded));
+      const counts = new Map();
+      for (const log of ready) if (log.folder) counts.set(log.folder, (counts.get(log.folder) ?? 0) + 1);
+      return {
+        logs: ready.filter((l) => !args.folder || l.folder === args.folder).map(({ path, ...log }) => ({ ...log, folder: log.folder ?? null })),
+        next: null,
+        folders: [...counts].sort(([a], [b]) => a.localeCompare(b)).map(([name, count]) => ({ name, count })),
+      };
+    }
+    // Folders (logs.rs move_team_logs, rename_team_log_folder; the website's PATCH routes).
+    const tidyFolder = (value) => {
+      if (value === null || value === undefined) return null;
+      const folder = String(value).split("/").map((p) => p.trim().replace(/\s+/g, " ")).filter(Boolean).join("/");
+      if (folder.length > 80) throw new Error("Folder names can be at most 80 characters.");
+      return folder || null;
+    };
+    if (cmd === "move_team_logs") {
+      signedIn(args.site);
+      if (state.teamFolderError) throw new Error(state.teamFolderError);
+      const folder = tidyFolder(args.folder);
+      const moved = state.team.filter((l) => args.ids.includes(l.sha256));
+      for (const log of moved) log.folder = folder;
+      return { moved: moved.length, folder };
+    }
+    if (cmd === "rename_team_log_folder") {
+      signedIn(args.site);
+      if (state.teamFolderError) throw new Error(state.teamFolderError);
+      const from = tidyFolder(args.from);
+      const to = tidyFolder(args.to);
+      const moved = state.team.filter((l) => l.folder && (l.folder === from || l.folder.startsWith(`${from}/`)));
+      for (const log of moved) log.folder = to === null ? null : to + log.folder.slice(from.length);
+      return { moved: moved.length, from, to };
     }
     if (cmd === "upload_team_log") {
       signedIn(args.site);
@@ -682,7 +715,12 @@ export function createBridge(state) {
       if (storedSize > limit) throw new Error(`${args.name} is ${(storedSize / 1e6).toFixed(1)} MB even compacted (from ${(bytes.length / 1e6).toFixed(1)} MB), over the ${(limit / 1e6).toFixed(1)} MB upload limit. Choose Light upload detail or raise Largest upload in Robot › Team upload.`);
       const already = state.team.some((l) => l.sha256 === args.expectedHash);
       if (!already)
-        state.team.push({ name: args.name, sha256: args.expectedHash, size: bytes.length, source: args.expectedHash, sourceSize: bytes.length, storedSize, detail: args.detail, path: args.path, uploaded: new Date().toISOString(), device: state.teamAccount.device });
+        state.team.push({ name: args.name, sha256: args.expectedHash, size: bytes.length, source: args.expectedHash, sourceSize: bytes.length, storedSize, detail: args.detail, path: args.path, uploaded: new Date().toISOString(), device: state.teamAccount.device, folder: tidyFolder(args.folder) });
+      else {
+        // The website files an existing recording only if nobody has filed it yet.
+        const log = state.team.find((l) => l.sha256 === args.expectedHash);
+        log.folder ??= tidyFolder(args.folder);
+      }
       return { url: `${origin(args.site)}/logs?log=${args.expectedHash}`, sha256: args.expectedHash, size: bytes.length, storedSize, alreadyUploaded: already };
     }
     if (cmd === "download_team_log") {

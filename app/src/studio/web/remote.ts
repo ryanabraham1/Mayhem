@@ -3,6 +3,7 @@
  * vendor script writes it); a plain build has no library and opens files and URLs only. */
 import { create } from "zustand";
 import { isGzip } from "../core/convert";
+import type { FolderCount } from "../../suite/logFolders";
 
 export interface HostConfig {
   /** The site's robot-log API (same origin, team sign-in cookie): GET list, GET <id>/file → { url, name }. */
@@ -95,6 +96,8 @@ export interface CloudLog {
   size: number;
   created_at: string;
   device?: { name: string } | null;
+  /** The team folder it is filed in (sites with folders). */
+  folder?: string | null;
 }
 
 export class SignInError extends Error {}
@@ -107,8 +110,16 @@ async function readJson<T>(response: Response): Promise<T> {
 }
 
 /** One page of the site's library, newest first; `next` is the cursor for the page after it. */
-export async function listCloud(api: string, before?: string | null): Promise<{ logs: CloudLog[]; next: string | null }> {
-  const url = before ? `${api}?before=${encodeURIComponent(before)}` : api;
+/** A page of the library, newest first; `folder` lists one folder's logs (not its subfolders'). */
+export async function listCloud(
+  api: string,
+  before?: string | null,
+  folder?: string,
+): Promise<{ logs: CloudLog[]; next: string | null; folders?: FolderCount[] }> {
+  const query = new URLSearchParams();
+  if (before) query.set("before", before);
+  if (folder) query.set("folder", folder);
+  const url = query.size ? `${api}?${query}` : api;
   return readJson(await fetch(url, { cache: "no-store", credentials: "same-origin" }));
 }
 

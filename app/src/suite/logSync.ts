@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { desktop, invoke, nativeRead, type RemoteLog } from "./native";
 import type { ReceiptOptions, StoredLog } from "./storage";
+import { countsAfterMove, countsAfterRename, inFolder, normalizeFolder, renamedFolder, type FolderCount } from "./logFolders";
 
 export interface SyncConfig {
   /** Where logs come from: the robot over SFTP, or a local folder (simulation, USB stick). */
@@ -22,6 +23,8 @@ export interface SyncConfig {
   uploadDetail: UploadDetail;
   /** Largest compacted upload, in MB. */
   maxUploadMB: number;
+  /** The team folder new uploads go into ("" for none), e.g. "Week 2/Quals". */
+  uploadFolder: string;
 }
 export type UploadDetail = "full" | "standard" | "light";
 export const SYNC_KEY = "mayhem.log-transfer.v1";
@@ -39,6 +42,7 @@ export const syncDefaults: SyncConfig = {
   cloudPaused: false,
   uploadDetail: "standard",
   maxUploadMB: 50,
+  uploadFolder: "",
 };
 export function teamSite(site: string): string {
   const trimmed = site.trim().replace(/\/+$/, "");
@@ -67,6 +71,11 @@ export function loadSyncConfig(): SyncConfig {
     result.site = teamSite(result.site);
     if (!["full", "standard", "light"].includes(result.uploadDetail)) result.uploadDetail = syncDefaults.uploadDetail;
     if (!(result.maxUploadMB > 0)) result.maxUploadMB = syncDefaults.maxUploadMB;
+    try {
+      result.uploadFolder = normalizeFolder(result.uploadFolder) ?? "";
+    } catch {
+      result.uploadFolder = "";
+    }
     return result;
   } catch {
     return syncDefaults;
@@ -111,6 +120,8 @@ export interface TeamLog {
   /** The full recording's size, and what the website stores (compacted and gzipped). */
   sourceSize?: number | null;
   storedSize?: number | null;
+  /** The team folder it is filed in (null: unfiled). */
+  folder?: string | null;
 }
 /** Who this computer is signed in to the team website as (team_auth.rs). Never holds the token. */
 export interface TeamAccount {
@@ -140,11 +151,14 @@ export const megabytes = (bytes: number) => {
 export interface TeamCloud {
   logs: TeamLog[];
   next: string | null;
+  /** Every team folder and how many recordings are directly in it (the website's count). */
+  folders: FolderCount[];
   loading: boolean;
   loaded: boolean;
   error: string;
 }
-const cloudEmpty: TeamCloud = { logs: [], next: null, loading: false, loaded: false, error: "" };
+const cloudEmpty: TeamCloud = { logs: [], next: null, folders: [], loading: false, loaded: false, error: "" };
+const byNewest = (a: TeamLog, b: TeamLog) => b.uploaded.localeCompare(a.uploaded);
 export const cloudLink = (site: string, sha256: string) =>
   new URL(`/logs?log=${sha256}`, teamSite(site)).toString();
 
@@ -295,7 +309,7 @@ export function useLogSync({
       const request = ++cloudRequest.current;
       setCloud((c) => ({ ...c, loading: true, error: "" }));
       try {
-        const page = await invoke<{ logs: TeamLog[]; next: string | null }>("list_team_logs", {
+        const page = await invoke<{ logs: TeamLog[]; next: string | null; folders?: FolderCount[] }>("list_team_logs", {
           site,
           before: more ? cloud.next : null,
         });
@@ -305,6 +319,7 @@ export function useLogSync({
           return {
             logs: logs.filter((log, i) => logs.findIndex((l) => l.sha256 === log.sha256) === i),
             next: page.next,
+            folders: page.folders ?? [],
             loading: false,
             loaded: true,
             error: "",
@@ -317,6 +332,80 @@ export function useLogSync({
     },
     [site, signedIn, cloud.next],
   );
+
+  /** The next page of one folder's recordings, older than those loaded. */
+  const loadCloudFolder = async (path: string) => {
+    const oldest = cloud.logs.filter((l) => l.folder === path).at(-1)?.uploaded;
+    try {
+      const page = await invoke<{ logs: TeamLog[]; folders?: FolderCount[] }>("list_team_logs", { site, before: oldest ?? null, folder: path });
+      setCloud((c) => ({
+        ...c,
+        logs: [...c.logs, ...page.logs.filter((l) => !c.logs.some((o) => o.sha256 === l.sha256))].sort(byNewest),
+        folders: page.folders ?? c.folders,
+      }));
+    } catch (e) {
+      notify(`Could not load ${path}: ${String(e)}`);
+    }
+  };
+  // The latest cloud list, so a refused change restores what was there just before it.
+  const cloudNow = useRef(cloud);
+  useEffect(() => {
+    cloudNow.current = cloud;
+  });
+  /** Files team recordings into `folder` (null: out of their folder). Shown at once, undone if the website refuses. */
+  const moveCloudLogs = async (ids: string[], folder: string | null) => {
+    const before = new Map(cloudNow.current.logs.filter((l) => ids.includes(l.sha256)).map((l) => [l.sha256, l.folder ?? null]));
+    const changed = ids.filter((id) => before.get(id) !== folder);
+    if (!changed.length) return;
+    const countsBefore = cloudNow.current.folders;
+    const what = changed.length === 1 ? (cloudNow.current.logs.find((l) => l.sha256 === changed[0])?.name ?? "the recording") : `${changed.length} recordings`;
+    setCloud((c) => ({
+      ...c,
+      logs: c.logs.map((l) => (changed.includes(l.sha256) ? { ...l, folder } : l)),
+      folders: countsAfterMove(countsBefore, changed.map((id) => ({ from: before.get(id) ?? null, to: folder }))),
+    }));
+    try {
+      for (let i = 0; i < changed.length; i += 100) await invoke("move_team_logs", { site, ids: changed.slice(i, i + 100), folder });
+      notify(folder ? `Moved ${what} to ${folder}.` : `Removed ${what} from its folder.`);
+    } catch (e) {
+      setCloud((c) => ({
+        ...c,
+        logs: c.logs.map((l) => (before.has(l.sha256) && l.folder === folder ? { ...l, folder: before.get(l.sha256) } : l)),
+        folders: countsBefore,
+      }));
+      notify(`Couldn't move ${what}: ${String(e).replace(/^Error: /, "")}`);
+    }
+  };
+  /** Renames team folder `from` (and the folders inside it); null deletes it, leaving its recordings unfiled. */
+  const renameCloudFolder = async (from: string, to: string | null) => {
+    if (from === to) return;
+    const before = new Map(cloudNow.current.logs.filter((l) => inFolder(l.folder, from)).map((l) => [l.sha256, l.folder ?? null]));
+    const countsBefore = cloudNow.current.folders;
+    setCloud((c) => ({
+      ...c,
+      logs: c.logs.map((l) => (before.has(l.sha256) ? { ...l, folder: renamedFolder(l.folder, from, to) } : l)),
+      folders: countsAfterRename(countsBefore, from, to),
+    }));
+    try {
+      await invoke("rename_team_log_folder", { site, from, to });
+      notify(to ? `Renamed ${from} to ${to}.` : `Deleted the folder ${from}. Its recordings are unfiled.`);
+    } catch (e) {
+      setCloud((c) => ({
+        ...c,
+        logs: c.logs.map((l) => (before.has(l.sha256) ? { ...l, folder: before.get(l.sha256) } : l)),
+        folders: countsBefore,
+      }));
+      notify(`Couldn't ${to ? "rename" : "delete"} the folder ${from}: ${String(e).replace(/^Error: /, "")}`);
+    }
+  };
+  // Local copies of team recordings remember the team folder, so Studio's library can group by it.
+  useEffect(() => {
+    for (const team of cloud.logs) {
+      const local = logs.find((l) => l.id === team.sha256 || (!!team.source && l.id === team.source));
+      if (local && (local.teamFolder ?? null) !== (team.folder ?? null))
+        void updateLog(local.id, { teamFolder: team.folder ?? undefined }).catch(() => {});
+    }
+  }, [cloud.logs, logs, updateLog]);
 
   /** Download a team recording, verify it, and add it to the local library. */
   const saveFromCloud = async (log: TeamLog) => {
@@ -338,6 +427,7 @@ export function useLogSync({
         cloudUrl: cloudLink(site, log.sha256),
         uploadError: undefined,
         retryAt: undefined,
+        teamFolder: log.folder ?? undefined,
       });
       notify(`Saved ${log.name} to the library.`);
     } catch (e) {
@@ -508,6 +598,7 @@ export function useLogSync({
           expectedHash: log.id,
           detail: config.uploadDetail,
           maxBytes: Math.round(config.maxUploadMB * 1e6),
+          folder: config.uploadFolder || null,
         });
         await updateLog(log.id, {
           upload: "uploaded",
@@ -515,6 +606,7 @@ export function useLogSync({
           cloudUrl: sent.url,
           uploadError: undefined,
           retryAt: undefined,
+          ...(config.uploadFolder && !log.teamFolder ? { teamFolder: config.uploadFolder } : {}),
         });
         if (!sent.alreadyUploaded)
           notify(`Shared ${log.name} with the team: ${megabytes(sent.size)} → ${megabytes(sent.storedSize)} uploaded.`);
@@ -537,7 +629,7 @@ export function useLogSync({
       void upload();
     }, 5000);
     return () => clearInterval(timer);
-  }, [logs, signedIn, site, config.cloudPaused, config.uploadDetail, config.maxUploadMB, updateLog, notify]);
+  }, [logs, signedIn, site, config.cloudPaused, config.uploadDetail, config.maxUploadMB, config.uploadFolder, updateLog, notify]);
 
   const queued = logs.filter(
     (l) => l.upload === "queued" || l.upload === "error",
@@ -568,6 +660,9 @@ export function useLogSync({
     downloadSelected,
     cloud,
     refreshCloud,
+    loadCloudFolder,
+    moveCloudLogs,
+    renameCloudFolder,
     saveFromCloud,
     saving,
     toggleSelected: (path: string, on: boolean) =>
