@@ -195,7 +195,9 @@ const tagFace = (family: TagFamily, tagId: number | undefined) => {
   // Every tag without a known ID is the same smiley.
   const faceKey = `${family}|${tagId ?? "smile"}`;
   let face = tagFaces.get(faceKey);
-  if (!face) tagFaces.set(faceKey, (face = new THREE.MeshStandardMaterial({ map: tagTexture(family, tagId), roughness: 0.8 })));
+  // Drawn a little toward the camera in depth (polygon offset): a print lies a millimetre over its
+  // sheet, and from across the field that is less than the depth buffer can tell apart.
+  if (!face) tagFaces.set(faceKey, (face = new THREE.MeshStandardMaterial({ map: tagTexture(family, tagId), roughness: 0.8, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4 })));
   return face;
 };
 const printGeometries = new Map<string, THREE.PlaneGeometry>();

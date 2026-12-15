@@ -13,6 +13,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tagCells } from "../src/three/aprilTags.ts";
 import type { SceneReport } from "../src/three/inspect.ts";
+import { writeFakeAscopeAsset } from "../../scripts/desktop-bridge.mjs";
 import { desktop, dialogPicks } from "./reviewBridge";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -36,7 +37,8 @@ const fixture = (name: string) => JSON.parse(readFileSync(join(here, "fixtures",
 // The season fields ship with the app (pnpm build fetches them into public/ascope); CI builds first.
 test.skip(!existsSync(join(FIELDS, "index.json")) && !process.env.CI, "needs the season field models (run pnpm build once)");
 // One at a time, in one worker: each draws a whole field with software WebGL on CI, and two at once starve each other.
-test.describe.configure({ mode: "default", timeout: 480_000 });
+// Full resolution (see shot()) in software WebGL: the 2025 test draws about 60 pictures of the whole field.
+test.describe.configure({ mode: "default", timeout: 900_000 });
 
 // WPILib's quaternion is w, x, y, z.
 const rotate = (q: number[], v: V3): V3 => {
@@ -120,10 +122,31 @@ async function recordedRobot(page: Page, frames: Frame[]) {
   );
 }
 
-async function openLive(page: Page, repo: string, frames: Frame[], name: string) {
+/**
+ * Pauses the recorded sim (the test pins each frame it shows, so sim time doesn't matter): software
+ * WebGL draws a field in seconds, the sim then reads as falling behind, and the view would step down
+ * to fewer pixels (Live3D's quality steps), so the pictures would not be what a GPU shows. With a GPU
+ * the view keeps up at full quality (checked on an RTX 3060: 1.0x, no "draws 3D too slowly").
+ */
+async function holdQuality(page: Page) {
+  await page.getByRole("button", { name: "Pause" }).click();
+  await expect(page.getByRole("button", { name: "Resume" })).toBeVisible();
+}
+
+/**
+ * Opens the live sim. `decoy`: another version of the season's field installed on this computer (a
+ * small generated model in an AdvantageScope-like folder); the view must still draw the field the
+ * season names (WPILib's layout), which ships with the app.
+ */
+async function openLive(page: Page, repo: string, frames: Frame[], name: string, decoy?: string) {
   const bundledRequests: string[] = [];
   // Its own app data: another test's download of a fake field model must not stand in for the shipped one.
-  await desktop(page, repo, { bundled: FIELDS, bundledRequests, dataDir: mkdtempSync(join(tmpdir(), "mayhem-visual-")) });
+  const state = await desktop(page, repo, { bundled: FIELDS, bundledRequests, dataDir: mkdtempSync(join(tmpdir(), "mayhem-visual-")) });
+  if (decoy) {
+    const root = join(mkdtempSync(join(tmpdir(), "mayhem-visual-")), "autoAssets");
+    writeFakeAscopeAsset(root, decoy);
+    state.ascope.roots.push(root);
+  }
   await recordedRobot(page, frames);
   await page.setViewportSize({ width: 1500, height: 950 });
   await page.goto("/");
@@ -134,6 +157,7 @@ async function openLive(page: Page, repo: string, frames: Frame[], name: string)
   await page.keyboard.press("Escape");
   await page.getByRole("navigation", { name: "Suite tools" }).getByRole("button", { name: "Simulation" }).click();
   await page.getByRole("button", { name: "Start", exact: true }).click();
+  await holdQuality(page);
   const view = page.getByRole("region", { name: "Field in 3D" });
   await expect(view).toBeVisible();
   await expect(view.locator(".mx-live-3d-status")).toHaveCount(0, { timeout: 180_000 });
@@ -176,6 +200,11 @@ async function look(page: Page, eye: V3, at: V3) {
   await expect.poll(async () => (await report(page)).frames, { timeout: 10_000 }).toBeGreaterThan(before);
 }
 async function shot(page: Page, name: string) {
+  // Drawn at full quality: at least one pixel per screen pixel. Below that (the view's quality steps when the
+  // sim falls behind) bolts, rivets and edges turn to speckle that crawls as the camera moves, and tags blur.
+  const [drawn, css] = await page.locator(".mx-live-3d canvas").first().evaluate((c: HTMLCanvasElement) => [c.width, c.clientWidth]);
+  expect(drawn, `${name}: the 3D view draws every screen pixel (${drawn} for ${css})`).toBeGreaterThanOrEqual(css);
+  await expect(page.locator(".mx-live-3d-slow"), `${name}: no "draws 3D too slowly" banner`).toHaveCount(0);
   // WebGL submits work before the browser presents the canvas to screenshots.
   await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
   mkdirSync(SHOTS, { recursive: true });
@@ -280,6 +309,55 @@ async function luminance(page: Page, path: string) {
   return { at: (x: number, y: number) => data[Math.round(y) * width + Math.round(x)] };
 }
 
+/** Where field point `p` is drawn on the canvas (CSS pixels from its top left), seen from `eye` looking at `at` (the view's 45° camera). */
+function project(p: V3, eye: V3, at: V3, w: number, h: number): [number, number] {
+  const unit = (a: V3): V3 => {
+    const l = len(a);
+    return [a[0] / l, a[1] / l, a[2] / l];
+  };
+  const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const forward = unit(sub(at, eye));
+  const right = unit(cross(forward, [0, 0, 1]));
+  const up = cross(right, forward);
+  const d = sub(p, eye);
+  const t = Math.tan((22.5 * Math.PI) / 180);
+  return [((dot(d, right) / (dot(d, forward) * t * (w / h)) + 1) / 2) * w, ((1 - dot(d, up) / (dot(d, forward) * t)) / 2) * h];
+}
+
+/**
+ * A flat, dark face seen from across the field is one even colour: no speckle (pixels of another surface
+ * showing through where two surfaces fight over depth, or sub-pixel parts crawling), the same after two
+ * slight camera moves. `corners`: a patch of the face (field metres) with nothing on it; `surface`: what a
+ * pick through its middle must hit first. Fails on more than 1% stray pixels in any of the three pictures.
+ */
+async function flatFace(page: Page, name: string, eye: V3, at: V3, corners: V3[], surface: RegExp) {
+  const canvas = page.locator(".mx-live-3d canvas").first();
+  const region = await page.getByRole("region", { name: "Field in 3D" }).boundingBox();
+  const c = (await canvas.boundingBox())!;
+  const strays: number[] = [];
+  for (const [k, nudge] of ([[0, 0, 0], [0.012, -0.009, 0.006], [-0.008, 0.011, -0.004]] as V3[]).entries()) {
+    const from = add(eye, nudge);
+    await look(page, from, at);
+    const path = await shot(page, k ? `${name}-moved-${k}` : name);
+    const img = await luminance(page, path);
+    const px = corners.map((p) => project(p, from, at, c.width, c.height));
+    const middle = px.reduce((m, q) => [m[0] + q[0] / px.length, m[1] + q[1] / px.length], [0, 0]);
+    const hit = (await page.evaluate(([x, y]) => (document.querySelector(".mx-live-3d canvas") as any).mayhem3d.pick(x, y), middle))[0];
+    expect(hit?.path, `${name}: the patch is the face (${JSON.stringify(hit)})`).toMatch(surface);
+    // Every pixel inside the patch (shrunk a pixel from its edges), against the patch's median.
+    const [x0, x1] = [Math.min(...px.map((q) => q[0])) + 1, Math.max(...px.map((q) => q[0])) - 1];
+    const [y0, y1] = [Math.min(...px.map((q) => q[1])) + 1, Math.max(...px.map((q) => q[1])) - 1];
+    const values: number[] = [];
+    for (let y = Math.ceil(y0); y <= y1; y++) for (let x = Math.ceil(x0); x <= x1; x++) values.push(img.at(c.x - region!.x + x, c.y - region!.y + y));
+    expect(values.length, `${name}: the patch covers enough pixels`).toBeGreaterThan(400);
+    const median = [...values].sort((p, q) => p - q)[values.length >> 1];
+    expect(median, `${name}: the face is dark`).toBeLessThan(0.35);
+    strays.push(values.filter((v) => Math.abs(v - median) > 0.08).length / values.length);
+  }
+  console.log(`${name}: stray pixels ${strays.map((s) => (s * 100).toFixed(2) + "%").join(", ")}`);
+  for (const s of strays) expect(s, `${name}: stray pixels on a flat face (speckle), in each of three slightly moved pictures`).toBeLessThan(0.01);
+}
+
 /**
  * Finds a tag's 10x10 grid (white margin, black border, data) in a picture near (cx, cy) with cells
  * about `cell0` pixels: the place and size whose cell centres match the pattern best. Returns it
@@ -354,7 +432,8 @@ test("2025 REEFSCAPE: Pivotvator's live sim draws every coral and algae where it
   const frames = fixture("pivotvator-abba.json");
   const field = { length: 17.548, width: 8.052 };
   const repo = projectRepo({ name: "2025 REEFSCAPE", width: field.length, height: field.width }, { x: frames[0].RobotPose[0], y: frames[0].RobotPose[1] }, ROBOT);
-  await openLive(page, repo, frames, "Competition");
+  // AdvantageScope keeps 2025's AndyMark field too, listed before the welded one: the view must still draw WPILib's welded field.
+  await openLive(page, repo, frames, "Competition", "Field3d_2025FRCFieldAndyMarkV3");
 
   // Every frame of the run: pieces, robot parts, nothing off the field (and the view keeps up).
   for (let i = 0; i < frames.length; i += 8) checkFrame(await showFrame(page, frames, i), frames[i], field, { coral: true, algae: true });
@@ -419,10 +498,14 @@ test("2025 REEFSCAPE: Pivotvator's live sim draws every coral and algae where it
     16: [5.9875, -0.0038, 1.3017], 17: [4.0739, 3.3063, 0.3081], 18: [3.6576, 4.0259, 0.3081], 19: [4.0739, 4.7455, 0.3081], 20: [4.9047, 4.7455, 0.3081],
     21: [5.321, 4.0259, 0.3081], 22: [4.9047, 3.3063, 0.3081],
   };
+  // Measured on the model's geometry (each tag sheet's outer face), not on pixels: the shipped welded field has
+  // every tag within 3.1 mm of WPILib's (AdvantageScope's AndyMark field: up to 3.2 cm). Each FE-00083 is a plate printed on both sides: its back
+  // print, 7 mm behind, faces into the structure.
   for (const [id, at] of Object.entries(WELDED_2025)) {
     const spots = r.tagSpots.filter((s) => s.id === Number(id));
     expect(spots.length, `tag ${id} is modelled`).toBeGreaterThan(0);
-    for (const s of spots) expect(len(sub(s.center, at)), `tag ${id} at WPILib's ${at}`).toBeLessThan(0.03);
+    expect(Math.min(...spots.map((s) => len(sub(s.center, at)))), `tag ${id}'s face on WPILib's ${at}`).toBeLessThan(0.005);
+    for (const s of spots) expect(len(sub(s.center, at)), `tag ${id}'s plate at WPILib's ${at}`).toBeLessThan(0.012);
   }
 
   // Tag 18 face on, close: its 6x6 data cells are tag36h11 #18's, each a clean square, the same frame after frame.
@@ -431,12 +514,15 @@ test("2025 REEFSCAPE: Pivotvator's live sim draws every coral and algae where it
   await tagPicture(page, "2025-apriltag-18", 18, tag, [-1, 0, 0]);
   // A slanted one too (the blue coral station's, 54° to the field's axes), where a grid can't line up with its cells.
   const station = (await report(page)).tags.find((t) => t.id === 12 && dot(t.normal, sub([field.length / 2, field.width / 2, t.center[2]], t.center)) > 0)!;
-  expect(len(sub(station.center, [0.8512, 0.6553, 1.4859])), "tag 12's print on WPILib's tag 12").toBeLessThan(0.03);
+  expect(len(sub(station.center, [0.8512, 0.6553, 1.4859])), "tag 12's print on WPILib's tag 12").toBeLessThan(0.012);
   await tagPicture(page, "2025-apriltag-12", 12, station.center, station.normal);
   await look(page, [tag[0] - 1.6, tag[1] + 1.2, 0.9], tag);
   await shot(page, "2025-apriltag-18-angle");
   await look(page, [-0.5, 4.03, 3.2], [6, 4.03, 0]);
   await shot(page, "2025-field-from-blue-wall");
+  // The reef base's dark face beside tag 18, from the blue wall (5 m): no speckle.
+  const reefFace: V3[] = [[3.66, 4.2, 0.12], [3.66, 4.4, 0.12], [3.66, 4.4, 0.4], [3.66, 4.2, 0.4]];
+  await flatFace(page, "2025-speckle-reef-base", [-0.5, 4.03, 3.2], [6, 4.03, 0], reefFace, /^Mesh: field \/ mat_\d+/);
   // The blue coral stations (tags 12 and 13): chute, wall and floor where the field has them.
   await look(page, [2.9, 1.9, 1.7], [0.6, 0.55, 0.7]);
   await shot(page, "2025-coral-station-right");
@@ -462,6 +548,9 @@ test("2026 REBUILT: the live sim draws every Fuel where the robot code's sim has
   await shot(page, "2026-robot-and-fuel");
   await look(page, [-0.5, field.width / 2, 3.2], [6, field.width / 2, 0]);
   await shot(page, "2026-field-from-blue-wall");
+  // The blue hub's black band beside tags 25 and 26, from the blue wall: no speckle.
+  const band: V3[] = [[4.02, 3.55, 1.04], [4.02, 3.85, 1.04], [4.02, 3.85, 1.2], [4.02, 3.55, 1.2]];
+  await flatFace(page, "2026-speckle-hub-band", [-0.5, field.width / 2, 3.2], [6, field.width / 2, 0], band, /^Mesh: field \/ mat_\d+/);
   const tag = r.tags.find((t) => t.id === 26)!;
   await tagPicture(page, "2026-apriltag-26", 26, tag.center, tag.normal);
 });
@@ -522,6 +611,7 @@ test("the robot close-up orbits, pans and zooms by hand, resets on double-click,
   await page.reload();
   await page.getByRole("navigation", { name: "Suite tools" }).getByRole("button", { name: "Simulation" }).click();
   await page.getByRole("button", { name: "Start", exact: true }).click();
+  await holdQuality(page);
   await expect(page.getByRole("region", { name: "Field in 3D" })).toBeVisible();
   await expect(page.locator(".mx-live-3d-status")).toHaveCount(0, { timeout: 180_000 });
   await showFrame(page, frames, 0);
