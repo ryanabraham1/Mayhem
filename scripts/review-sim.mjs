@@ -16,7 +16,8 @@ const git = async (repo, args) => (await run("git", ["-C", repo, ...args], { max
 export const PROBE = fileURLToPath(new URL("../app/src/suite/core/review/probe.cpp", import.meta.url));
 const hash = (text) => createHash("sha256").update(text).digest("hex").slice(0, 16);
 const platform = process.platform === "darwin" ? ["Osxuniversal", "osxuniversal"] : process.platform === "win32" ? ["Windowsx86-64", "windowsx86-64"] : ["Linuxx86-64", "linuxx86-64"];
-const exePath = (src) => join(src, "build/install/frcUserProgramTest", platform[1], "release", process.platform === "win32" ? "frcUserProgramTest.exe" : "frcUserProgramTest");
+// On Windows the install folder holds a .bat launcher and, in lib/, the program beside its DLLs.
+const exePath = (src) => join(src, "build/install/frcUserProgramTest", platform[1], "release", ...(process.platform === "win32" ? ["lib", "frcUserProgramTest.exe"] : ["frcUserProgramTest"]));
 
 async function javaHome() {
   if (process.env.JAVA_HOME) return process.env.JAVA_HOME;
@@ -105,13 +106,14 @@ export const buildWorkers = (memory = freemem(), cores = availableParallelism())
 
 async function gradleBuild(src, sha) {
   const env = { ...process.env, MAYHEM_BUILD_SHA: sha, MAYHEM_BUILD_BRANCH: "sim proof", ...((await javaHome()) ? { JAVA_HOME: await javaHome() } : {}) };
+  // Node runs a .bat only through a shell (spawn EINVAL otherwise); the arguments are fixed words, nothing to quote.
   const gradlew = process.platform === "win32" ? "gradlew.bat" : "./gradlew";
   if (!existsSync(join(src, gradlew))) throw new Error(`No Gradle wrapper (${gradlew}) at the top of the robot repository: the sim proof builds from ${src}.`);
   const task = `installFrcUserProgramTest${platform[0]}ReleaseGoogleTestExe`;
   let log = "";
   for (const offline of [true, false]) {
     try {
-      const out = await run(gradlew, [task, "-q", `--max-workers=${buildWorkers()}`, ...(offline ? ["--offline"] : [])], { cwd: src, env, maxBuffer: 64 << 20 });
+      const out = await run(process.platform === "win32" ? `"${join(src, gradlew)}"` : gradlew, [task, "-q", `--max-workers=${buildWorkers()}`, ...(offline ? ["--offline"] : [])], { cwd: src, env, maxBuffer: 64 << 20, shell: process.platform === "win32" });
       log = out.stdout + out.stderr;
       if (existsSync(exePath(src))) return;
     } catch (e) {

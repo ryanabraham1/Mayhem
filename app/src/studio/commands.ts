@@ -36,6 +36,8 @@ export interface StudioHost {
   video?: VideoHost;
   /** Camera recordings downloaded from Orion (the desktop app keeps them on disk); without it the Cameras view is empty. */
   cameras?: CameraHost;
+  /** Whether the app's own simulation is running (its NetworkTables at 127.0.0.1:5810): Studio offers to connect to it. */
+  simRunning?: boolean;
 }
 
 const need = (): LogData => {

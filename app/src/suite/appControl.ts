@@ -3,6 +3,7 @@ import { registerCommands } from "../control/registry";
 import { bridgeEnabled, onBridgeEnabled, startBridge } from "../control/bridge";
 import { useLogLibrary } from "./logLibrary";
 import { desktop } from "./native";
+import { isExtraWindow } from "./windows";
 import { accents, type Accent, type ThemeChoice } from "./settings/theme";
 import { formatCustom, isHexColor, parseCustom } from "../palette";
 import type { SuiteState } from "./useSuiteProject";
@@ -108,7 +109,8 @@ export function useAppControl(control: Control) {
     // On by default in the desktop app; in a browser only after the user turns it on in Settings.
     let stop: (() => void) | null = null;
     const sync = () => {
-      const on = bridgeEnabled(desktop);
+      // One agent bridge for the app: the first window's.
+      const on = bridgeEnabled(desktop) && !isExtraWindow();
       if (on && !stop) stop = startBridge({ app: "Mayhem", version: appPackage.version, status });
       if (!on && stop) {
         stop();

@@ -55,7 +55,12 @@ async function liveRobot(page: Page) {
         fetched.push(args.name);
         throw new Error("Could not download the field model (offline).");
       }
-      if (cmd === "sim_session_start") return { id: "session-1", folder: "/sim/sessions/session-1", state: JSON.stringify(state()) };
+      if (cmd === "sim_session_start") {
+        robot.stopped = false;
+        (robot as any).started = true;
+        return { id: "session-1", folder: "/sim/sessions/session-1", state: JSON.stringify(state()) };
+      }
+      if (cmd === "sim_session_running") return !!(robot as any).started && !robot.stopped;
       if (cmd === "sim_session_stop") {
         robot.stopped = true;
         return { log: "/sim/sessions/session-1/robot.wpilog", result: null };
@@ -186,4 +191,24 @@ test("the live 3D view shows the season field that ships with the app, without d
   await expect(view.locator(".mx-live-3d-status")).toHaveCount(0);
   expect(await page.evaluate(() => (window as any).__liveFetched)).toEqual([]);
   await page.screenshot({ path: test.info().outputPath("live-bundled-field.png") });
+});
+
+test("Watch in Studio opens Studio in a window of its own, streaming the running sim", async ({ page, context }) => {
+  await desktop(page, fixtureRepo());
+  await liveRobot(page);
+  await page.goto("/");
+  await page.getByRole("navigation", { name: "Suite tools" }).getByRole("button", { name: "Simulation" }).click();
+  await page.getByRole("button", { name: "Choose robot code folder" }).click();
+  await page.getByRole("button", { name: "Start", exact: true }).click();
+  await expect(page.getByRole("list", { name: "Activity" })).toContainText("Started on the blue alliance");
+  // The sim keeps running in this window (leaving the Simulation page would end it); Studio opens beside it.
+  const opened = context.waitForEvent("page");
+  await page.getByRole("button", { name: "Watch in Studio" }).click();
+  const studio = await opened;
+  const url = new URL(studio.url());
+  expect(url.searchParams.get("page")).toBe("studio");
+  expect(url.searchParams.get("sim")).toBe("1");
+  expect(url.searchParams.get("window")).toBeTruthy();
+  await expect(page.getByRole("heading", { name: "Simulation", level: 1 })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeEnabled();
 });

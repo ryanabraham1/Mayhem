@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Box, Cpu, Eraser, Gamepad2, Keyboard, ListChecks, PanelRightClose, PanelRightOpen, Pause, Play, RefreshCw, SlidersHorizontal, Square, Timer, TriangleAlert, Workflow, X, type LucideIcon } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Box, Cpu, Eraser, Gamepad2, Keyboard, ListChecks, PanelRightClose, PanelRightOpen, Pause, Radio, Play, RefreshCw, SlidersHorizontal, Square, Timer, TriangleAlert, Workflow, X, type LucideIcon } from "lucide-react";
 import { FieldArt } from "../FieldArt";
 import type { MachineManifest } from "../core/machines.ts";
 import type { Season } from "../core/seasons.ts";
@@ -7,6 +7,7 @@ import type { Button as PadButton } from "../core/review/scenarios.ts";
 import { buttonPurposes, KEYS, type LiveState, type Pad } from "../core/review/livesim.ts";
 import { Button, EmptyState, IconButton, NumberField, Segmented, Toggle } from "../ui";
 import type { LiveSim as Live } from "./useLiveSim";
+import { openAppWindow } from "../windows";
 import "./livesim.css";
 
 // three.js loads with the 3D view, not with the app.
@@ -35,9 +36,19 @@ const savedView = (): "3d" | "2d" => {
 export function LiveActions({ live }: { live: Live }) {
   if (live.status !== "running" && live.status !== "stopping") return null;
   return (
-    <Button icon={Square} disabled={live.status !== "running"} onClick={() => void live.stop()}>
-      Stop
-    </Button>
+    <>
+      <Button
+        icon={Radio}
+        disabled={live.status !== "running"}
+        title="Open Studio in a new window, streaming this sim's NetworkTables, to watch any signal while you drive"
+        onClick={() => void openAppWindow("studio", { sim: true, title: "Studio" }).catch((e) => live.note(String(e), "bad"))}
+      >
+        Watch in Studio
+      </Button>
+      <Button icon={Square} disabled={live.status !== "running"} onClick={() => void live.stop()}>
+        Stop
+      </Button>
+    </>
   );
 }
 

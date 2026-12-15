@@ -13,15 +13,19 @@ import { convertHootOnDesktop, CtreLicenseDialog } from "./hoot";
 import { desktopVideoHost, openDesktopWindow } from "./desktopStudio";
 import { desktopCameraHost } from "../cameras";
 import { showCamerasFor } from "../../studio/video/cameraPane";
+import { useSimRunning } from "../simRunning";
 
 /** Studio inside the app: logs from the app's library and, on the desktop, from disk. */
 export default function StudioPage() {
   const { logs } = useLogLibrary();
   const pending = useStudioLink((s) => s.pending);
   const { host: robot, update: updateRobot } = useRobot();
+  const simRunning = useSimRunning();
+  const simRequested = useStudioLink((s) => s.simRequested);
   const host = useMemo<StudioHost>(
     () => ({
       robot,
+      simRunning,
       // Studio's shorthands (a team number, "sim") become a plain address the Robot page can connect to.
       // The same robot under another spelling changes nothing, so the Robot page's connection stays up.
       setRobot: (address) => {
@@ -70,8 +74,14 @@ export default function StudioPage() {
           }
         : {}),
     }),
-    [logs, robot, updateRobot],
+    [logs, robot, updateRobot, simRunning],
   );
+  // Asked to watch the app's simulation (the Simulation page, or a window opened for it): connect once it runs.
+  useEffect(() => {
+    if (!simRequested || !simRunning) return;
+    useStudioLink.setState({ simRequested: 0 });
+    if (!useStudio.getState().live) useStudio.getState().connectLive("sim", { source: "nt" });
+  }, [simRequested, simRunning]);
   // The shell names the open log beside its file status.
   useEffect(() => {
     const name = (log: { name: string } | null) => useStudioLink.setState({ openLog: log?.name ?? null });

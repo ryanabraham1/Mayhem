@@ -5,6 +5,7 @@ import { compileSteps, type Button, type ProbeStep } from "../core/review/scenar
 import { DRIVE_KEYS, idlePad, liveScene, loopsFor, mergePads, padFromGamepad, padFromKeys, padSteps, planToState, SCENE_TOPICS, withButtons, type LiveScene, type LiveState, type Pad } from "../core/review/livesim.ts";
 import probe from "../core/review/probe.cpp?raw";
 import { invoke } from "../native";
+import { refreshSimRunning } from "../simRunning";
 
 export type LiveStatus = "idle" | "building" | "starting" | "running" | "stopping" | "error";
 export interface LiveEvent {
@@ -33,6 +34,10 @@ const typing = (target: EventTarget | null) =>
  */
 export function useLiveSim(repo: string, driving = true) {
   const [status, setStatus] = useState<LiveStatus>("idle");
+  // Other windows' Studio learns that this sim started or stopped (and so can connect to it) without waiting.
+  useEffect(() => {
+    if (status === "running" || status === "idle" || status === "error") refreshSimRunning();
+  }, [status]);
   const [error, setError] = useState<string>();
   const [state, setState] = useState<LiveState>();
   const [trail, setTrail] = useState<{ x: number; y: number }[]>([]);
@@ -347,6 +352,8 @@ export function useLiveSim(repo: string, driving = true) {
     /** Reads the simulated devices at the next tick. */
     readDevices: () => void (wantDevices.current = true),
     clearTrail: () => setTrail([]),
+    /** Adds a line to the events list. */
+    note,
   };
 }
 export type LiveSim = ReturnType<typeof useLiveSim>;
