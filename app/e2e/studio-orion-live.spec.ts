@@ -41,8 +41,15 @@ test("Orion's simulator: each camera drawn from its pose and lens, with the tags
 
     const front = view.getByRole("figure", { name: "Camera front" });
     await expect(front).toHaveAttribute("data-tags", "26");
-    await expect(front.getByRole("img", { name: "Tags seen: 26" })).toBeVisible();
     await expect(front).toContainText("50 fps · 12 ms · tags 26");
+    // Then disconnect: the recorded session stays with the same views, still, so they stop redrawing. (While live
+    // both views redraw with the moving playhead, which on CI's CPU-drawn WebGL slows every step after it.)
+    // (Events here and below: on CPU-drawn WebGL Playwright's wait for a button to hold still can outlast the test.)
+    await page.getByRole("button", { name: "Disconnect", exact: true }).dispatchEvent("click");
+    await expect(page.getByRole("button", { name: "Disconnect", exact: true })).toHaveCount(0);
+    await expect(view).toContainText("Orion simulator · 2 cameras · drawn from each camera's pose");
+    await expect(front).toHaveAttribute("data-tags", "26");
+    await expect(front.getByRole("img", { name: "Tags seen: 26" })).toBeVisible();
     // The outline is where the simulator says tag 26's corners are (no distortion: the same pixels).
     const want = orionTagCorners();
     const points = await front.locator(".st-camera-overlay polygon").getAttribute("points");
@@ -60,11 +67,6 @@ test("Orion's simulator: each camera drawn from its pose and lens, with the tags
     await expect(front.locator("canvas")).toHaveCount(1);
     await expect(back.locator("canvas")).toHaveCount(1);
 
-    // The session recorded stays, with the same views (and still, they stop redrawing).
-    // (Events here and below: on CPU-drawn WebGL Playwright's wait for a button to hold still can outlast the test.)
-    await page.getByRole("button", { name: "Disconnect", exact: true }).dispatchEvent("click");
-    await expect(page.getByRole("button", { name: "Disconnect", exact: true })).toHaveCount(0);
-    await expect(front).toHaveAttribute("data-tags", "26");
     await page.waitForTimeout(1500);
     await view.screenshot({ path: test.info().outputPath("orion-sim-cameras.png") });
     // Enlarge one camera, then back to both.
