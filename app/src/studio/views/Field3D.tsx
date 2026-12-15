@@ -65,6 +65,7 @@ import {
   type PieceShape,
 } from "../../three/advantageScope.ts";
 import { viewTime } from "../timeSelection";
+import { cameraInfo, cameraMount, cameraNow, orionCameras, verticalFov } from "../core/orion.ts";
 
 /** Driver stations: AdvantageScope's order (blue 1-3, red 1-3), or "auto" from the log. Older panes said "blue"/"red". */
 const STATIONS = ["Blue 1", "Blue 2", "Blue 3", "Red 1", "Red 2", "Red 3"];
@@ -491,7 +492,9 @@ export default function Field3D({ pane }: { pane: Pane }) {
     const lowPower = renderMode === "low-power";
     const renderer = new THREE.WebGLRenderer({ antialias, alpha: true, powerPreference: cinematic ? "high-performance" : lowPower ? "low-power" : "default" });
     // Low power: three quarters of the resolution (AdvantageScope's), and at most 30 frames a second (schedule()).
-    renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1) * (lowPower ? 0.75 : 1));
+    // A camera tile (embedded) is one of several drawn at once: at most 20 frames a second, at the screen's own pixels.
+    const embedded = !!pane.options?.embedded;
+    renderer.setPixelRatio(embedded ? 1 : Math.min(2, window.devicePixelRatio || 1) * (lowPower ? 0.75 : 1));
     renderer.toneMapping = THREE.NeutralToneMapping;
     renderer.shadowMap.enabled = cinematic;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -503,6 +506,8 @@ export default function Field3D({ pane }: { pane: Pane }) {
     renderer.domElement.tabIndex = 0;
     el.prepend(renderer.domElement);
     const scene = new THREE.Scene();
+    // Orion cameras' views (core/orion.ts): a frustum each, by camera name, rebuilt when its lens changes.
+    const frustums = new Map<string, { obj: THREE.LineSegments; lens: string }>();
     // CAD materials are physically based: without something to reflect they render black.
     const pmrem = new THREE.PMREMGenerator(renderer);
     scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -569,7 +574,7 @@ export default function Field3D({ pane }: { pane: Pane }) {
     let lastFrame = 0;
     const schedule = () => {
       if (frame || wait || disposed) return;
-      const early = lowPower ? lastFrame + 1000 / 30 - performance.now() : 0;
+      const early = lowPower || embedded ? lastFrame + 1000 / (embedded ? 20 : 30) - performance.now() : 0;
       if (early > 0)
         wait = window.setTimeout(() => {
           wait = 0;
@@ -1359,6 +1364,62 @@ export default function Field3D({ pane }: { pane: Pane }) {
           ghostMaterials.delete(key);
         }
 
+      // Where each Orion camera looks: its true pose (the simulator's camera_pose), else the robot's pose
+      // through its mount (robot_to_camera). Green while it sees a tag. Not drawn in a Cameras tile, which
+      // looks out of one of them.
+      const orion = log && !p.options?.embedded ? orionCameras(log) : [];
+      const drawn = new Set<string>();
+      for (const cam of orion) {
+        const logged = cam.cameraPose ? poses3(log!.valueAt(cam.cameraPose, time))[0] : undefined;
+        const mount = logged ? undefined : cameraMount(log!, cam, time);
+        const at = logged ? poseMatrix(toBlue3(logged, here)) : lead && mount ? poseMatrix(lead).multiply(poseMatrix(mount)) : undefined;
+        if (!at) continue;
+        const info = cam.cameraInfo ? cameraInfo(log!.valueAt(cam.cameraInfo, time)) : undefined;
+        const vfov = info ? verticalFov(info) : 50;
+        const aspect = info ? info.width / info.height : 4 / 3;
+        const lens = `${vfov.toFixed(2)}|${aspect.toFixed(3)}`;
+        let f = frustums.get(cam.name);
+        if (!f || f.lens !== lens) {
+          if (f) (scene.remove(f.obj), f.obj.geometry.dispose());
+          // A pyramid 1.2 m deep in the camera's frame (x out of the lens, y left, z up).
+          const d = 1.2,
+            hz = d * Math.tan((vfov * Math.PI) / 360),
+            hy = hz * aspect;
+          const c = [
+            [d, hy, hz],
+            [d, -hy, hz],
+            [d, -hy, -hz],
+            [d, hy, -hz],
+          ];
+          const pts: number[] = [];
+          for (let i = 0; i < 4; i++) pts.push(0, 0, 0, ...c[i], ...c[i], ...c[(i + 1) % 4]);
+          const geometry = new THREE.BufferGeometry();
+          geometry.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3));
+          const obj = new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color: 0xf59e0b }));
+          obj.matrixAutoUpdate = false;
+          obj.name = `Orion camera ${cam.name}`;
+          obj.userData.orionCamera = cam.name;
+          scene.add(obj);
+          f = { obj, lens };
+          frustums.set(cam.name, f);
+        }
+        f.obj.matrix.copy(at);
+        f.obj.matrixWorldNeedsUpdate = true;
+        const sees = cameraNow(log!, cam, time).tagIds.length > 0;
+        (f.obj.material as THREE.LineBasicMaterial).color.set(sees ? 0x22c55e : 0xf59e0b);
+        f.obj.userData.seesTag = sees;
+        drawn.add(cam.name);
+      }
+      // What is drawn, for tests and the app driver: each camera and whether it sees a tag.
+      const orionText = [...drawn].map((n) => `${n}:${frustums.get(n)!.obj.userData.seesTag ? "sees" : "none"}`).join(",");
+      if (renderer.domElement.dataset.orionCameras !== orionText) renderer.domElement.dataset.orionCameras = orionText;
+      for (const [name, f] of frustums)
+        if (!drawn.has(name)) {
+          scene.remove(f.obj);
+          f.obj.geometry.dispose();
+          (f.obj.material as THREE.Material).dispose();
+          frustums.delete(name);
+        }
       if (cinematic) scene.traverse(shade);
       // The robot camera looks out of the lead robot's model (else the pane's).
       const cameraTemplate = leadTemplate ?? templateOf(pickRobot(p.options?.robot?.toString()));
@@ -1378,9 +1439,12 @@ export default function Field3D({ pane }: { pane: Pane }) {
       const w = el.clientWidth,
         h = el.clientHeight;
       if (fixedPose) {
-        const res = fixedCam?.resolution ?? [4, 3];
-        const aspect = res[0] / res[1];
-        camera.fov = fixedCam?.fov ? fixedCam.fov / aspect : fovOf(paneRef.current);
+        // A camera override with its own lens (Orion's camera_info, a Cameras tile): its aspect and vertical field of view.
+        const ownAspect = cameraOverride ? Number(p.options?.cameraAspect) : NaN;
+        const lens = Number.isFinite(ownAspect) && ownAspect > 0 ? undefined : fixedCam;
+        const res = lens?.resolution ?? [4, 3];
+        const aspect = lens ? res[0] / res[1] : Number.isFinite(ownAspect) && ownAspect > 0 ? ownAspect : res[0] / res[1];
+        camera.fov = lens?.fov ? lens.fov / aspect : fovOf(paneRef.current);
         camera.aspect = aspect;
         camera.updateProjectionMatrix();
         fixedPose.decompose(camera.position, camera.quaternion, spot);
@@ -1607,6 +1671,7 @@ export default function Field3D({ pane }: { pane: Pane }) {
       for (const seg of segments.values()) seg.drop();
       for (const h of heat.values()) dropHeat(h);
       for (const { line } of lines.values()) line.geometry.dispose();
+      for (const f of frustums.values()) (f.obj.geometry.dispose(), (f.obj.material as THREE.Material).dispose());
       for (const m of [...lineMaterials, ...ghostMaterials.values(), ...materials.values(), mechanismMaterial]) m.dispose();
       for (const part of axisParts) (part.geometry.dispose(), part.material.dispose());
       for (const g of [markerGeometry, boxGeometry, ...Object.values(cones)]) g.dispose();
@@ -1696,6 +1761,13 @@ export default function Field3D({ pane }: { pane: Pane }) {
     return [];
   };
 
+  // A view inside another (a Cameras tile): the drawing alone, with no controls or notes.
+  if (pane.options?.embedded)
+    return (
+      <div className="st-graph st-three-embedded">
+        <div className="st-graph-plot st-three" ref={host} />
+      </div>
+    );
   return (
     <div className="st-graph">
       <div className="st-field-bar">
