@@ -16,6 +16,7 @@ import {
   Cpu,
   FlaskConical,
   ChartSpline,
+  AppWindow,
 } from "lucide-react";
 import { useSuiteProject, type SuiteState } from "./useSuiteProject";
 import { RobotProvider, useLiveStatus, useRobot } from "./robot";
@@ -30,7 +31,8 @@ import { ACCENT_KEY, CUSTOM_KEY, DEFAULT_CUSTOM, formatCustom, parseCustom } fro
 import { desktop } from "./native";
 import { ContextMenuHost } from "./ContextMenu";
 import { installUpdate, startUpdateChecks, useUpdater } from "../updater";
-import { useStudioLink } from "./studio/studioLink";
+import { useStudioLink, watchSimInStudio } from "./studio/studioLink";
+import { isExtraWindow, openAppWindow, windowStart } from "./windows";
 import { useAppControl } from "./appControl";
 import { usePresence } from "../motion";
 import "./suite.css";
@@ -198,9 +200,15 @@ function Shell({
   setTheme: (t: ThemeChoice) => void;
   dark: boolean;
 }) {
-  const [page, setPageState] = useState<Page>(() =>
-    load<Page>(PAGE_KEY, PAGES, "overview"),
-  );
+  // A window opened on a page (windows.ts) starts there; the first window on the page it was last on.
+  const [page, setPageState] = useState<Page>(() => {
+    const start = windowStart().page as Page | undefined;
+    return start && PAGES.includes(start) ? start : load<Page>(PAGE_KEY, PAGES, "overview");
+  });
+  // A window opened to watch the simulation in Studio connects to it.
+  useEffect(() => {
+    if (windowStart().sim) watchSimInStudio();
+  }, []);
   const [accent, setAccent] = useState(() => load<Accent>(ACCENT_KEY, accents, "Purple"));
   const [customColor, setCustomColor] = useState(() => {
     try {
@@ -246,6 +254,8 @@ function Shell({
   const setPage = (p: Page) => {
     setPageState(p);
     if (p !== "autos") s.setPlaying(false);
+    // The page the app reopens on is the first window's.
+    if (isExtraWindow()) return;
     try {
       localStorage.setItem(PAGE_KEY, p);
     } catch {}
@@ -354,6 +364,14 @@ function Shell({
         </nav>
         <div className="mx-top-right">
           <SidebarRobot go={() => setPage("robot")} />
+          <button
+            className="mx-icon-btn"
+            aria-label="Open in new window"
+            title={`Open ${navigation.find((n) => n.id === page)?.name ?? "this page"} in a new window, to see two pages side by side`}
+            onClick={() => void openAppWindow(page, { title: navigation.find((n) => n.id === page)?.name ?? (page === "settings" ? "Settings" : undefined) }).catch((e) => s.notify(String(e)))}
+          >
+            <AppWindow size={16} /><span>New window</span>
+          </button>
           <button
             className={`mx-icon-btn ${page === "settings" ? "is-active" : ""}`}
             aria-label="Settings"
@@ -501,7 +519,8 @@ export default function SuiteApp() {
     } catch {}
   };
   useEffect(() => {
-    if (updateChecksStarted) return;
+    // One window checks for updates: the first.
+    if (updateChecksStarted || isExtraWindow()) return;
     updateChecksStarted = true;
     startUpdateChecks();
   }, []);

@@ -660,6 +660,15 @@ pub async fn sim_session_stop(id: String) -> Result<Stopped, String> {
     .map_err(|e| e.to_string())?
 }
 
+/// Whether a live sim is running in any window: its robot program serves NetworkTables on this
+/// computer (127.0.0.1:5810), so Studio, in this window or another, can stream from it.
+#[tauri::command]
+pub fn sim_session_running() -> bool {
+    let sessions: Vec<_> = live_sessions().lock().map(|m| m.values().cloned().collect()).unwrap_or_default();
+    // A session busy answering a request is running; one whose program exited is not.
+    sessions.iter().any(|s| s.try_lock().map(|mut s| matches!(s.child.try_wait(), Ok(None))).unwrap_or(true))
+}
+
 /// Stops every live sim: the app is closing.
 pub fn stop_all_sessions() {
     let sessions: Vec<_> = live_sessions().lock().map(|mut m| m.drain().map(|(_, s)| s).collect()).unwrap_or_default();

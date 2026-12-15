@@ -516,6 +516,7 @@ export function createBridge(state) {
       if (!session) throw new Error("That live sim has stopped.");
       return JSON.stringify(await session.request(JSON.parse(args.request)));
     }
+    if (cmd === "sim_session_running") return (state.sessions?.size ?? 0) > 0;
     if (cmd === "sim_session_stop") {
       const session = state.sessions?.get(args.id);
       state.sessions?.delete(args.id);

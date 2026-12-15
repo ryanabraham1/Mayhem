@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { isExtraWindow } from "./windows";
 import { desktop, invoke, nativeRead, type RemoteLog } from "./native";
 import type { ReceiptOptions, StoredLog } from "./storage";
 import { countsAfterMove, countsAfterRename, inFolder, normalizeFolder, renamedFolder, type FolderCount } from "./logFolders";
@@ -554,7 +555,8 @@ export function useLogSync({
   const refreshLatest = useRef(refresh);
   refreshLatest.current = refresh;
   useEffect(() => {
-    if (!config.autoPull || !desktop) return;
+    // Logs are collected by the app's first window; another window collecting too would pull each twice.
+    if (!config.autoPull || !desktop || isExtraWindow()) return;
     const timer = setInterval(() => {
       void refreshLatest.current(true);
     }, POLL_MS);
@@ -577,7 +579,7 @@ export function useLogSync({
 
   // Upload queue: one file at a time with exponential retry.
   useEffect(() => {
-    if (!desktop || !signedIn || config.cloudPaused) return;
+    if (!desktop || !signedIn || config.cloudPaused || isExtraWindow()) return;
     const upload = async () => {
       if (uploadInFlight.current) return;
       const log = logs.find(

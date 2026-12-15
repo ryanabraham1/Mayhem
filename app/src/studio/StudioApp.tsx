@@ -344,7 +344,7 @@ const useRobotUi = create<{ settingsOpen: boolean; userOpen: boolean | null }>((
 /** The open log and the logs it can switch to: the app's library, plus whatever the host adds (team cloud). */
 const ROBOT_KEY = "mayhem.studio.robot";
 /** Live NetworkTables: where to connect, the connection's state, and saving what was recorded. */
-function RobotSection({ defaultAddress, setRobot }: { defaultAddress?: string; setRobot?: (address: string) => void }) {
+function RobotSection({ defaultAddress, setRobot, simRunning }: { defaultAddress?: string; setRobot?: (address: string) => void; simRunning?: boolean }) {
   const live = useStudio((s) => s.live);
   const log = useStudio((s) => s.log);
   // In the app the robot address is the app's (the Robot page shows the same one); on its own Studio remembers one.
@@ -375,6 +375,8 @@ function RobotSection({ defaultAddress, setRobot }: { defaultAddress?: string; s
       }
     useStudio.getState().connectLive(a, { source: usePrefs.getState().liveSource });
   };
+  // The app's own simulation: connecting to it leaves the robot address (the real robot's) as it is.
+  const connectSim = () => useStudio.getState().connectLive("sim", { source: "nt" });
   const save = () => {
     const bytes = useStudio.getState().liveBytes();
     if (!bytes) return;
@@ -420,6 +422,14 @@ function RobotSection({ defaultAddress, setRobot }: { defaultAddress?: string; s
           </button>
         )}
       </div>
+      {!live && simRunning && !insecure && (
+        <div className="st-lib-sim" role="group" aria-label="Mayhem's simulation">
+          <p className="st-lib-note">Mayhem's simulation is running on this computer.</p>
+          <button type="button" className="st-btn st-btn-sm st-btn-primary" onClick={connectSim} title="Stream the simulated robot's NetworkTables (127.0.0.1:5810)">
+            <Radio size={13} /> Connect to the sim
+          </button>
+        </div>
+      )}
       {live ? (
         <>
           <p className="st-lib-note" role="status">
@@ -449,7 +459,7 @@ function RobotSection({ defaultAddress, setRobot }: { defaultAddress?: string; s
           <label className="st-search st-lib-address">
             <input value={address} onChange={(e) => setAddress(e.target.value)} placeholder={defaultAddress || "Team, address or sim"} aria-label="Robot address" title="Enter a team number, an address, or sim for a local simulator" spellCheck={false} />
           </label>
-          <button type="submit" className="st-btn st-btn-sm st-btn-primary">
+          <button type="submit" className={simRunning ? "st-btn st-btn-sm" : "st-btn st-btn-sm st-btn-primary"}>
             <Radio size={13} /> Connect
           </button>
         </form>
@@ -534,7 +544,7 @@ function SourcePanel({ host, openFilePicker }: { host: StudioHost; openFilePicke
           </button>
         </section>
       )}
-      <RobotSection defaultAddress={host.robot} setRobot={host.setRobot} />
+      <RobotSection defaultAddress={host.robot} setRobot={host.setRobot} simRunning={host.simRunning} />
       <LiveSessions />
     </aside>
   );
@@ -940,7 +950,7 @@ export function StudioApp({ host = {}, brand, libraryExtra }: { host?: StudioHos
         </div>
           {(log || status === "loading") && <Timeline />}
         </div>
-        {entriesPanel.shown && (log ? <EntryBrowser top={<RobotSection defaultAddress={host.robot} setRobot={host.setRobot} />} /> : <SourcePanel host={host} openFilePicker={() => fileInput.current?.click()} />)}
+        {entriesPanel.shown && (log ? <EntryBrowser top={<RobotSection defaultAddress={host.robot} setRobot={host.setRobot} simRunning={host.simRunning} />} /> : <SourcePanel host={host} openFilePicker={() => fileInput.current?.click()} />)}
       </div>
       {dragging && (log && !live ? <SplitDropzone /> : <div className="st-dropzone">Drop to open</div>)}
       <ExportDialog />
