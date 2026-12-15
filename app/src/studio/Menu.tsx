@@ -25,13 +25,17 @@ export function MenuHost() {
   const { at, items, anchor } = useMenu();
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<[number, number]>([0, 0]);
+  // It grows from the corner nearest what opened it (motion.css).
+  const [origin, setOrigin] = useState("left top");
   useLayoutEffect(() => {
     if (!at || !ref.current) return;
     const r = ref.current.getBoundingClientRect();
     const x = anchor?.align === "right" ? anchor.right - r.width : at[0];
     // Opened from a button near the bottom of the window: above the button instead of over it.
-    const y = anchor && at[1] + r.height > window.innerHeight - 8 && anchor.top - r.height - 4 >= 8 ? anchor.top - r.height - 4 : Math.min(at[1], window.innerHeight - r.height - 8);
+    const above = !!anchor && at[1] + r.height > window.innerHeight - 8 && anchor.top - r.height - 4 >= 8;
+    const y = above ? anchor.top - r.height - 4 : Math.min(at[1], window.innerHeight - r.height - 8);
     setPos([Math.max(8, Math.min(x, window.innerWidth - r.width - 8)), Math.max(8, y)]);
+    setOrigin(`${anchor?.align === "right" ? "right" : "left"} ${above ? "bottom" : "top"}`);
     ref.current.querySelector<HTMLElement>("button")?.focus();
   }, [at, anchor]);
   useEffect(() => {
@@ -118,7 +122,7 @@ export function MenuHost() {
     );
   };
   return (
-    <div ref={ref} className="st-menu" role="menu" style={{ left: pos[0], top: pos[1] }}>
+    <div ref={ref} className="st-menu" role="menu" style={{ left: pos[0], top: pos[1], transformOrigin: origin }}>
       {blocks.map((block, b) =>
         block.heading !== undefined ? (
           <div key={b} role="group" aria-labelledby={`st-menu-h${b}`}>

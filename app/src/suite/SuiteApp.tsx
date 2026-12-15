@@ -32,6 +32,7 @@ import { ContextMenuHost } from "./ContextMenu";
 import { installUpdate, startUpdateChecks, useUpdater } from "../updater";
 import { useStudioLink } from "./studio/studioLink";
 import { useAppControl } from "./appControl";
+import { usePresence } from "../motion";
 import "./suite.css";
 import appPackage from "../../package.json";
 
@@ -414,15 +415,22 @@ function Shell({
           </div>
         )}
       </main>
-      {s.notice && (
-        <div className="mx-toast" role="status">
-          <TriangleAlert size={16} />
-          <span>{s.notice}</span>
-          <button aria-label="Dismiss message" onClick={s.clearNotice}>
-            <X size={15} />
-          </button>
-        </div>
-      )}
+      <Toast text={s.notice} dismiss={s.clearNotice} />
+    </div>
+  );
+}
+
+/** The app's message at the bottom of the window; it sinks away when dismissed instead of vanishing. */
+function Toast({ text, dismiss }: { text: string | null | undefined; dismiss: () => void }) {
+  const { shown, leaving } = usePresence(text);
+  if (!shown) return null;
+  return (
+    <div className="mx-toast" role="status" data-leaving={leaving || undefined} aria-hidden={leaving || undefined}>
+      <TriangleAlert size={16} />
+      <span>{shown}</span>
+      <button aria-label="Dismiss message" onClick={dismiss} disabled={leaving}>
+        <X size={15} />
+      </button>
     </div>
   );
 }

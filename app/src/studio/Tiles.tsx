@@ -1,4 +1,4 @@
-import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { CAMERAS, cameraOf } from "./views/cameraModes.ts";
 import { Activity, Box, Camera, Columns2, Gamepad2, Info, ListChecks, Map as MapIcon, Maximize2, Minimize2, Rows2, ScatterChart, Settings, Sigma, Table2, Terminal, Video, Wrench, X, Move3d, Navigation2 } from "lucide-react";
 import { activeDashboard, autoDashboard, isFieldKind, MENU_KINDS, PANE_LABEL, viewLabel, type Dashboard, type Pane, type PaneKind, type Side, type Tile } from "./core/layout.ts";
@@ -9,6 +9,7 @@ import { addSignalSmart, addToPane } from "./actions";
 import { openMenu, openMenuAt, type MenuItem } from "./Menu";
 import { popOut } from "./popout";
 import { PaneErrorBoundary } from "./PaneErrorBoundary";
+import { animateIn, flip } from "../motion";
 import { MOD } from "./shortcuts";
 import { LineGraph } from "./views/LineGraph";
 import { Field2D, field2dMenu } from "./views/Field2D";
@@ -158,11 +159,36 @@ function splitItems(target: string, side: Side): MenuItem[] {
   });
 }
 
-function PaneFrame({ pane, maximized, setMaximized, locked }: { pane: Pane; maximized: boolean; setMaximized: (id: string | null) => void; locked: boolean }) {
+/** Where each pane was just before a maximize or restore, so the pane that moved grows or shrinks from there. */
+const notedPositions = new Map<string, DOMRect>();
+let notedAt = -Infinity;
+/** The panes each dashboard had when last drawn: a pane not among them was just added (split, Add view). */
+const knownPanes = new Map<string, Set<string>>();
+
+/** Call before maximizing or restoring a pane: notes where the panes are now. */
+export function notePanePositions() {
+  notedPositions.clear();
+  notedAt = performance.now();
+  for (const el of document.querySelectorAll<HTMLElement>(".st-pane[data-pane]")) notedPositions.set(el.dataset.pane!, el.getBoundingClientRect());
+}
+/** Positions noted for the change being drawn now (not one that never redrew the panes). */
+const fresh = () => performance.now() - notedAt < 500;
+
+function PaneFrame({ pane, maximized, setMaximized, locked, appear }: { pane: Pane; maximized: boolean; setMaximized: (id: string | null) => void; locked: boolean; appear: boolean }) {
   const focused = useStudio((s) => s.focused === pane.id);
   const [drop, setDrop] = useState<Side | "center" | null>(null);
   const [renaming, setRenaming] = useState(false);
   const frame = useRef<HTMLElement>(null);
+  // A new pane settles in; after a maximize or restore the moved pane grows or shrinks from where it was and the
+  // panes coming back fade in. Mount only: these never run while a pane draws.
+  useLayoutEffect(() => {
+    const el = frame.current;
+    if (!el) return;
+    const from = fresh() ? notedPositions.get(pane.id) : undefined;
+    if (from) flip(el, from);
+    else if (appear) animateIn(el, [{ opacity: 0, transform: "scale(0.98)" }, { opacity: 1, transform: "none" }]);
+    else if (fresh() && notedPositions.size) animateIn(el, [{ opacity: 0 }, { opacity: 1 }]);
+  }, []);
   const Icon = PANE_ICON[pane.kind];
   const toggleMax = () => setMaximized(maximized ? null : pane.id);
   // The accessible name keeps the kind ("2D field"); the header shows what the pane is ("Field", with 2D/3D beside it).
@@ -343,7 +369,13 @@ function Split({ tile, path, d, render }: { tile: Tile; path: number[]; d: Dashb
 
 export function DashboardView({ d, maximized, setMaximized }: { d: Dashboard; maximized: string | null; setMaximized: (id: string | null) => void }) {
   const log = useStudio((s) => s.log);
-  const render = (pane: Pane) => <PaneFrame key={pane.id} pane={pane} maximized={maximized === pane.id} setMaximized={setMaximized} locked={!!d.locked} />;
+  const seen = knownPanes.get(d.id);
+  // After the panes' own layout effects: they have read the noted positions and whether they are new.
+  useLayoutEffect(() => {
+    knownPanes.set(d.id, new Set(Object.keys(d.panes)));
+    notedPositions.clear();
+  });
+  const render = (pane: Pane) => <PaneFrame key={pane.id} pane={pane} maximized={maximized === pane.id} setMaximized={setMaximized} locked={!!d.locked} appear={!!seen && !seen.has(pane.id)} />;
   if (maximized && d.panes[maximized]) return <div className="st-tiles">{render(d.panes[maximized])}</div>;
   if (!d.root)
     return (

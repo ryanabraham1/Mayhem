@@ -4,7 +4,8 @@ import { bridgeConnected, bridgeEnabled, onBridge, onBridgeEnabled, setBridgeEna
 import { desktop } from "../native";
 import { SEASONS } from "../core/seasons.ts";
 import { recoverySnapshot, download } from "../storage";
-import { Button, PageHeader, Panel, Segmented } from "../ui";
+import { Button, PageHeader, Panel, Segmented, Toggle } from "../ui";
+import { setReduceMotion, useReduceMotionSetting } from "../../motion";
 import { shortcutGroups } from "../autos/ShortcutSheet";
 import { checkForUpdate, installUpdate, useUpdater } from "../../updater";
 import { AgentsPage } from "../agents/AgentsPage";
@@ -36,6 +37,7 @@ export function SettingsPage({
   s: SuiteState;
 }) {
   const u = useUpdater();
+  const reduceMotion = useReduceMotionSetting();
   const busy = ["checking", "downloading", "restarting"].includes(u.phase);
   const ready = u.version && (u.phase === "available" || u.phase === "error");
   return (
@@ -65,6 +67,12 @@ export function SettingsPage({
               setAccent={setAccent}
               customColor={customColor}
               setCustomColor={setCustomColor}
+            />
+            <Toggle
+              label="Reduce motion"
+              hint="Menus, dialogs, pages and panes appear without animating. Also off when your system asks for less motion."
+              checked={reduceMotion}
+              onChange={setReduceMotion}
             />
           </Panel>
           <Panel title="Keyboard shortcuts" icon={Keyboard}>

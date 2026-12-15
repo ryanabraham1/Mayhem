@@ -5,6 +5,9 @@ import { SuiteErrorBoundary } from "./suite/SuiteErrorBoundary";
 import { popoutTarget } from "./studio/popout";
 import { watchPalette } from "./palette";
 import "./styles.css";
+import { applyMotionSetting } from "./motion";
+
+applyMotionSetting();
 
 watchPalette();
 

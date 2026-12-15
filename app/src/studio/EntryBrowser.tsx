@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { MOTION } from "../motion";
 import { ChevronRight, CircleAlert, Copy, Folder, GripVertical, Plus, Search, SlidersHorizontal, Sigma, TriangleAlert, X } from "lucide-react";
 import { formatValue, isExpandableType, structuredType, type LogData } from "./core/source.ts";
 import { saveFile } from "./saveFile";
@@ -220,7 +221,23 @@ export function EntryBrowser({ top }: { top?: React.ReactNode } = {}) {
     walk(tree, 0);
     return out;
   }, [log, tree, query, open]);
-  const toggle = (id: string) => toggleBranch(id);
+  // The folder just opened: its rows drop in for a moment (motion.css, .is-revealed).
+  const [revealed, setRevealed] = useState<string | null>(null);
+  useEffect(() => {
+    if (!revealed) return;
+    const timer = setTimeout(() => setRevealed(null), MOTION.slow);
+    return () => clearTimeout(timer);
+  }, [revealed]);
+  const revealedRows = useMemo(() => {
+    const from = revealed ? rows.findIndex((r) => r.id === revealed) : -1;
+    let to = from;
+    if (from >= 0) while (to + 1 < rows.length && rows[to + 1].depth > rows[from].depth) to++;
+    return [from, to] as const;
+  }, [rows, revealed]);
+  const toggle = (id: string) => {
+    if (!open.has(id)) setRevealed(id);
+    toggleBranch(id);
+  };
   const ROW = 29;
   // Reveal in Signals (from a view's chip): clear the search, open its branches, select it, scroll it into view.
   const revealing = useRef<string | null>(null);
@@ -374,7 +391,7 @@ export function EntryBrowser({ top }: { top?: React.ReactNode } = {}) {
                 aria-label={r.label}
                 tabIndex={0}
                 aria-selected={selected.has(r.id)}
-                className={`st-entry ${r.folder ? "is-folder" : ""} ${selected.has(r.id) ? "is-selected" : ""} ${computed?.problem ? "has-problem" : ""} ${unusable ? "is-unusable" : ""}`}
+                className={`st-entry ${index > revealedRows[0] && index <= revealedRows[1] ? "is-revealed" : ""} ${r.folder ? "is-folder" : ""} ${selected.has(r.id) ? "is-selected" : ""} ${computed?.problem ? "has-problem" : ""} ${unusable ? "is-unusable" : ""}`}
                 style={{ top: index * ROW, paddingLeft: 6 + r.depth * 14 }}
                 onFocus={() => setFocusId(r.id)}
                 onBlur={(e) => {

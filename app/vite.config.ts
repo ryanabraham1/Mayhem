@@ -18,13 +18,14 @@ async function exporterTable() {
   }
 }
 
-// Tauri expects a fixed port and no clearing of its output.
-export default defineConfig(async () => ({
+// Tauri expects a fixed port and no clearing of its output. `vite preview` serves a finished build, so it
+// skips the exporter table (half a minute of git on Windows, longer than the browser tests wait for it).
+export default defineConfig(async ({ isPreview }) => ({
   plugins: [react(), fieldModels()],
   clearScreen: false,
   server: { port: 5173, strictPort: true },
   envPrefix: ["VITE_", "TAURI_"],
-  define: { __MAYHEM_EXPORTER__: JSON.stringify(await exporterTable()) },
+  define: { __MAYHEM_EXPORTER__: JSON.stringify(isPreview ? null : await exporterTable()) },
   build: { target: "es2022", sourcemap: false, chunkSizeWarningLimit: 1500 },
   test: { environment: "jsdom", setupFiles: ["src/test/setup.ts"], exclude: ["e2e/**", "node_modules/**"] },
 }));
