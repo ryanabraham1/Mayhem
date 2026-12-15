@@ -36,7 +36,8 @@ test("Orion's simulator: each camera drawn from its pose and lens, with the tags
     await connect(page, robot.port);
     await addView(page, "Cameras");
     const view = pane(page, "Cameras");
-    await expect(view).toContainText("Orion simulator · 2 cameras · drawn from each camera's pose");
+    // The Cameras view's code loads on first use; beside CPU-drawn WebGL on CI that can take a while.
+    await expect(view).toContainText("Orion simulator · 2 cameras · drawn from each camera's pose", { timeout: 20_000 });
 
     const front = view.getByRole("figure", { name: "Camera front" });
     await expect(front).toHaveAttribute("data-tags", "26");
