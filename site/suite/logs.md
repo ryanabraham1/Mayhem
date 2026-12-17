@@ -20,8 +20,8 @@ The header has the verdict, findings linked to their times, and buttons to expor
 | --- | --- |
 | **Health** | Findings, plus coverage and limits: which signals the findings could and couldn't use. |
 | **Power** | Lowest battery, the voltage graph against the 6.8 V brownout line, energy, and the biggest current draws. Estimated currents are labeled. |
-| **Signals** | Search channels and plot them at the shared cursor. |
-| **Field** | Replay recognized pose data at the same cursor. |
+
+To graph any other signal or replay the robot on the field, use **Signals and field in Studio** beside the tabs: it opens the recording in Studio.
 
 ### Signal mapping
 

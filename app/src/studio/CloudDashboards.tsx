@@ -75,11 +75,17 @@ async function save(request: DashboardRequest, layout: Dashboard) {
   link(layout.id, { id: result.id, revision: result.revision, saved: savedAs(layout) });
 }
 
-/** Start syncing a local dashboard: a private cloud copy only this account sees until it is shared. */
+/** Start syncing a local dashboard. It is shared with the team at once, which is what the Cloud section is for;
+ *  "Make private" in its menu takes it back. */
 export const syncDashboard = (request: DashboardRequest, id: string) => run(async () => {
   const d = studio().workspace.dashboards.find((x) => x.id === id);
   if (!d || cloud().links[id]) return;
   await save(request, d);
+  const l = cloud().links[id];
+  if (l) {
+    const shared = await call<CloudRow>(request, { action: "share", id: l.id, revision: l.revision, shared: true });
+    if (cloud().links[id]?.revision === l.revision) link(id, { ...cloud().links[id], revision: shared.revision });
+  }
   await list(request);
 });
 
@@ -121,14 +127,49 @@ export const shareRow = (request: DashboardRequest, row: CloudRow) => run(async 
   await list(request);
 });
 
-export const copyLink = (site: string, row: CloudRow) => run(async () => {
-  const url = new URL("/studio/index.html", site);
-  url.searchParams.set("dashboard", row.id);
-  const log = new URLSearchParams(location.search).get("log");
+/** The team site's page that signs a teammate in, then opens Studio there with this log and/or this cloud dashboard
+ *  (3256 Tools' /logs/studio forwards both to /studio/index.html). */
+export function teamLink(site: string, { log, dashboard }: { log?: string; dashboard?: string }) {
+  const url = new URL("/logs/studio", site);
   if (log) url.searchParams.set("log", log);
-  await navigator.clipboard.writeText(url.href);
+  if (dashboard) url.searchParams.set("dashboard", dashboard);
+  return url.href;
+}
+
+export const copyLink = (site: string, row: CloudRow) => run(async () => {
+  await navigator.clipboard.writeText(teamLink(site, { dashboard: row.id, log: new URLSearchParams(location.search).get("log") ?? undefined }));
   useCloud.setState({ notice: "Team link copied." });
 });
+
+/** Lists the cloud dashboards again (after signing in, say); false when 3256 Tools can't be reached or isn't signed in. */
+export async function cloudReachable(request: DashboardRequest): Promise<boolean> {
+  try {
+    await list(request);
+    return true;
+  } catch (e) {
+    useCloud.setState({ offline: e instanceof Error ? e.message : String(e) });
+    return false;
+  }
+}
+
+/** Where a dashboard stands for a team link: not in the cloud, in it but private, or shared (with its cloud id). */
+export function dashboardShare(id: string): { state: "local" | "private" } | { state: "shared"; row: string } {
+  const l = cloud().links[id];
+  if (!l) return { state: "local" };
+  const row = cloud().rows.find((r) => r.id === l.id);
+  return row?.shared ? { state: "shared", row: row.id } : { state: "private" };
+}
+
+/** Syncs and shares a dashboard with the team (whatever it takes from where it stands) and gives its cloud id. */
+export async function shareForLink(request: DashboardRequest, id: string): Promise<string> {
+  if (!cloud().links[id]) await syncDashboard(request, id);
+  const l = cloud().links[id];
+  const row = l && cloud().rows.find((r) => r.id === l.id);
+  if (row && !row.shared) await shareRow(request, row);
+  const now = dashboardShare(id);
+  if (now.state !== "shared") throw new Error(cloud().error || "The dashboard could not be shared with the team.");
+  return now.row;
+}
 
 /** Delete a cloud dashboard that has no tab here (one synced from another device). */
 export function deleteRow(request: DashboardRequest, row: CloudRow) {

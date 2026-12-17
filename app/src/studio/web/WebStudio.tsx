@@ -224,6 +224,11 @@ export function WebStudio() {
           return res.json();
         },
       },
+      // The team log in the address bar (rememberLog keeps it there only while that log is open).
+      teamLog: () => {
+        const id = new URLSearchParams(location.search).get("log");
+        return id ? { id, site: location.origin } : { reason: "Only a log from Team logs has a link. Open it from there, or upload it to the team from the Mayhem app first." };
+      },
       openLibraryLog: async (id) => {
         const { name, bytes } = await fetchCloud(api, id);
         await useStudio.getState().openBuffer(name, bytes);

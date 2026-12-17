@@ -23,7 +23,6 @@ import { RobotProvider, useLiveStatus, useRobot } from "./robot";
 import { onRepoChosen, repoProjectFile, samePath, useRepoFollowsProject } from "./robotRepo";
 import { LogLibraryProvider, useLogLibrary } from "./logLibrary";
 import { ProjectPicker } from "./ProjectPicker";
-import { seasonOf } from "./core/seasons.ts";
 import { setRobotTab } from "./robot/robotTab";
 import { ReviewProvider, useReviews } from "./changes/reviewList";
 import { accents, type Accent, type ThemeChoice } from "./settings/theme";
@@ -401,7 +400,7 @@ function Shell({
         {visited.has("sim") && <KeptPage active={page === "sim"}><SimulationPage /></KeptPage>}
         {visited.has("logs") && (
           <KeptPage active={page === "logs"}>
-            <LogsPage season={seasonOf(s.project.field)} notify={s.notify} openRobot={() => { setRobotTab("logs"); setPage("robot"); }} />
+            <LogsPage notify={s.notify} openRobot={() => { setRobotTab("logs"); setPage("robot"); }} />
           </KeptPage>
         )}
         {visited.has("studio") && <KeptPage active={page === "studio"}><StudioPage /></KeptPage>}

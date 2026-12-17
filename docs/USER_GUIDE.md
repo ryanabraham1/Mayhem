@@ -85,14 +85,12 @@ Live inspection uses read-only NT4 subscriptions configured on **Robot**. Manife
 
 ## Import and analyze logs
 
-In **Logs**, import a `.wpilog` recording, then select it in the library. Originals persist locally in IndexedDB. The report includes a verdict, findings linked to their times, coverage information, and four tabs:
+In **Logs**, import a `.wpilog` recording, then select it in the library. Originals persist locally in IndexedDB. The report includes a verdict, findings linked to their times, coverage information, and two tabs:
 
 | Tab | Use |
 | --- | --- |
 | **Health** | Review findings and the signals available to support them. |
 | **Power** | Inspect voltage, brownouts, current, energy and ranked current draws; adjust signal mapping when needed. Estimates are labeled in the report. |
-| **Signals** | Search channels and plot recorded values at the shared playback cursor. |
-| **Field** | Replay recognized pose data at the same cursor. |
 
 Export the original or the analysis report from the recording header. **Studio** opens the recording in Mayhem's own log viewer (graphs, 2D and 3D field, swerve, tables and more); no outside viewer is needed.
 

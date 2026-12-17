@@ -14,6 +14,8 @@ import type { VideoHost } from "./video/videoHost";
 import type { CameraHost } from "./video/cameraHost";
 
 /** Where Studio is hosted can add ways to open logs (the app's library, files on disk). */
+export type TeamLogState = { id: string; site: string } | { name: string; upload: () => Promise<{ id: string; site: string }> } | { reason: string };
+
 export interface StudioHost {
   dashboards?: { request: import("./CloudDashboards").DashboardRequest; site: string };
   openLibraryLog?: (id: string) => Promise<void>;
@@ -37,6 +39,9 @@ export interface StudioHost {
   video?: VideoHost;
   /** Camera recordings downloaded from Orion (the desktop app keeps them on disk); without it the Cameras view is empty. */
   cameras?: CameraHost;
+  /** The open log as a team log, for "Copy link": its id on the team site (`site`), or how to make it one (`upload`, after
+   *  the person agrees), or why it can't be (a file that isn't a team log, not signed in). Without it Studio offers no link. */
+  teamLog?: () => TeamLogState;
   /** Whether the app's own simulation is running (its NetworkTables at 127.0.0.1:5810): Studio offers to connect to it. */
   simRunning?: boolean;
 }

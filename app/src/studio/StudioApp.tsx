@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type SetStateAction } from "react";
-import { ChevronDown, ChevronRight, CloudAlert, CloudCheck, CloudDownload, CloudOff, CloudUpload, Command, Download, FilePlus2, FileText, FolderOpen, Keyboard, Lock, MoreHorizontal, PanelLeft, PanelRight, PictureInPicture2, Plus, Radio, Search, Settings, TriangleAlert, Unplug, Users, X } from "lucide-react";
+import { ChevronDown, ChevronRight, CloudAlert, CloudCheck, CloudDownload, CloudOff, CloudUpload, Command, Download, FilePlus2, FileText, FolderOpen, Keyboard, Link2, Lock, MoreHorizontal, PanelLeft, PanelRight, PictureInPicture2, Plus, Radio, Search, Settings, TriangleAlert, Unplug, Users, X } from "lucide-react";
 import { useStudio } from "./store";
 import { activeDashboard, duplicateDashboard, MENU_KINDS, PANE_LABEL, viewLabel, PALETTE, parseWorkspace, type Dashboard } from "./core/layout.ts";
 import { EntryBrowser } from "./EntryBrowser";
@@ -14,7 +14,7 @@ import { useStudioCommands, type StudioHost } from "./commands";
 import { addFiles, openFiles } from "./actions";
 import { addLibraryLog, OpenLogTools } from "./LogTools";
 import { FolderGroupedList } from "./LibraryFolders";
-import { CloudSync, copyLink, deleteRow, isDirty, openRow, shareRow, stopSyncing, syncDashboard, useCloud, type CloudHost, type CloudRow } from "./CloudDashboards";
+import { CloudSync, cloudReachable, copyLink, dashboardShare, deleteRow, isDirty, openRow, shareForLink, shareRow, stopSyncing, syncDashboard, teamLink, useCloud, type CloudHost, type CloudRow } from "./CloudDashboards";
 import { LiveOptions, useLiveSettingsSummary } from "./LiveOptions";
 import { openExportDialog } from "./ExportDialog";
 import { useSignalTree } from "./signalTree";
@@ -31,7 +31,7 @@ import { ComputedEditorHost } from "./ComputedEditor";
 import { popOut, setWindowOpener, useHubSync } from "./popout";
 import { setVideoHost } from "./video/videoHost";
 import { setCameraHost } from "./video/cameraHost";
-import { usePresence } from "../motion";
+import { MOTION, usePresence } from "../motion";
 import "./studio.css";
 
 function download(name: string, text: string) {
@@ -477,8 +477,43 @@ function RobotSection({ defaultAddress, setRobot, simRunning }: { defaultAddress
   );
 }
 
+/**
+ * "Copy link": a team-site link that opens this log in this dashboard in Studio on the web. What the link needs first,
+ * Studio asks before doing: uploading the log to the team, syncing and sharing the dashboard.
+ */
+async function copyViewLink(host: StudioHost) {
+  const st = useStudio.getState();
+  const team = host.teamLog?.();
+  if (!team) return;
+  if ("reason" in team) return st.notify(team.reason);
+  const dash = activeDashboard(st.workspace);
+  // Signed out of 3256 Tools (or offline), the link still opens the log, in the teammate's own dashboard.
+  const cloud = host.dashboards && (await cloudReachable(host.dashboards.request)) ? host.dashboards : undefined;
+  const share = cloud && dash ? dashboardShare(dash.id) : undefined;
+  const steps = [
+    ...("upload" in team ? [`upload ${team.name} to the team`] : []),
+    ...(share?.state === "local" ? [`sync the dashboard “${dash!.name}” to the cloud and share it with the team`] : share?.state === "private" ? [`share the dashboard “${dash!.name}” with the team`] : []),
+  ];
+  if (steps.length && !window.confirm(`For teammates to see this log in this dashboard, Studio will:\n• ${steps.join("\n• ")}\n\nDo that and copy the link?`)) return;
+  try {
+    if ("upload" in team) st.notify(`Uploading ${team.name} to the team…`);
+    const log = "upload" in team ? await team.upload() : team;
+    const dashboard = !share ? undefined : share.state === "shared" ? share.row : await shareForLink(cloud!.request, dash!.id);
+    const url = teamLink(log.site, { log: log.id, dashboard });
+    const said = dashboard ? "It opens this log in this dashboard in Studio on the team site." : "It opens this log in Studio on the team site. Sign in to 3256 Tools to include this dashboard.";
+    try {
+      await navigator.clipboard.writeText(url);
+      st.notify(`Link copied. ${said}`);
+    } catch {
+      st.notify(`Copy this link: ${url}`);
+    }
+  } catch (e) {
+    st.notify(`Couldn't make the link: ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
 /** The open log first: its name, size, and the ways to open, add or export a log. Hidden while live. */
-function CurrentLogSection({ openFilePicker }: { openFilePicker: () => void }) {
+function CurrentLogSection({ host, openFilePicker }: { host: StudioHost; openFilePicker: () => void }) {
   const log = useStudio((s) => s.log);
   const status = useStudio((s) => s.status);
   const live = useStudio((s) => s.live);
@@ -486,6 +521,11 @@ function CurrentLogSection({ openFilePicker }: { openFilePicker: () => void }) {
     <section className="st-lib-section" aria-label="Current log" hidden={!!live}>
       <div className="st-lib-head">
         <h2>Current log</h2>
+        {log && host.teamLog && (
+          <button className="st-icon-btn" aria-label="Copy link to this view" title="Copy a link that opens this log in this dashboard for teammates (Studio on the team site)" onClick={() => void copyViewLink(host)}>
+            <Link2 size={15} />
+          </button>
+        )}
         {log && (
           <button
             className="st-icon-btn"
@@ -496,6 +536,7 @@ function CurrentLogSection({ openFilePicker }: { openFilePicker: () => void }) {
               openMenuAt(
                 e.currentTarget,
                 [
+                  ...(host.teamLog ? [{ label: "Copy link to this view", run: () => void copyViewLink(host) }] : []),
                   { label: "Export log…", run: openExportDialog },
                   { separator: true },
                   { label: "Close log", run: () => useStudio.getState().closeLog() },
@@ -561,7 +602,7 @@ function LibraryPanel({ host, extra, openFilePicker, overlay, close }: { host: S
   return (
     <aside className={`st-library ${overlay ? "is-overlay" : ""}`} aria-label="Library" onKeyDown={(e) => overlay && e.key === "Escape" && close?.()}>
       {/* Keyed, so the Live robot section moves without losing its state (open after a disconnect). */}
-      <CurrentLogSection openFilePicker={openFilePicker} />
+      <CurrentLogSection host={host} openFilePicker={openFilePicker} />
       <LiveSessions />
       {library && (
         <section className="st-lib-section is-grow">
@@ -683,8 +724,8 @@ export function StudioApp({ host = {}, brand, libraryExtra }: { host?: StudioHos
   libraryNow.current = library;
   const [entries, setEntries] = useState(true);
   // Side panels slide away before they go (motion.css, .st-work[data-leaving]).
-  const libraryPanel = usePresence(library);
-  const entriesPanel = usePresence(entries);
+  const libraryPanel = usePresence(library, MOTION.slow);
+  const entriesPanel = usePresence(entries, MOTION.slow);
   const reveal = useSignalTree((t) => t.reveal);
   useEffect(() => {
     if (reveal) setEntries(true);
