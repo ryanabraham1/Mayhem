@@ -5,7 +5,7 @@ Mayhem works from what the robot records. Nothing here is required: log what you
 | You want | Log this |
 | --- | --- |
 | Log findings and power on [Logs](/suite/logs) | Battery voltage and the brownout flag; loop time; per-device current if you have it. |
-| Pose replay on Logs | The robot pose as a WPILib `Pose2d` struct (blue origin). |
+| The robot on the field in Studio | The robot pose as a WPILib `Pose2d` struct (blue origin). |
 | State machines live and in log replay | Each machine's state and inputs, through a Mayhem observer or your own channels. |
 | "On the robot now" and the commit behind every log | The build stamp below. |
 

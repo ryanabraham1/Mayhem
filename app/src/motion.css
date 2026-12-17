@@ -9,6 +9,8 @@
   /* Quick start, soft landing; nothing overshoots. */
   --mx-ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
   --mx-ease-in: cubic-bezier(0.4, 0, 1, 1);
+  /* A panel sliding on or off: one even glide, no fade. */
+  --mx-ease-slide: cubic-bezier(0.4, 0, 0.2, 1);
   --mx-press: 0.97;
 }
 
@@ -24,6 +26,16 @@
 @keyframes mx-to-left { to { opacity: 0; translate: -12px 0; } }
 @keyframes mx-from-right { from { opacity: 0; translate: 12px 0; } }
 @keyframes mx-to-right { to { opacity: 0; translate: 12px 0; } }
+/* Side panels slide the whole way, and a docked one takes its room with it (a negative margin as wide as the panel),
+ * so the space beside it grows and shrinks with the slide instead of snapping when the panel goes. */
+@keyframes mx-dock-left-in { from { margin-left: calc(-1 * var(--mx-panel-w)); } }
+@keyframes mx-dock-left-out { to { margin-left: calc(-1 * var(--mx-panel-w)); } }
+@keyframes mx-dock-right-in { from { margin-right: calc(-1 * var(--mx-panel-w)); } }
+@keyframes mx-dock-right-out { to { margin-right: calc(-1 * var(--mx-panel-w)); } }
+@keyframes mx-slide-left-in { from { translate: -100% 0; } }
+@keyframes mx-slide-left-out { to { translate: -100% 0; } }
+@keyframes mx-slide-right-in { from { translate: 100% 0; } }
+@keyframes mx-slide-right-out { to { translate: 100% 0; } }
 
 /* Hover and press: colors ease, a button gives a little under the pointer. */
 :is(.mx-btn, .mx-icon-btn, .mx-segmented button, .mx-nav button, .mx-side-robot, .mx-chip-toggle, .mx-menu button, .mx-theme-card,
@@ -74,12 +86,25 @@ dialog:is(.mx-dialog, .st-modal):not([open]) { opacity: 0; scale: 0.97; }
  * highlight eases on and off; a signal folder's rows drop in when it opens. Pane appear and maximize/restore
  * are animated from Tiles.tsx (animateIn, flip). */
 .st-tiles { animation: mx-fade-in var(--mx-dur) var(--mx-ease-out); }
-.st-library { animation: mx-from-left var(--mx-dur) var(--mx-ease-out); }
-.st-library-scrim { animation: mx-fade-in var(--mx-dur) var(--mx-ease-out); }
-.st-entries { animation: mx-from-right var(--mx-dur) var(--mx-ease-out); }
-.st-work[data-leaving~="library"] > .st-library { animation: mx-to-left var(--mx-dur-fast) var(--mx-ease-in) forwards; pointer-events: none; }
-.st-work[data-leaving~="library"] > .st-library-scrim { animation: mx-fade-out var(--mx-dur-fast) var(--mx-ease-in) forwards; pointer-events: none; }
-.st-work[data-leaving~="entries"] > .st-entries { animation: mx-to-right var(--mx-dur-fast) var(--mx-ease-in) forwards; pointer-events: none; }
+.st-work { overflow: clip; }
+.st-library { --mx-panel-w: 224px; animation: mx-dock-left-in var(--mx-dur-slow) var(--mx-ease-slide); }
+.st-entries { --mx-panel-w: 256px; animation: mx-dock-right-in var(--mx-dur-slow) var(--mx-ease-slide); }
+.st-work[data-leaving~="library"] > .st-library { animation: mx-dock-left-out var(--mx-dur-slow) var(--mx-ease-slide) forwards; pointer-events: none; }
+.st-work[data-leaving~="entries"] > .st-entries { animation: mx-dock-right-out var(--mx-dur-slow) var(--mx-ease-slide) forwards; pointer-events: none; }
+/* Lying over the views (a laptop, a narrow window), a panel slides over them and nothing beside it moves. */
+.st-library.is-overlay { animation-name: mx-slide-left-in; }
+.st-work[data-leaving~="library"] > .st-library.is-overlay { animation-name: mx-slide-left-out; }
+@media (max-width: 900px) {
+  .st-library { animation-name: mx-slide-left-in; }
+  .st-entries { animation-name: mx-slide-right-in; }
+  .st-work[data-leaving~="library"] > .st-library { animation-name: mx-slide-left-out; }
+  .st-work[data-leaving~="entries"] > .st-entries { animation-name: mx-slide-right-out; }
+}
+.st-library-scrim { animation: mx-fade-in var(--mx-dur-slow) var(--mx-ease-slide); }
+.st-work[data-leaving~="library"] > .st-library-scrim { animation: mx-fade-out var(--mx-dur-slow) var(--mx-ease-slide) forwards; pointer-events: none; }
+/* The app's navigation and the Logs page's library glide between their widths. */
+.mx-top { transition: width var(--mx-dur-slow) var(--mx-ease-slide), padding var(--mx-dur-slow) var(--mx-ease-slide); }
+.mx-logs-grid { transition: grid-template-columns var(--mx-dur-slow) var(--mx-ease-slide); }
 .st-tab-list, .st-cloud-zone { transition: background-color var(--mx-dur) var(--mx-ease-out), outline-color var(--mx-dur) var(--mx-ease-out); outline: 1px dashed transparent; outline-offset: -1px; }
 .st-entry.is-revealed { animation: mx-drop-in var(--mx-dur) var(--mx-ease-out) backwards; }
 .st-lib-chevron, .st-entry-caret svg, .mx-dock-toggle svg { transition: transform var(--mx-dur-fast) var(--mx-ease-out); }

@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import { ChevronDown, Crosshair, EyeOff, Maximize, RotateCw } from "lucide-react";
+import { ChevronDown, Crosshair, EyeOff, Maximize, RotateCw, X } from "lucide-react";
 import { PALETTE, type Pane, type PaneSignal } from "../core/layout.ts";
 import type { LogData } from "../core/source.ts";
 import { matchPeriods, type Period } from "../core/match.ts";
@@ -621,6 +621,7 @@ export function FieldSources({ pane, dim = "2d", sourceMenu }: { pane: Pane; dim
         const missing = !!log && !s && !(dim === "3d" && isMechanism(log, sig.id));
         const find = (p: Pane) => p.signals.find((x) => x.id === sig.id && x.role === sig.role) ?? sig;
         const patch = (o: FieldObjectOptions) => update((p) => withOptions(p, find(p), o));
+        const remove = () => update((p) => ({ ...p, signals: p.signals.filter((x) => x !== find(p)) }));
         const setHidden = () => update((p) => ({ ...p, signals: p.signals.map((x) => (x === find(p) ? { ...x, hidden: !x.hidden } : x)) }));
         // One dropdown per source: what it is drawn as, its options, visibility and color.
         const menu: MenuItem[] = [
@@ -642,7 +643,7 @@ export function FieldSources({ pane, dim = "2d", sourceMenu }: { pane: Pane; dim
             run: () => update((p) => withOptions({ ...p, signals: p.signals.map((x) => (x === find(p) ? { ...x, color: c } : x)) }, { ...find(p), color: c }, { alliance: false })),
           })),
           { separator: true },
-          { label: "Remove", danger: true, run: () => update((p) => ({ ...p, signals: p.signals.filter((x) => x !== find(p)) })) },
+          { label: "Remove", danger: true, run: remove },
         ];
         const parent = parentOf.get(sig);
         return (
@@ -675,6 +676,9 @@ export function FieldSources({ pane, dim = "2d", sourceMenu }: { pane: Pane; dim
               {pane.signals.length > 1 || type !== "robot" ? <span className="st-src-type">{typeLabel(type, dim)}</span> : null}
               {sig.hidden && <EyeOff size={12} aria-hidden />}
               <ChevronDown size={13} aria-hidden className="st-src-chevron" />
+            </button>
+            <button type="button" className="st-src-x" aria-label={`Remove ${name}`} title={`Remove ${name} from this field`} onClick={remove}>
+              <X size={12} aria-hidden />
             </button>
           </div>
         );

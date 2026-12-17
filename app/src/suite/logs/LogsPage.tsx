@@ -13,23 +13,17 @@ import {
   FolderInput,
   FolderOpen,
   FolderSearch,
-  Map as MapIcon,
-  Pause,
-  Play,
   RefreshCw,
   RotateCcw,
   Search,
   Stethoscope,
   Trash2,
   UploadCloud,
-  Waves,
   ChartSpline,
   LogIn,
 } from "lucide-react";
 import { openInStudio } from "../studio/studioLink";
 import { currentBreakdown, isDeviceCurrentSignal, parsePowerMapping, shortSignalName, type Finding } from "../core/analysis.ts";
-import { PoseReplay } from "../PoseReplay";
-import type { Season } from "../core/seasons.ts";
 import { desktop, invoke } from "../native";
 import { download, type StoredLog } from "../storage";
 import { useLogLibrary } from "../logLibrary";
@@ -53,7 +47,8 @@ import { AtPlayhead, usePlayhead } from "./playhead";
 import { FindingTimeline, SignalChart } from "./SignalChart";
 import { OrionCameras } from "./OrionCameras";
 
-type Tab = "health" | "power" | "signals" | "field";
+/** Signals and the field replay are Studio's; the Logs page is the health check and the power analysis. */
+type Tab = "health" | "power";
 const numeric = ["double", "float", "int64", "number"];
 const BROWNOUT = { value: 6.8, label: "brownout 6.8 V" };
 
@@ -339,16 +334,13 @@ export function TeamCloud({
   );
 }
 
-export function LogsPage({ notify, openRobot, season }: { notify: (m: string) => void; openRobot: () => void; season?: Season }) {
+export function LogsPage({ notify, openRobot }: { notify: (m: string) => void; openRobot: () => void }) {
   const lib = useLogLibrary();
   const [libraryOpen, setLibraryOpen] = useState(true);
   const [query, setQuery] = useState("");
   const [showArchived, setShowArchived] = useState(false);
   const [tab, setTab] = useState<Tab>("health");
   const playhead = usePlayhead();
-  const [playing, setPlaying] = useState(false);
-  const [channelName, setChannelName] = useState("");
-  const [channelQuery, setChannelQuery] = useState("");
   const current = lib.current;
   const recording = current?.recording;
   const analysis = current?.analysis;
@@ -356,30 +348,12 @@ export function LogsPage({ notify, openRobot, season }: { notify: (m: string) =>
 
   useEffect(() => {
     playhead.setState({ time: 0 });
-    setPlaying(false);
-    setChannelName(current?.analysis.mapping.voltage ?? current?.recording.channels[0]?.name ?? "");
   }, [current?.id]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    if (!playing || !recording) return;
-    let last = performance.now();
-    let frame: number;
-    const tick = (now: number) => {
-      const elapsed = (now - last) / 1000;
-      last = now;
-      const time = Math.min(recording.duration, playhead.getState().time + elapsed);
-      playhead.setState({ time });
-      if (time < recording.duration) frame = requestAnimationFrame(tick);
-      else setPlaying(false);
-    };
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
-  }, [playing, recording, playhead]);
 
   const visible = lib.logs.filter(
     (l) => (showArchived || !l.archived) && l.name.toLowerCase().includes(query.trim().toLowerCase()),
   );
   const channels = recording?.channels ?? [];
-  const channel = channels.find((c) => c.name === channelName) ?? (analysis?.estimatedCurrent?.name === channelName ? analysis.estimatedCurrent : undefined);
   const voltage = channels.find((c) => c.name === analysis?.mapping.voltage);
   const totalCurrent = analysis?.estimatedCurrent ?? channels.find((c) => c.name === analysis?.mapping.current);
   const breakdown = useMemo(
@@ -400,14 +374,7 @@ export function LogsPage({ notify, openRobot, season }: { notify: (m: string) =>
     groups.set(key, [...(groups.get(key) ?? []), f]);
     return groups;
   }, new Map<string, Finding[]>()).values()];
-  const seek = (t: number, finding?: Finding) => {
-    setPlaying(false);
-    playhead.setState({ time: t });
-    if (finding) {
-      setChannelName(finding.channel);
-      setTab("signals");
-    }
-  };
+  const seek = (t: number) => playhead.setState({ time: t });
   const sync = lib.sync;
 
   const importButton = desktop ? (
@@ -454,7 +421,7 @@ export function LogsPage({ notify, openRobot, season }: { notify: (m: string) =>
         }
       />
       <div className="mx-logs-grid">
-        <aside id="log-library" hidden={!libraryOpen} className="mx-rail" aria-label="Recordings">
+        <aside id="log-library" className={`mx-rail ${libraryOpen ? "" : "is-closed"}`} inert={!libraryOpen} aria-hidden={!libraryOpen || undefined} aria-label="Recordings">
           <div className="mx-rail-head">
             <h2>Library</h2>
             <span className="mx-rail-sub">{lib.logs.filter((l) => !l.archived).length}</span>
@@ -623,17 +590,7 @@ export function LogsPage({ notify, openRobot, season }: { notify: (m: string) =>
                   </span>
                 </div>
                 <div className="mx-verdict-time">
-                  <button
-                    className="mx-play is-small"
-                    aria-label={playing ? "Pause log playback" : "Play log playback"}
-                    onClick={() => {
-                      if (playhead.getState().time >= recording.duration) playhead.setState({ time: 0 });
-                      setPlaying((p) => !p);
-                    }}
-                  >
-                    {playing ? <Pause size={14} /> : <Play size={14} />}
-                  </button>
-                  <code className="mx-clock">
+                  <code className="mx-clock" aria-label="Time in the recording">
                     <AtPlayhead playhead={playhead}>{(time) => time.toFixed(1)}</AtPlayhead>
                     <small>s</small>
                   </code>
@@ -643,17 +600,21 @@ export function LogsPage({ notify, openRobot, season }: { notify: (m: string) =>
                 {(time) => <FindingTimeline findings={analysis.findings} duration={recording.duration} cursor={time} seek={seek} />}
               </AtPlayhead>
 
-              <Segmented<Tab>
-                label="Report section"
-                value={tab}
-                onChange={setTab}
-                options={[
-                  { value: "health", label: "Health", icon: Stethoscope },
-                  { value: "power", label: "Power", icon: BatteryCharging },
-                  { value: "signals", label: "Signals", icon: Waves },
-                  { value: "field", label: "Field", icon: MapIcon },
-                ]}
-              />
+              <div className="mx-report-tabs">
+                <Segmented<Tab>
+                  label="Report section"
+                  value={tab}
+                  onChange={setTab}
+                  options={[
+                    { value: "health", label: "Health", icon: Stethoscope },
+                    { value: "power", label: "Power", icon: BatteryCharging },
+                  ]}
+                />
+                {/* Graphs of any signal and the field replay are Studio's. */}
+                <Button variant="ghost" icon={ChartSpline} onClick={() => openInStudio(current.id)} title="Graph any signal and replay the robot on the field in Studio">
+                  Signals and field in Studio
+                </Button>
+              </div>
 
               {tab === "health" && (
                 <div className="mx-report-body">
@@ -672,7 +633,7 @@ export function LogsPage({ notify, openRobot, season }: { notify: (m: string) =>
                             {shared && <p>{shared}</p>}
                             <div className="mx-finding-rows">
                               {group.map((g) => (
-                                <button key={g.id} className="mx-finding-row" title={g.detail} onClick={() => seek(g.start, g)}>
+                                <button key={g.id} className="mx-finding-row" title={g.detail} onClick={() => seek(g.start)}>
                                   <code>
                                     {g.start.toFixed(1)}–{g.end.toFixed(1)} s
                                   </code>
@@ -744,21 +705,14 @@ export function LogsPage({ notify, openRobot, season }: { notify: (m: string) =>
                   {breakdown.length ? (
                     <div className="mx-bars">
                       {breakdown.map((b) => (
-                        <button
-                          key={b.channel}
-                          className="mx-bar"
-                          onClick={() => {
-                            setChannelName(b.channel);
-                            setTab("signals");
-                          }}
-                        >
+                        <div key={b.channel} className="mx-bar">
                           <span className="mx-bar-name">{b.channel}</span>
                           <span className="mx-bar-track">
                             <i style={{ width: `${(b.mAh / (breakdown[0].mAh || 1)) * 100}%` }} />
                           </span>
                           <code>{b.mAh.toFixed(0)} mAh</code>
                           <code className="is-muted">peak {b.peak.toFixed(0)} A</code>
-                        </button>
+                        </div>
                       ))}
                     </div>
                   ) : (
@@ -807,52 +761,6 @@ export function LogsPage({ notify, openRobot, season }: { notify: (m: string) =>
                 </div>
               )}
 
-              {tab === "signals" && (
-                <div className="mx-report-body mx-signals">
-                  <div className="mx-signal-picker">
-                    <label className="mx-search">
-                      <Search size={14} />
-                      <input placeholder="Find a signal" aria-label="Find a signal" value={channelQuery} onChange={(e) => setChannelQuery(e.target.value)} />
-                    </label>
-                    <div className="mx-signal-list">
-                      {channels
-                        .filter((c) => c.name.toLowerCase().includes(channelQuery.trim().toLowerCase()))
-                        .slice(0, 400)
-                        .map((c) => (
-                          <button key={c.name} className={c.name === channelName ? "is-active" : ""} onClick={() => setChannelName(c.name)}>
-                            <span>{c.name}</span>
-                            <small>{c.type}</small>
-                          </button>
-                        ))}
-                    </div>
-                  </div>
-                  <div className="mx-signal-view">
-                    <select aria-label="Graph signal" className="mx-visually-hidden" value={channelName} onChange={(e) => setChannelName(e.target.value)}>
-                      {channels.map((c) => (
-                        <option key={c.name}>{c.name}</option>
-                      ))}
-                    </select>
-                    <h3 className="mx-subhead">{channelName || "Choose a signal"}</h3>
-                    <AtPlayhead playhead={playhead}>
-                      {(time) => (
-                        <SignalChart
-                          channel={channel}
-                          duration={recording.duration}
-                          cursor={time}
-                          seek={seek}
-                          findings={analysis.findings.filter((f) => f.channel === channelName)}
-                        />
-                      )}
-                    </AtPlayhead>
-                  </div>
-                </div>
-              )}
-
-              {tab === "field" && (
-                <div className="mx-report-body">
-                  <AtPlayhead playhead={playhead}>{(time) => <PoseReplay recording={recording} time={time} season={season} />}</AtPlayhead>
-                </div>
-              )}
             </>
           )}
         </section>

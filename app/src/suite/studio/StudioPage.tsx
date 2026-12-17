@@ -1,11 +1,11 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { StudioApp } from "../../studio/StudioApp";
 import type { StudioHost } from "../../studio/commands";
 import { useStudio } from "../../studio/store";
 import { readStoredLog, useLogLibrary } from "../logLibrary";
 import { desktop, nativeRead } from "../native";
 import { showLogsPage, useStudioLink } from "./studioLink";
-import { dashboardRequest, loadSyncConfig } from "../logSync";
+import { dashboardRequest, loadSyncConfig, teamSite } from "../logSync";
 import { useRobot } from "../robot";
 import { robotAddress } from "../../studio/core/nt4";
 import { dsPartner } from "../../studio/core/convert";
@@ -17,7 +17,21 @@ import { useSimRunning } from "../simRunning";
 
 /** Studio inside the app: logs from the app's library and, on the desktop, from disk. */
 export default function StudioPage() {
-  const { logs } = useLogLibrary();
+  const { logs, updateLog, sync } = useLogLibrary();
+  const logsRef = useRef(logs);
+  logsRef.current = logs;
+  /** Queues a library log for the team upload (the Logs page's upload queue sends it) and waits until it is up. */
+  const uploadAndWait = async (id: string) => {
+    const site = loadSyncConfig().site;
+    await updateLog(id, { upload: "queued", uploadSite: site, retryAt: 0 });
+    for (const started = Date.now(); Date.now() - started < 10 * 60_000; ) {
+      await new Promise((r) => setTimeout(r, 250));
+      const now = logsRef.current.find((l) => l.id === id);
+      if (now?.upload === "uploaded") return { id, site: teamSite(now.uploadSite ?? site) };
+      if (now?.upload === "error") throw new Error(now.uploadError ?? "The upload failed.");
+    }
+    throw new Error("The upload is taking too long; it keeps going on the Logs page.");
+  };
   const pending = useStudioLink((s) => s.pending);
   const { host: robot, update: updateRobot } = useRobot();
   const simRunning = useSimRunning();
@@ -47,6 +61,16 @@ export default function StudioPage() {
         await useStudio.getState().openBuffer(log.name, await readStoredLog(log));
         if (desktop) void showCamerasFor(desktopCameraHost);
       },
+      // "Copy link": a library log uploaded to the team has a team-site link; one that isn't can be uploaded first.
+      teamLog: () => {
+        const name = useStudio.getState().log?.name;
+        const log = logs.find((l) => l.name === name && !l.archived) ?? logs.find((l) => l.name === name);
+        if (!log) return { reason: "This log isn't in the library. Import it on the Logs page to share a link to it." };
+        if (log.upload === "uploaded") return { id: log.id, site: teamSite(log.uploadSite ?? loadSyncConfig().site) };
+        if (!desktop || !log.nativePath) return { reason: "Only the desktop app uploads logs to the team." };
+        if (!sync.signedIn) return { reason: "Sign in with 3256 Tools on the Logs page (Team cloud) to upload this log and share a link." };
+        return { name: log.name, upload: () => uploadAndWait(log.id) };
+      },
       readLibraryLog: async (id) => {
         const log = logs.find((l) => l.id === id);
         if (!log) throw new Error(`No log ${id} in the library.`);
@@ -74,7 +98,7 @@ export default function StudioPage() {
           }
         : {}),
     }),
-    [logs, robot, updateRobot, simRunning],
+    [logs, robot, updateRobot, simRunning, sync.signedIn],
   );
   // Asked to watch the app's simulation (the Simulation page, or a window opened for it): connect once it runs.
   useEffect(() => {

@@ -118,7 +118,7 @@ test("an agent's branch is reviewed by what it does, with its recorded sim proof
   writeFileSync(log, demoLog(stamp));
   dialogPicks.push(log);
   await page.getByRole("button", { name: "Import log" }).first().click();
-  await expect(page.getByRole("button", { name: "Play log playback" })).toBeVisible();
+  await expect(page.getByText(/Min battery/)).toBeVisible();
   await page.getByRole("button", { name: "Changes", exact: true }).click();
   await expect(merged.getByText("in a log")).toBeVisible({ timeout: 10_000 });
   await expect(lane.locator("li")).toHaveText([/1 commit/, /In main/, /On the robot/, /In a log.*Q14/]);

@@ -8,7 +8,7 @@ Mayhem opens to **Overview**. The top bar switches between the workspaces; the r
 | [Changes](/suite/changes) | The branches waiting for review, and what each one does: driver controls, state machines, values, hardware, autos, and a sim proof. |
 | [Autonomous](/suite/autonomous) | Place pose goals on the field, add actions and conditions, preview the routine. |
 | [State machines](/suite/state-machines) | Routine and mechanism graphs, simulated, live over NT4 or replayed from a log. |
-| [Logs](/suite/logs) | Import and analyze `.wpilog` recordings: health, power, signals and pose replay. |
+| [Logs](/suite/logs) | Import and analyze `.wpilog` recordings: health and power analysis; signals and the field open in Studio. |
 | [Robot](/suite/robot) | What's on the robot now, every value in the code, specs and limits, connection and log collection. |
 
 Most workspaces that read robot code (Changes, Robot → On the robot now and Values, the explainer) need the **desktop app** and a **robot code folder**. Choose the folder once from any of them; the rest use the same one. If the folder has a `robot.mayhem.json`, choosing it also opens that project, linked to the file, so Autonomous and State machines show this robot.

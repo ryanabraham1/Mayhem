@@ -185,3 +185,24 @@ test("draws every AdvantageScope 2D field object, each source with a one-click t
   await page.screenshot({ path: test.info().outputPath("field-objects-dark.png") });
   await expect(canvas).toHaveAttribute("aria-description", /Alliance\/Poses \(robot\)/);
 });
+
+test("each field source has an X that removes it from the field", async ({ page }) => {
+  page.on("pageerror", (error) => {
+    throw error;
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Studio", exact: true }).click();
+  await page.getByLabel("Open log file").setInputFiles({ name: "field-objects.wpilog", mimeType: "application/octet-stream", buffer: fieldLog() });
+  await page.getByRole("button", { name: "Build from this log" }).click();
+  const field = page.getByRole("region", { name: "2D field", exact: true });
+  const canvas = field.getByLabel("2D field view");
+  const sources = field.getByRole("list", { name: "Field sources" });
+  await dropOn(page, "/RealOutputs/Auto/Setpoint", canvas);
+  await expect(sources.getByRole("listitem")).toHaveCount(2);
+  await expect(canvas).toHaveAttribute("aria-description", /Auto\/Setpoint \(ghost\)/);
+
+  await field.getByRole("button", { name: "Remove Auto/Setpoint", exact: true }).click();
+  await expect(sources.getByRole("listitem")).toHaveCount(1);
+  await expect(source(field, "Odometry/Robot")).toHaveAttribute("data-type", "robot");
+  await expect(canvas).not.toHaveAttribute("aria-description", /Auto\/Setpoint/);
+});

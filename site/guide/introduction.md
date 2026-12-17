@@ -36,7 +36,7 @@ Mayhem works on the robot code repository you already have. It doesn't replace y
 - **[Changes](/suite/changes):** the branches waiting for review, and what each one does to controls, state machines, values, hardware and autos, with a before/after sim proof.
 - **[Autonomous](/suite/autonomous):** place goals, add actions and conditions, preview the path or the full routine.
 - **[State machines](/suite/state-machines):** graphs in simulation, live over NT4, or replayed from a log.
-- **[Logs](/suite/logs):** findings, power, signals and pose replay for every recording.
+- **[Logs](/suite/logs):** findings and power analysis for every recording, opened in Studio for signals and the field.
 - **[Robot](/suite/robot):** what's on the robot now, every value in the code, specs, connection and log collection.
 
 ::: warning What the preview doesn't prove

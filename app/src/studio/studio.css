@@ -543,6 +543,8 @@ dialog.st-modal-layer::backdrop { background: transparent; }
 .st-src.is-hidden .st-src-color { opacity: 0.45; }
 .st-src.is-missing .st-src-name { text-decoration: line-through; color: var(--mx-muted); }
 .st-src-link { color: var(--mx-muted); font-size: 11px; margin-right: -1px; }
+.st-src-x { display: grid; place-items: center; width: 20px; height: 28px; border: 0; border-radius: 6px; background: transparent; color: var(--mx-muted); flex: none; margin-left: -2px; }
+.st-src-x:hover { color: var(--mx-bad); background: var(--mx-sunken); }
 .st-src-color { width: 8px; height: 8px; border-radius: 50%; flex: none; }
 .st-src-name { min-width: 0; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .st-src-type { color: var(--mx-muted); font-weight: 400; white-space: nowrap; flex: none; }

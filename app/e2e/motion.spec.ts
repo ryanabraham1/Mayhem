@@ -67,3 +67,48 @@ test("a dismissed message sinks away, then is gone", async ({ page }) => {
   await expect(toast).toHaveAttribute("data-leaving", "true");
   await expect(toast).toHaveCount(0);
 });
+
+test("side panels slide the whole way, and the space beside them grows and shrinks with the slide", async ({ page }) => {
+  page.on("pageerror", (error) => { throw error; });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Studio", exact: true }).click();
+  const signals = page.getByRole("complementary", { name: "Signals" });
+  await expect(signals).toBeVisible();
+  /** Every animation frame for 400 ms: the Signals panel's left edge, the dashboard area's right edge, the panel's opacity. */
+  const frames = () =>
+    page.evaluate(
+      () =>
+        new Promise<{ edge: number; main: number; opacity: number }[]>((done) => {
+          const out: { edge: number; main: number; opacity: number }[] = [];
+          const start = performance.now();
+          const tick = () => {
+            const panel = document.querySelector<HTMLElement>(".st-entries");
+            const main = document.querySelector<HTMLElement>(".st-work > :not(.st-entries):not(.st-library):not(.st-library-scrim)")!;
+            out.push({ edge: panel ? panel.getBoundingClientRect().left : -1, main: main.getBoundingClientRect().right, opacity: panel ? Number(getComputedStyle(panel).opacity) : 0 });
+            if (performance.now() - start < 400) requestAnimationFrame(tick);
+            else done(out);
+          };
+          requestAnimationFrame(tick);
+        }),
+    );
+  const work = (await page.locator(".st-work").boundingBox())!;
+  const right = work.x + work.width;
+  const mid = (f: { edge: number }) => f.edge > right - 255 && f.edge < right - 1;
+  // Hiding: the panel glides off the right edge at full opacity, and the dashboard widens with it, not after it.
+  await page.getByRole("button", { name: "Hide signals" }).click();
+  const closing = await frames();
+  expect(closing.filter(mid).length, "frames mid-slide").toBeGreaterThan(3);
+  for (const f of closing.filter(mid)) {
+    expect(f.opacity).toBe(1);
+    expect(Math.abs(f.main - f.edge)).toBeLessThan(2);
+  }
+  await expect(signals).toHaveCount(0);
+  // Showing: the same, the other way, ending at its full width.
+  await page.getByRole("button", { name: "Show signals" }).click();
+  const opening = await frames();
+  expect(opening.filter(mid).length).toBeGreaterThan(3);
+  for (const f of opening.filter(mid)) expect(Math.abs(f.main - f.edge)).toBeLessThan(2);
+  await expect(signals).toBeVisible();
+  expect(opening.at(-1)!.edge).toBeCloseTo(right - 256, 0);
+});

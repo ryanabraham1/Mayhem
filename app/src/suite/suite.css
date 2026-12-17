@@ -2242,8 +2242,12 @@ svg.mx-field {
   grid-template-columns: 272px minmax(0, 1fr);
   gap: 0;
 }
-.mx-logs-grid:has(.mx-rail[hidden]) { grid-template-columns: minmax(0, 1fr); }
-.mx-rail[hidden] { display: none; }
+/* Hiding the library slides it away: its column closes to nothing while its content keeps its width, clipped. */
+.mx-logs-grid:has(> .mx-rail.is-closed) { grid-template-columns: 0px minmax(0, 1fr); }
+.mx-logs-grid > .mx-rail { overflow-x: hidden; min-width: 0; }
+.mx-logs-grid > .mx-rail > * { min-width: 250px; }
+.mx-logs-grid > .mx-rail.is-closed { visibility: hidden; border-right-color: transparent; padding-inline: 0; transition: visibility 0s linear var(--mx-dur-slow), padding var(--mx-dur-slow) var(--mx-ease-slide); }
+.mx-logs-grid > .mx-rail:not(.is-closed) { transition: padding var(--mx-dur-slow) var(--mx-ease-slide); }
 .mx-log-list {
   display: flex;
   flex-direction: column;
@@ -2484,6 +2488,12 @@ svg.mx-field {
 }
 .mx-report > .mx-segmented {
   align-self: flex-start;
+}
+.mx-report-tabs {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 .mx-report-head {
   display: flex;
@@ -3537,6 +3547,7 @@ svg.mx-field {
   .mx-rail {
     max-height: 260px;
   }
+  .mx-logs-grid > .mx-rail.is-closed { display: none; }
   .mx-stage {
     min-height: 460px;
   }
