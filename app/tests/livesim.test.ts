@@ -27,10 +27,20 @@ const { machines } = parseMachineSpecs(
         states: { IDLE: "Idle", INTAKING: "Intaking" },
         transitions: ["IDLE -> INTAKING: xPressed", "INTAKING -> IDLE: xPressed"],
       },
+      {
+        // A press starts it and the release ends it (REEFSCAPE's ground coral intake, left bumper).
+        id: "Superstructure",
+        inputs: {
+          operator: { groundPressed: "Left bumper pressed (ground coral intake)", groundReleased: "Left bumper released", l4Pressed: "Y pressed (L4)" },
+          sensor: { hasCoral: "Has a coral" },
+        },
+        states: { STOW: "Stowed", INTAKE_GROUND: "Ground coral", PREP_L4: "L4" },
+        transitions: ["* -> INTAKE_GROUND: groundPressed && !hasCoral", "INTAKE_GROUND -> STOW: hasCoral || groundReleased", "* -> PREP_L4: l4Pressed"],
+      },
     ],
   }),
 );
-const [shooter, intake] = machines;
+const [shooter, intake, superstructure] = machines;
 
 describe("keyboard and controller", () => {
   it("drives with WASD, turns with Q/E and presses buttons from the right hand", () => {
@@ -111,6 +121,14 @@ describe("go to state", () => {
     expect(planToState(intake, "INTAKING", "IDLE")!.steps).toEqual(["press X", "wait until IntakeMode is IDLE within 3 s"]);
   });
 
+  it("holds a button whose release leaves the state, instead of tapping it (ground intake)", () => {
+    const plan = planToState(superstructure, "STOW", "INTAKE_GROUND")!;
+    expect(plan).toMatchObject({ route: ["STOW", "INTAKE_GROUND"], holds: ["LB"], enable: true });
+    expect(plan.steps).toEqual(["down LB", "wait until Superstructure is INTAKE_GROUND within 3 s"]);
+    // A state its button's release doesn't leave is still a tap.
+    expect(planToState(superstructure, "STOW", "PREP_L4")!).toMatchObject({ holds: [], steps: ["press Y", "wait until Superstructure is PREP_L4 within 3 s"] });
+  });
+
   it("says what no button can do", () => {
     const plan = planToState(shooter, "OFF", "REV")!;
     expect(plan.needs).toEqual(["In alliance zone (pose)"]);
@@ -158,7 +176,7 @@ describe("live 3D scene", () => {
 
 describe("button purposes", () => {
   it("names what each button does from the machines' driver inputs", () => {
-    expect(Object.fromEntries(buttonPurposes(machines))).toEqual({ A: ["shoot"], LT: ["outtake"], X: ["intake on / off"] });
+    expect(Object.fromEntries(buttonPurposes(machines))).toEqual({ A: ["shoot"], LB: ["ground coral intake"], LT: ["outtake"], X: ["intake on / off"], Y: ["L4"] });
   });
 });
 

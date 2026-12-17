@@ -3,7 +3,7 @@
  * runs, from the keyboard, a game controller, typed steps and "go to state". This file turns those
  * inputs into probe steps; the page runs the loop.
  */
-import type { MachineManifest } from "../machines.ts";
+import { conditionSignals, type MachineManifest } from "../machines.ts";
 import type { Condition, Transition } from "../model.ts";
 import { BUTTONS, type Button, type ProbeStep } from "./scenarios.ts";
 
@@ -167,13 +167,18 @@ export function buttonOfInput(name: string): Button | undefined {
   return undefined;
 }
 
+/** An input that fires when its button comes up ("Left bumper released"). */
+const isRelease = (name: string) => /\breleased?\b/i.test(name);
+
 /** What each controller button does, from the machines' driver inputs: A → ["shoot"]. */
+
 export function buttonPurposes(machines: MachineManifest[]): Map<string, string[]> {
   const out = new Map<string, string[]>();
   for (const m of machines)
     for (const i of m.inputs) {
       const key = i.category === "operator" ? buttonOfInput(i.name) : undefined;
-      if (!key) continue;
+      // A bare "Left bumper released" is the end of the press's job, not another job.
+      if (!key || (isRelease(i.name) && !i.name.includes("("))) continue;
       const what = /\(([^)]+)\)/.exec(i.name)?.[1] ?? i.name;
       out.set(key, [...new Set([...(out.get(key) ?? []), what])]);
     }
@@ -242,17 +247,27 @@ export function planToState(machine: MachineManifest, from: string, target: stri
   }
   const found = best.get(target);
   if (!found) return undefined;
+  // Buttons whose release takes the machine out of `state` ("INTAKE -> STOW: Left bumper
+  // released"): that state lasts only while the button is down, so a tap would leave it at once.
+  const releasedOut = (state: string) =>
+    machine.transitions
+      .filter((t) => leaves(t, state, states) && t.to !== state)
+      .flatMap((t) => conditionSignals(t.condition))
+      .filter((key) => isRelease(inputs.get(key)?.name ?? key))
+      .map(button);
   const steps: string[] = [];
   const holds: Button[] = [];
   const needs: string[] = [];
   let enable = false;
-  for (const { t, keys } of found.path) {
+  for (const [i, { t, keys }] of found.path.entries()) {
+    // The states this press must keep the machine in: this one and the rest of the route.
+    const ahead = found.path.slice(i).map((p) => p.t.to);
     for (const key of keys) {
       const b = button(key);
       const name = inputs.get(key)?.name ?? key;
       if (b) {
         enable = true;
-        if (!isHeld(name)) steps.push(`press ${b}`);
+        if (!isHeld(name) && !ahead.some((s) => releasedOut(s).includes(b))) steps.push(`press ${b}`);
         else if (!holds.includes(b)) {
           holds.push(b);
           steps.push(`down ${b}`);
