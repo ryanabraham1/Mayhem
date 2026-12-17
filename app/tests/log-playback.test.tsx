@@ -20,15 +20,16 @@ beforeEach(() => {
 });
 afterEach(() => vi.useRealTimers());
 
-it("plays a recording without redrawing the Logs page on every frame", () => {
+it("scrubs a recording without redrawing the Logs page on every move", () => {
   render(<LogsPage notify={() => {}} openRobot={() => {}} />);
-  fireEvent.click(screen.getByRole("button", { name: "Play log playback" }));
+  // Playback is gone (Studio replays a log); the time strip still moves the shared cursor.
+  expect(screen.queryByRole("button", { name: /log playback/ })).toBeNull();
+  const slider = screen.getByRole("slider", { name: "Recording time" });
   const drawn = vi.mocked(useLogLibrary).mock.calls.length;
   act(() => {
-    vi.advanceTimersByTime(2000);
+    for (let i = 0; i < 3; i++) fireEvent.keyDown(slider, { key: "ArrowRight" });
   });
-  const time = Number(screen.getByRole("slider", { name: "Recording time" }).getAttribute("aria-valuenow"));
-  expect(time).toBeGreaterThan(1.8);
-  expect(time).toBeLessThan(2.2);
+  expect(Number(slider.getAttribute("aria-valuenow"))).toBeGreaterThan(0);
+  expect(screen.getByLabelText("Time in the recording").textContent).not.toBe("0.0s");
   expect(vi.mocked(useLogLibrary).mock.calls.length).toBe(drawn);
 });
