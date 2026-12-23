@@ -108,8 +108,9 @@ export async function mainRef(repo) {
 
 /**
  * Whether the history of `target` includes the change `base..tip`: as the same commits (a merge
- * or fast-forward), as equivalent commits (a rebase), or as one commit with the same total patch
- * (a squash merge). `undefined` when this clone does not have `target`.
+ * or fast-forward), as equivalent commits (a rebase), as one commit with the same total patch
+ * (a squash merge), or landed another way so that merging it again would change nothing.
+ * `undefined` when this clone does not have `target`. Mirrors `reaches` in review.rs.
  */
 export async function reaches(repo, base, tip, target) {
   const to = await sha(repo, target);
@@ -122,8 +123,11 @@ export async function reaches(repo, base, tip, target) {
   const squashed = (
     await git(repo, ["-c", "user.name=Mayhem", "-c", "user.email=mayhem@localhost", "commit-tree", `${tip}^{tree}`, "-p", base, "-m", "Mayhem: is this change in there?"]).catch(() => "")
   ).trim();
-  if (!squashed) return false;
-  return (await git(repo, ["cherry", to, squashed, base]).catch(() => "")).split("\n").some((line) => line.startsWith("-"));
+  if (squashed && (await git(repo, ["cherry", to, squashed, base]).catch(() => "")).split("\n").some((line) => line.startsWith("-"))) return true;
+  // The same change landed another way (redone on another branch, edited while merging):
+  // merging the tip into the target would change nothing.
+  const merged = (await git(repo, ["merge-tree", "--write-tree", to, tip]).catch(() => "")).split("\n")[0].trim();
+  return merged !== "" && merged === (await git(repo, ["rev-parse", `${to}^{tree}`])).trim();
 }
 
 /** How many of the newest branches are looked at. */

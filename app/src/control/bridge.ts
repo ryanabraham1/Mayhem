@@ -120,7 +120,9 @@ export function startBridge(info: BridgeInfo, port = BRIDGE_PORT): () => void {
       }
     };
     s.onclose = () => {
-      if (socket === s) socket = null;
+      // Stopped: a bridge started since may already be connected.
+      if (socket !== s) return;
+      socket = null;
       setConnected(false);
       retry();
     };

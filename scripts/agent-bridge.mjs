@@ -302,7 +302,9 @@ export class AgentBridge {
       if (forward) forward.send({ type: "result", id: forwardId, result: apps });
       return Promise.resolve(apps);
     }
-    const target = this.apps[Number(params?.app ?? 0)] ?? this.apps[0];
+    const target = this.apps[Number(params?.app ?? 0)];
+    if (!target && this.apps.length)
+      return Promise.reject(new Error(`No open window ${params.app}: ${this.apps.length === 1 ? "only window 0 is" : `windows 0 to ${this.apps.length - 1} are`} connected.`));
     if (!target)
       return Promise.reject(new Error("The Mayhem app isn't connected. Open Mayhem (desktop app, or the dev server); it connects to the agent bridge on its own within a few seconds."));
     const id = ++this.sequence;
