@@ -475,11 +475,13 @@ class CylinderPieces {
           const auto& w = obstacles->Walls()[wi];
           const Vec3 nrm{w.inward[0], w.inward[1], 0};
           if (MinAlong(pi, {0, 0, 1}) > w.height) continue;
+          const double plane = nrm[0] * w.point[0] + nrm[1] * w.point[1];
+          if (-MinAlong(pi, vec::Scale(nrm, -1)) < plane) continue;  // wholly outside: it went over
           const bool ball = Ball(i);
           Surf s{{0, 0, 0}, {0, 0, 0}, {0, 0, 0}, ball ? p_.sphere.obstacleFriction : p_.obstacleFriction,
                  ball ? p_.sphere.obstacleRestitution : p_.obstacleRestitution, -1, 0, CylinderContactSource::Wall,
                  static_cast<int>(wi)};
-          SurfaceContacts(pi, nrm, nrm[0] * w.point[0] + nrm[1] * w.point[1], nullptr, -1, w.height, s, m, dt);
+          SurfaceContacts(pi, nrm, plane, nullptr, -1, w.height, s, m, dt);
         }
       }
       for (std::size_t k = 0; k < hullCount_; ++k) HullContacts(pi, hulls_[k], m, dt);

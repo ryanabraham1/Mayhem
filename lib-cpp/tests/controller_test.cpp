@@ -69,6 +69,24 @@ int main(int argc, char**) {
     assert(minHandoffSpeed > 1.5);
     assert(std::hypot(p.x - 9, p.y - 3) <= e.translationTolerance + 1e-9);
   }
+  // The end of a path is reached a tolerance short of t = 1: a marker placed there still fires, once.
+  {
+    static const PathMarker marks[] = {{MarkerKind::Event, 1, 0, "score", true},
+                                       {MarkerKind::Event, 1, 0, "far", true, MarkerTrigger::PointDistance, .1, 9, 9}};
+    Goal end{{3, 1, 0}}; end.markers = marks; end.markerCount = 2;
+    const Goal* chain[] = {&end};
+    PathFollower follower; Pose p{1, 1, 0}; Velocity v; follower.Reset(p);
+    int progressEvents = 0, distanceEvents = 0; bool done = false;
+    for (int i = 0; i < 2000 && !done; ++i) {
+      const auto r = follower.Calculate(p, v, chain, 1, true, c, .02);
+      progressEvents += int(r.eventsEnd > 0 && r.eventsBegin == 0); distanceEvents += int(r.distanceEvents >> 1 & 1);
+      done = r.reached; v = r.command;
+      p.x += v.vx * .02; p.y += v.vy * .02; p.heading = Wrap(p.heading + v.omega * .02);
+    }
+    assert(done && progressEvents == 1 && distanceEvents == 1);
+    const auto again = follower.Calculate(p, v, chain, 1, true, c, .02);
+    assert(again.reached && again.eventsBegin == 2 && again.eventsEnd == 2 && again.distanceEvents == 0);
+  }
   // Shortest angular error across the +/-pi boundary.
   g = {{0, 0, -3.13}}; g.rotationTolerance = .01;
   controller.Reset();
