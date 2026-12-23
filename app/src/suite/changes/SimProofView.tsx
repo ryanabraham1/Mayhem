@@ -13,6 +13,7 @@ import { desktop, invoke } from "../native";
 import { Badge, Button, EmptyState, Segmented, Toggle } from "../ui";
 import type { Snapshot } from "../core/review/report.ts";
 import type { SimState } from "./useSimProof";
+import { useOnChange } from "../useOnChange";
 
 /**
  * What the sim proof view needs: the Changes page's review (two versions), or one version alone
@@ -96,8 +97,10 @@ export function Replay({ result, onTime, season = DEFAULT_SEASON }: { result: Sc
   // A recorded clip stays in memory for this replay only; Download saves it, leaving discards it.
   const [clip, setClip] = useState<{ url: string; blob: Blob }>();
   useEffect(() => () => setClip((old) => (old && URL.revokeObjectURL(old.url), undefined)), []);
+  const [saveProblem, setSaveProblem] = useState<string>();
   const downloadClip = async () => {
     if (!clip) return;
+    setSaveProblem(undefined);
     const ext = clip.blob.type.includes("mp4") ? "mp4" : "webm";
     const { save } = await import("@tauri-apps/plugin-dialog");
     const path = await save({ defaultPath: `${result.scenario.name.replace(/[^\w.-]+/g, "-")}.${ext}`, filters: [{ name: "Video", extensions: [ext] }] });
@@ -169,7 +172,7 @@ export function Replay({ result, onTime, season = DEFAULT_SEASON }: { result: Sc
         <div className="mx-clip">
           <video src={clip.url} controls autoPlay muted playsInline aria-label="Recorded clip" />
           <div className="mx-now-actions">
-            <Button size="sm" onClick={() => void downloadClip()}>
+            <Button size="sm" onClick={() => void downloadClip().catch((e) => setSaveProblem(`The video wasn't saved: ${e instanceof Error ? e.message : String(e)}`))}>
               Download
             </Button>
             <Button
@@ -185,6 +188,7 @@ export function Replay({ result, onTime, season = DEFAULT_SEASON }: { result: Sc
               Discard
             </Button>
             <small className="mx-help">Kept only while this replay is open.</small>
+            {saveProblem && <small className="mx-help is-bad" role="alert">{saveProblem}</small>}
           </div>
         </div>
       )}
@@ -272,11 +276,11 @@ export function SimProofView({ report, review, focus }: { report: ReviewReport; 
   const [group, setGroup] = useState<"custom" | "auto" | "button">(focused?.group ?? "auto");
   const [picked, setPicked] = useState<string | undefined>(focused?.id);
   // Another tab (State machines) asked for a scenario: show it.
-  useEffect(() => {
+  useOnChange(focused, () => {
     if (!focused) return;
     setGroup(focused.group);
     setPicked(focused.id);
-  }, [focused]);
+  });
   const [compareSame, setCompareSame] = useState(false);
   const results = useMemo(() => proof?.results.filter((r) => r.scenario.group === group) ?? [], [proof, group]);
   const selected = results.find((r) => r.scenario.id === picked) ?? results.find((r) => r.failed || r.differences.length) ?? results[0];

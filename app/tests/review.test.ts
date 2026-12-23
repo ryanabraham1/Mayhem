@@ -125,6 +125,107 @@ describe("robot code reading", () => {
   });
 });
 
+describe("C++ shapes that used to be misread", () => {
+  const PATH = "src/main/include/subsystems/shooter/ShooterConstants.h";
+  const read = (text: string) => readSettings([{ path: PATH, text }]);
+  const values = (text: string) => Object.fromEntries(read(text).map((s) => [s.key, s.display]));
+
+  it("reads every constant of a shared declaration and edits only the one asked for", () => {
+    const text = "constexpr double kMuStatic = 1.2, kMuKinetic = 1.0,  // sliding\n    kPeak{3.5};\nconstexpr double kNext = 4;\n";
+    expect(values(text)).toEqual({ kMuStatic: "1.2", kMuKinetic: "1", kPeak: "3.5", kNext: "4" });
+    const get = (key: string) => read(text).find((s) => s.key === key)!;
+    expect(applyEdit(text, get("kMuStatic"), "1.3")).toBe(text.replace("1.2", "1.3"));
+    expect(applyEdit(text, get("kMuKinetic"), "0.9")).toBe(text.replace("1.0", "0.9"));
+    expect(applyEdit(text, get("kPeak"), "3")).toBe(text.replace("3.5", "3"));
+  });
+  it("edits the second constant on a line", () => {
+    const text = "constexpr double kA = 1; constexpr double kB = 1;\n";
+    expect(applyEdit(text, read(text).find((s) => s.key === "kB")!, "2")).toBe("constexpr double kA = 1; constexpr double kB = 2;\n");
+  });
+  it("keeps reading after digit separators, brace-initialized constructors and trailing return types", () => {
+    const text = `class Shooter {
+ public:
+  Shooter() : m_ready{false}, m_count{1} { Reset(); }
+  static constexpr double kAfterConstructor = 1;
+  auto Speed() const -> units::turns_per_second_t { return m_speed; }
+  static constexpr double kAfterFunction = 2;
+  static constexpr double kMaxRpm = 6'000;
+  static constexpr double kAfterSeparator = 3;
+  static constexpr char kLetter = 'x';
+  static constexpr double kLast = 4;
+};
+`;
+    expect(values(text)).toEqual({
+      "Shooter::kAfterConstructor": "1",
+      "Shooter::kAfterFunction": "2",
+      "Shooter::kMaxRpm": "6000 rpm",
+      "Shooter::kAfterSeparator": "3",
+      "Shooter::kLast": "4",
+    });
+    expect(applyEdit(text, read(text).find((s) => s.key === "Shooter::kAfterSeparator")!, "5")).toBe(text.replace("kAfterSeparator = 3", "kAfterSeparator = 5"));
+  });
+  it("labels list entries from comments only when every entry has one", () => {
+    const ids = (body: string) => readCpp("a.h", `constexpr std::array<int, 3> kIds = {\n${body}};\n`).constants[0].elementNotes;
+    expect(ids("  1,  // left\n  2,  // right\n  3,  // top\n")).toEqual(["left", "right", "top"]);
+    expect(ids("  1,\n  2,  // right\n  3,  // top\n")).toBeUndefined();
+  });
+  it("evaluates like C++: whole-number division, helpers as divisors, and no sum of mixed units", () => {
+    const text = `constexpr double kShare = 15 / 32;
+constexpr int kTeeth = 15;
+constexpr double kFromInt = kTeeth / 2;
+constexpr double kReal = 15 / 32.0;
+constexpr double kCast = static_cast<double>(15) / 32;
+constexpr double kPerInch = 1 / Inches(2);
+constexpr units::meter_t kMixed = 1_m + 2_in;
+constexpr units::meter_t kSame = 1_m + 2_m;
+`;
+    expect(values(text)).toEqual({ kShare: "0", kTeeth: "15", kFromInt: "7", kReal: "0.4688", kCast: "0.4688", kPerInch: "19.69", kMixed: "1_m + 2_in", kSame: "3 m" });
+  });
+  it("shows the value of a limit written with its unit type or computed from a constant", () => {
+    const text = `namespace hood {
+constexpr double kMaxRotations = 27 / 360.0;
+constexpr units::degree_t kStart = units::degree_t{45};
+inline auto MotorConfigs() {
+  return configs::TalonFXConfiguration{}.WithSoftwareLimitSwitch(
+      configs::SoftwareLimitSwitchConfigs{}
+          .WithForwardSoftLimitThreshold(units::turn_t{kMaxRotations})
+          .WithReverseSoftLimitThreshold(units::turn_t{0.01}));
+}
+}
+`;
+    expect(values(text)).toMatchObject({
+      "hood::kStart": "45°",
+      "hood::MotorConfigs.SoftwareLimitSwitch.ForwardSoftLimitThreshold": "0.075 rot",
+      "hood::MotorConfigs.SoftwareLimitSwitch.ReverseSoftLimitThreshold": "0.01 rot",
+    });
+    const forward = read(text).find((s) => s.key.endsWith("ForwardSoftLimitThreshold"))!;
+    expect(editInfo(forward)).toEqual({ reason: "Computed from kMaxRotations. Edit that instead." });
+  });
+  it("refuses a fraction for an int constant", () => {
+    const text = "constexpr int kRetries = 3;\nconstexpr double kScale = 3;\n";
+    const get = (key: string) => read(text).find((s) => s.key === key)!;
+    expect(() => applyEdit(text, get("kRetries"), "2.5")).toThrow(/whole number/);
+    expect(applyEdit(text, get("kScale"), "2.5")).toContain("kScale = 2.5");
+  });
+  it("edits the configuration call that runs, not a commented-out one or another group's", () => {
+    const text = `namespace shooter {
+inline auto MotorConfigs() {
+  return configs::TalonFXConfiguration{}
+      // .WithCurrentLimits(configs::CurrentLimitsConfigs{}.WithStatorCurrentLimit(80_A))
+      .WithCurrentLimits(configs::CurrentLimitsConfigs{}
+                             .WithStatorCurrentLimit(80_A /* tested */)
+                             // .WithStatorCurrentLimit(80_A)
+                             .WithSupplyCurrentLimit(50_A));
+}
+/* constexpr double kOld = 1; */ constexpr double kIdle /* was kIdle = 7 */ = 7;
+}
+`;
+    const get = (key: string) => read(text).find((s) => s.key === key)!;
+    expect(applyEdit(text, get("shooter::MotorConfigs.CurrentLimits.StatorCurrentLimit"), "60")).toBe(text.replace("80_A /* tested", "60_A /* tested"));
+    expect(applyEdit(text, get("shooter::kIdle"), "8")).toBe(text.replace("*/ = 7", "*/ = 8"));
+  });
+});
+
 describe("editing one value", () => {
   const settings = readSettings(Object.entries(files()).map(([path, text]) => ({ path, text })));
   const get = (key: string) => settings.find((s) => s.key === key)!;
@@ -164,6 +265,20 @@ describe("behavior review", () => {
     ]);
     expect(report.findings[0]).toMatchObject({ level: "red", area: "hardware" });
   });
+  it("reports a safety value that changed on a device but was overridden there", () => {
+    const shooter = (inverted: string, amps: string) => `namespace shooter {
+inline constexpr int kLeftMotorID = 5;
+inline constexpr bool kLeftMotorInverted = true;
+inline auto LeftMotorConfigs() {
+  return configs::TalonFXConfiguration{}
+      .WithMotorOutput(configs::MotorOutputConfigs{}.WithInverted(signals::InvertedValue::${inverted}))
+      .WithCurrentLimits(configs::CurrentLimitsConfigs{}.WithStatorCurrentLimit(${amps}));
+}
+}
+`;
+    const texts = buildReport(snap(files(shooter("Clockwise_Positive", "80_A"))), snap(files(shooter("CounterClockwise_Positive", "60_A")))).findings.map((f) => f.text);
+    expect(texts).toEqual([expect.stringMatching(/Left motor: Stator current limit 80 A → 60 A/), expect.stringMatching(/Positive direction: Clockwise → Counter-clockwise/)]);
+  });
   it("reports derived values with the input that changed them, and lookup table rows", () => {
     const report = buildReport(snap(files()), snap(files(SHOOTER.replace("kIdleSpeed = 10", "kIdleSpeed = 12").replace("{4.0, 90.0}", "{4.0, 95.0}"))));
     expect(report.level).toBe("yellow");
@@ -192,6 +307,34 @@ describe("behavior review", () => {
     expect(routine.steps[0].details).toContain("target moved 0.30 m");
     expect(routine.before!.poses.length).toBeGreaterThan(2);
     expect(report.level).toBe(routine.after!.status === "completed" ? "green" : "yellow");
+  });
+  it("reports event markers, aim points and a different first step of an auto", () => {
+    const routineDiff = (edit: (r: (typeof sampleProject)["routines"][0]) => void) => {
+      const project = structuredClone(sampleProject);
+      const marked = project.routines[0].nodes.find((n) => n.kind === "pose")!;
+      marked.goal!.markers = [{ kind: "event", t: 0.5, key: "intake" }];
+      const before = { ...files(), "robot.mayhem.json": JSON.stringify(project) };
+      edit(project.routines[0]);
+      const report = buildReport(snap(before), snap({ ...files(), "robot.mayhem.json": JSON.stringify(project) }));
+      return report.routines.find((r) => r.id === project.routines[0].id)!;
+    };
+    const pose = (r: (typeof sampleProject)["routines"][0]) => r.nodes.find((n) => n.kind === "pose")!.goal!;
+    expect(routineDiff(() => {}).kind).toBe("same");
+    expect(routineDiff((r) => delete pose(r).markers)).toMatchObject({ kind: "changed", steps: [{ details: ["path markers: intake at 50% → none"] }] });
+    expect(routineDiff((r) => Object.assign(pose(r).markers![0], { t: 0.8 }))).toMatchObject({ kind: "changed", steps: [{ details: ["path markers: intake at 50% → intake at 80%"] }] });
+    expect(routineDiff((r) => Object.assign(pose(r), { headingOffset: Math.PI })).steps[0].details).toContain("heading aim changed");
+    expect(routineDiff((r) => void (r.initial = r.nodes[1].id)).kind).toBe("changed");
+  });
+  it("reports machine changes that are not in a state or transition row", () => {
+    const machine = (extra: object, inputs: object = {}) =>
+      JSON.stringify({ machines: [{ ...JSON.parse(MACHINES("shootHeld")).machines[0], ...extra, ...inputs }] });
+    const diff = (after: string) => buildReport(snap(files(SHOOTER, SLIDE, machine({}))), snap(files(SHOOTER, SLIDE, after)));
+    const texts = (after: string) => diff(after).findings.filter((f) => f.area === "machines" || f.area === "controls").map((f) => f.text);
+    expect(texts(machine({}))).toEqual([]);
+    expect(texts(machine({ initial: "SHOOTING" }))).toEqual(["Shooter: starts in Shooting (was Off)"]);
+    expect(texts(machine({ selection: "priority" }))).toEqual(["Shooter: the first true transition now picks the state every tick, top to bottom"]);
+    const pressed = machine({}, { inputs: { operator: { shootHeld: { name: "A held (shoot)", event: true } }, internal: { enabled: "Robot enabled" } } });
+    expect(texts(pressed)).toEqual(['Shooter: driver input "A held (shoot)" now counts for one tick per press']);
   });
   it("says which robot code changed that it cannot read, instead of calling the change empty", () => {
     const ids = (extra: Record<string, string> = {}) => ({
@@ -322,6 +465,11 @@ describe("sim proof scenarios", () => {
       "Intake mode",
     );
     expect(found).toEqual([{ scenario: scenario("Tap X"), text: "INTAKING 0.3 s later" }]);
+  });
+  it("gives team scenarios with similar names their own ids, so neither replaces the other's run", () => {
+    const list = ["Hold A, shoot", "Hold A shoot", "Hold A shoot"].map((name) => ({ name, steps: ["teleop"] }));
+    const ids = scenarioSet(undefined, JSON.stringify({ scenarios: list })).scenarios.filter((s) => s.group === "custom").map((s) => s.id);
+    expect(ids).toEqual(["custom-hold-a-shoot", "custom-hold-a-shoot-2", "custom-hold-a-shoot-3"]);
   });
   it("runs every scenario on the simulated field unless a team scenario turns it off", () => {
     const { scenarios } = scenarioSet(sampleProject, JSON.stringify({ scenarios: [{ name: "On", steps: ["teleop"] }, { name: "Off", field: false, steps: ["teleop"] }] }));
@@ -532,6 +680,17 @@ describe("sim proofs kept on commits", () => {
       expect(by("agent/merge-me").merged).toBe(true);
       expect(by("agent/squash-me").merged).toBe(true); // the patch is in main, the commits are not
       expect(by("agent/open")).toMatchObject({ merged: false, sha: open, subject: "agent/open 2", author: "Test" });
+
+      // Made again on another branch along with more, and merged from there: no commit or patch
+      // matches, but main has the same code.
+      git("checkout", "-q", "-b", "agent/redone", start);
+      await commit("src/main/cpp/redone.cpp", "void A() {}\n", "agent/redone 1");
+      await commit("src/main/cpp/redone.cpp", "void A() { B(); }\n", "agent/redone 2");
+      const redone = git("rev-parse", "HEAD");
+      git("checkout", "-q", "main");
+      await writeFile(join(repo, "NOTES.md"), "and more\n");
+      await commit("src/main/cpp/redone.cpp", "void A() { B(); }\n", "redo it in one go (#3)");
+      expect(await reaches(repo, start, redone, "main")).toBe(true);
 
       // The same question for any commit: what the robot runs, what a log ran.
       expect(await reaches(repo, start, open, "main")).toBe(false);

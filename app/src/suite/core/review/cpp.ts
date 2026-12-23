@@ -43,6 +43,44 @@ export interface CppFile {
   configs: CppConfig[];
 }
 
+/** The `'` of a digit separator (`6'000`), which starts no character literal. */
+export const isDigitSeparator = (text: string, k: number) =>
+  text[k] === "'" && /\w/.test(text[k + 1] ?? "") && /(^|[^\w'])\d[\w']*$/.test(text.slice(Math.max(0, k - 24), k));
+
+/** Index just past the comment or string starting at `k`, or `k` when there is none. */
+export function skip(text: string, k: number): number {
+  if (text.startsWith("//", k)) {
+    const end = text.indexOf("\n", k);
+    return end < 0 ? text.length : end;
+  }
+  if (text.startsWith("/*", k)) {
+    const end = text.indexOf("*/", k + 2);
+    return end < 0 ? text.length : end + 2;
+  }
+  if (text[k] === '"' || (text[k] === "'" && !isDigitSeparator(text, k))) {
+    let j = k + 1;
+    while (j < text.length && text[j] !== text[k]) j += text[j] === "\\" ? 2 : 1;
+    return j + 1;
+  }
+  return k;
+}
+
+/** `double kA = 1, kB{2}`: where the next declarator's comma is in `text` from `from`, or -1. */
+export function nextDeclarator(text: string, from: number, to = text.length): number {
+  let depth = 0;
+  for (let k = from; k < to; k++) {
+    const j = skip(text, k);
+    if (j !== k) {
+      k = j - 1;
+      continue;
+    }
+    if ("([{".includes(text[k])) depth++;
+    else if (")]}".includes(text[k])) depth--;
+    else if (text[k] === "," && depth === 0 && /^,\s*[A-Za-z_]\w*\s*(=(?!=)|\{)/.test(text.slice(k, to))) return k;
+  }
+  return -1;
+}
+
 const collapse = (s: string) => s.replace(/\s+/g, " ").trim();
 
 interface Scope {
@@ -101,7 +139,9 @@ export function readCpp(file: string, text: string): CppFile {
     const short = match[1];
     const type = collapse(head.slice(0, match.index).replace(/\b(inline|static|constexpr|const|extern|constinit)\b/g, ""));
     if (!type) return;
-    let expression = code.slice(split).trim();
+    // `double kA = 1, kB = 2;` declares each name in turn.
+    const comma = nextDeclarator(code, split);
+    let expression = code.slice(split, comma < 0 ? undefined : comma).trim();
     expression = expression.startsWith("=") ? expression.slice(1).trim() : expression;
     const scope = names();
     const name = [...scope, short].join("::");
@@ -109,7 +149,7 @@ export function readCpp(file: string, text: string): CppFile {
       configs.push({ name, short, scope, settings: chainSettings(expression), ...(doc ? { doc } : {}), file, line: at });
       return;
     }
-    const notes = elementNotes(rawText);
+    const notes = elementNotes(rawText, expression);
     constants.push({
       name,
       short,
@@ -121,6 +161,7 @@ export function readCpp(file: string, text: string): CppFile {
       file,
       line: at,
     });
+    if (comma >= 0) declaration(`${head.slice(0, match.index)}${code.slice(comma + 1)}`, "", at);
   };
 
   const closeFunction = (fn: Scope) => {
@@ -178,7 +219,7 @@ export function readCpp(file: string, text: string): CppFile {
       continue;
     }
     // Strings and characters, copied verbatim.
-    if (ch === '"' || ch === "'") {
+    if (ch === '"' || (ch === "'" && !isDigitSeparator(text, i))) {
       let k = i + 1;
       while (k < text.length && text[k] !== ch) k += text[k] === "\\" ? 2 : 1;
       buffer += text.slice(i, k + 1);
@@ -216,8 +257,16 @@ export function readCpp(file: string, text: string): CppFile {
         scopes.push({ kind: "class", name: cls[1] });
         buffer = raw = "";
         doc = undefined;
-      } else if (/\)\s*(const|noexcept|override|final|\s)*$/.test(head) || /^(else|do|try)$/.test(head) || /^extern "C"$/.test(head)) {
-        const name = /([\w:~]+)\s*\([^()]*(\([^()]*\)[^()]*)*\)[\s\w]*$/.exec(head)?.[1] ?? "";
+      } else if (
+        /\)\s*(const|noexcept|override|final|\s)*$/.test(head) ||
+        // `auto f() const -> int {`, and a constructor's body after `: m_x{1}`.
+        /\)[\w\s]*->[^=;]+$/.test(head) ||
+        /\)\s*(noexcept\s*)?:[^:].*\}$/.test(head) ||
+        /^(else|do|try)$/.test(head) ||
+        /^extern "C"$/.test(head)
+      ) {
+        const signature = head.replace(/\)\s*(noexcept\s*)?:[^:].*$/, ")").replace(/\)[\w\s]*->.*$/, ")");
+        const name = /([\w:~]+)\s*\([^()]*(\([^()]*\)[^()]*)*\)[\s\w]*$/.exec(signature)?.[1] ?? "";
         const control = /^(if|for|while|switch|catch|else|do|try)\b/.test(head) || inFunction() !== undefined;
         scopes.push(control ? { kind: "block", name: "" } : { kind: "function", name: name.split("::").pop() ?? name, body: "", line: statementLine, doc });
         buffer = raw = "";
@@ -264,10 +313,10 @@ function resolveName(name: string, scope: string[]) {
 }
 
 /** Trailing per-element comments in a brace list, when every element has one. */
-function elementNotes(raw: string): string[] | undefined {
+function elementNotes(raw: string, expression: string): string[] | undefined {
   if (!raw.includes("/*")) return undefined;
   const notes = [...raw.matchAll(/,?\s*\/\*([^*]*)\*\//g)].map((m) => m[1].trim());
-  return notes.length > 1 ? notes : undefined;
+  return notes.length > 1 && notes.length === splitTop(expression.replace(/^\{\s*|\s*\}$/g, "")).length ? notes : undefined;
 }
 
 /** Splits `a, b(c, d), e` at top-level commas. */

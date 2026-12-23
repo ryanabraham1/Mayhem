@@ -808,6 +808,18 @@ describe("power findings", () => {
     expect(dips[0].detail).toMatch(/Lowest 5\.30 V .* while drawing 200 A/);
     expect(dips[0].detail).toContain("the rest (often the drivetrain) is not logged");
   });
+  it("counts a device once when the log also holds its NetworkTables copy", () => {
+    const amps = series(20, t => (t > 5 && t < 8 ? 100 : 0));
+    const rec = match(12.7, 0.015, 200, [
+      { name: "/Intake/rollerSupplyCurrent", type: "double", samples: amps },
+      { name: "NT:/Intake/rollerSupplyCurrent", type: "double", samples: amps },
+    ]);
+    rec.channels[2] = { name: "/RealOutputs/Sim/TotalCurrentAmps", type: "double", samples: series(20, t => (t > 5 && t < 8 ? 250 : 30)) };
+    const high = analyze(rec).findings.find(f => f.title === "Sustained high current")!;
+    expect(high.draws!.map(d => d.name)).toEqual(["/Intake/rollerSupplyCurrent"]);
+    expect(high.summary).toContain("logged devices 100 of 250 A");
+    expect(currentBreakdown(rec, "/RealOutputs/Sim/TotalCurrentAmps").map(c => c.channel)).toEqual(["/Intake/rollerSupplyCurrent"]);
+  });
   it("merges a flickering signal into one finding and ignores CAN start-up", () => {
     const flicker = (t: number) => t < 3 || (t > 8 && t < 12 && Math.floor(t * 4) % 2 === 0);
     const a = analyze(match(12.7, 0.022, 200, [

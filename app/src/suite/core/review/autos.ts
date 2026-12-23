@@ -4,7 +4,7 @@
  * new can be drawn over each other on the field.
  */
 import { formatCondition } from "../authoring.ts";
-import { parseProject, type AutoNode, type AutoRoutine, type Pose, type SuiteProject } from "../model.ts";
+import { markerTriggerLabel, parseProject, type AutoNode, type AutoRoutine, type Pose, type SuiteProject } from "../model.ts";
 import { simulate } from "../runtime.ts";
 
 export interface DrivenPath {
@@ -61,6 +61,11 @@ export function drivenPath(project: SuiteProject, routine: AutoRoutine): DrivenP
   }
 }
 
+const markersText = (n: AutoNode) =>
+  (n.goal?.markers ?? [])
+    .map((m) => (m.kind === "event" ? `${m.key} ${markerTriggerLabel(m)}${m.hold ? " (held until done)" : ""}` : `turn to ${deg(m.heading)}° at ${Math.round(m.t * 100)}%${m.profiled === false ? " (at once)" : ""}`))
+    .join(", ") || "none";
+
 function stepDetails(a: AutoNode, b: AutoNode): string[] {
   const out: string[] = [];
   if (a.name !== b.name) out.push(`renamed "${a.name}" → "${b.name}"`);
@@ -70,9 +75,12 @@ function stepDetails(a: AutoNode, b: AutoNode): string[] {
     if (moved > 0.005) out.push(`target moved ${moved.toFixed(2)} m`);
     if (Math.abs(deg(a.goal.heading) - deg(b.goal.heading)) >= 1) out.push(`heading ${deg(a.goal.heading)}° → ${deg(b.goal.heading)}°`);
     if ((a.goal.headingMode ?? "fixed") !== (b.goal.headingMode ?? "fixed")) out.push(`heading mode ${a.goal.headingMode ?? "fixed"} → ${b.goal.headingMode ?? "fixed"}`);
-    const tolerance = (g: typeof a.goal) => JSON.stringify([g.translationTolerance, g.rotationTolerance, g.velocityTolerance, g.settleTime, g.handoffRadius, g.stop]);
+    const aim = (g: typeof a.goal) => JSON.stringify([g.aimX ?? 0, g.aimY ?? 0, g.headingOffset ?? 0, g.profiled ?? true]);
+    if (aim(a.goal) !== aim(b.goal)) out.push("heading aim changed");
+    const tolerance = (g: typeof a.goal) => JSON.stringify([g.translationTolerance, g.rotationTolerance, g.velocityTolerance, g.settleTime, g.handoffRadius, !!g.stop, !!g.projectedHandoff]);
     if (tolerance(a.goal) !== tolerance(b.goal)) out.push("arrival tolerance changed");
   }
+  if (markersText(a) !== markersText(b)) out.push(`path markers: ${markersText(a)} → ${markersText(b)}`);
   if ((a.action ?? "") !== (b.action ?? "")) out.push(`action ${a.action ?? "none"} → ${b.action ?? "none"}`);
   if (a.timeout !== b.timeout) out.push(`time limit ${a.timeout} s → ${b.timeout} s`);
   if ((a.onTimeout ?? "fail") !== (b.onTimeout ?? "fail")) out.push(`when time runs out: ${a.onTimeout ?? "fail"} → ${b.onTimeout ?? "fail"}`);
@@ -114,7 +122,7 @@ export function diffRoutine(before: { project: SuiteProject; routine: AutoRoutin
     !!pathBefore && !!pathAfter &&
     (Math.abs(pathBefore.time - pathAfter.time) > 0.05 || dist(pathBefore.end, pathAfter.end) > 0.02 || Math.abs(pathBefore.distance - pathAfter.distance) > 0.02);
   const robotChanged = JSON.stringify(before.project.robot.constraints) !== JSON.stringify(after.project.robot.constraints);
-  const changed = steps.length > 0 || startMoved > 0.005 || before.routine.name !== after.routine.name || pathMoved || robotChanged ||
+  const changed = steps.length > 0 || startMoved > 0.005 || before.routine.name !== after.routine.name || before.routine.initial !== after.routine.initial || pathMoved || robotChanged ||
     JSON.stringify(before.routine.constraints ?? {}) !== JSON.stringify(after.routine.constraints ?? {});
   return { ...base, kind: changed ? "changed" : "same", steps, ...(startMoved > 0.005 ? { startMoved } : {}) };
 }

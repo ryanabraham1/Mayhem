@@ -268,9 +268,14 @@ export function useLiveSim(repo: string, driving = true) {
     void startRef.current(again, `Restarted on ${repo.replace(/[\\/]+$/, "").split(/[\\/]/).pop()}: the open project's robot code.`);
   }, [repo]);
 
-  /** Runs step lines (scenarios.ts) at the next tick, in order. Throws on a line it can't read. */
+  /** Runs step lines (scenarios.ts) at the next tick, in order. Says so when it can't read one, and runs none. */
   const steps = (lines: string[], label = lines.join(", ")) => {
-    const compiled = compileSteps(lines);
+    let compiled: ProbeStep[];
+    try {
+      compiled = compileSteps(lines);
+    } catch (e) {
+      return note(e instanceof Error ? e.message : String(e), "bad");
+    }
     queue.current.push({ label, steps: compiled });
     note(label);
   };

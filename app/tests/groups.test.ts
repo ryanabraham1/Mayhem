@@ -5,6 +5,7 @@ import { DEFAULT_GOAL, parseProject, validateProject, type AutoRoutine, type Sui
 import { sampleProject } from "../src/suite/core/sample.ts";
 import { addGroupUse, createGroup, detachGroupUse, reconcileGroups, removeGroupUse, syncGroups } from "../src/suite/core/groups.ts";
 import { simulate } from "../src/suite/core/runtime.ts";
+import { editAuto } from "../src/suite/core/autoEdit.ts";
 import { exportCpp } from "../src/suite/core/export-cpp.ts";
 
 const always = { kind: "always" as const };
@@ -126,6 +127,46 @@ describe("step groups", () => {
     expect(node("c1.pickup").generatedConstraints).toEqual({ maxVelocity: 2 });
     expect(node("c2.pickup").generatedConstraints).toBeUndefined();
     expect((p.groups![0].nodes[0] as any).generatedConstraints).toBeUndefined();
+  });
+  it("keeps a parameter in a list the edit made longer or shorter, for every use", () => {
+    const p = parseProject(JSON.stringify(source()));
+    const r = p.routines[0];
+    const during = () => ["c1.score", "c2.score", "c3.score"].map((id) => r.nodes.find((n) => n.id === id)!.during);
+    // c3 raises to L4; adding an action to c1's list must not send c3 to c1's level.
+    r.nodes.find((n) => n.id === "c1.score")!.during = ["intake.stow", "arm.L3"];
+    reconcileGroups(p);
+    expect(p.groups![0].nodes[2].during).toEqual(["intake.stow", "$level"]);
+    expect(during()).toEqual([["intake.stow", "arm.L3"], ["intake.stow", "arm.L3"], ["intake.stow", "arm.L4"]]);
+    r.nodes.find((n) => n.id === "c3.score")!.during = ["arm.L4"];
+    reconcileGroups(p);
+    expect(during()).toEqual([["arm.L3"], ["arm.L3"], ["arm.L4"]]);
+    // Nobody changed the level, so the uses that take its default still do.
+    expect(r.uses!.map((u) => u.args.level)).toEqual([undefined, undefined, "arm.L4"]);
+  });
+  it("keeps an edit of a parameter that the same step uses twice", () => {
+    const p = source();
+    p.groups![0].nodes[1].during = ["$level"];
+    const loaded = parseProject(JSON.stringify(p));
+    loaded.routines[0].nodes.find((n) => n.id === "c1.arm")!.action = "arm.L2";
+    reconcileGroups(loaded);
+    expect(loaded.routines[0].uses![0].args.level).toBe("arm.L2");
+    expect(loaded.routines[0].nodes.find((n) => n.id === "c1.arm")).toMatchObject({ action: "arm.L2", during: ["arm.L2"] });
+  });
+  it("inserts and removes the step a group use leads to without losing the edit on reload", () => {
+    const p = parseProject(JSON.stringify(source()));
+    const added = editAuto(p, [{ insert: { id: "park", x: 8, y: 1 }, before: "done" }]).project;
+    const reloaded = parseProject(JSON.stringify(added));
+    const into = (q: SuiteProject, id: string) => q.routines[0].transitions.filter((t) => t.to === id).map((t) => t.id);
+    expect(into(reloaded, "park")).toEqual(["c3.scored"]);
+    expect(into(reloaded, "done")).toEqual(["park-to-done"]);
+    const removed = parseProject(JSON.stringify(editAuto(reloaded, [{ remove: "park" }]).project));
+    expect(into(removed, "done")).toEqual(["c3.scored"]);
+    expect(validateProject(removed)).toEqual([]);
+    // An exit written into the template belongs to every use: say so instead of losing the edit.
+    p.groups![0].transitions[2].to = "done";
+    for (const u of p.routines[0].uses!) delete u.args.next;
+    p.groups![0].params.pop();
+    expect(() => editAuto(parseProject(JSON.stringify(p)), [{ insert: { id: "park", x: 8, y: 1 }, before: "done" }])).toThrow(/group:cycle\.transitions\.scored\.to/);
   });
   it("adds, removes and detaches uses", () => {
     const p = parseProject(JSON.stringify(source()));

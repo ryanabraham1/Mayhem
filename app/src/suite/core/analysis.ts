@@ -87,6 +87,16 @@ export function isDeviceCurrentSignal(name: string): boolean {
   if (/stator/i.test(name) || /totalcurrent|currentlimit|setpoint|target/i.test(leaf)) return false;
   return /currents?(?:left|right)?$/i.test(leaf) || /(?:^|[_ .-])amps?$/i.test(leaf) || /[a-z]Amps?$/.test(leaf);
 }
+/** The channels, each signal once: a log also holds `NT:` copies of what the robot published. */
+function withoutCopies(channels: Channel[]): Channel[] {
+  const seen = new Set<string>();
+  return channels.filter(c => {
+    const canonical = c.name.replace(/^NT:/i, "").replace(/^\/+/, "");
+    if (seen.has(canonical)) return false;
+    seen.add(canonical);
+    return true;
+  });
+}
 /** Sum battery-side currents over their common recorded span, holding each sample
  * until its next update. Never sum peaks, or mix motor supply and PDH measurements. */
 export function estimateTotalCurrent(recording: Recording, mapping: PowerMapping): { channel: Channel; inputs: string[] } | undefined {
@@ -96,13 +106,7 @@ export function estimateTotalCurrent(recording: Recording, mapping: PowerMapping
   if (!explicit && candidates.some(c => /supplycurrent/i.test(c.name))) {
     candidates = candidates.filter(c => /supplycurrent/i.test(c.name));
   }
-  const seen = new Set<string>();
-  const streams = candidates.filter(c => {
-    const canonical = c.name.replace(/^NT:/i, "").replace(/^\/+/, "");
-    if (seen.has(canonical)) return false;
-    seen.add(canonical);
-    return true;
-  }).map(c => ({ name: c.name, samples: c.samples.filter((s): s is Sample & {value: number} =>
+  const streams = withoutCopies(candidates).map(c => ({ name: c.name, samples: c.samples.filter((s): s is Sample & {value: number} =>
     typeof s.value === "number" && Number.isFinite(s.value) && Number.isFinite(s.time)) })).filter(c => c.samples.length >= 2);
   if (!streams.length) return;
   const start = Math.max(0, ...streams.map(c => c.samples[0].time));
@@ -237,8 +241,8 @@ export function analyze(
     ) ?? [];
   const v = numbers(voltage),
     a = numbers(current);
-  const inputs = estimate?.inputs ?? recording.channels.filter(c => c.name !== mapping.current &&
-    (mapping.deviceCurrents ? mapping.deviceCurrents.includes(c.name) : isDeviceCurrentSignal(c.name) && /supplycurrent/i.test(c.name))).map(c => c.name);
+  const inputs = estimate?.inputs ?? withoutCopies(recording.channels.filter(c => c.name !== mapping.current &&
+    (mapping.deviceCurrents ? mapping.deviceCurrents.includes(c.name) : isDeviceCurrentSignal(c.name) && /supplycurrent/i.test(c.name)))).map(c => c.name);
   /** Mean |value| of a channel over [start, end], holding each sample until the next. */
   const meanOver = (name: string | undefined, start: number, end: number) => {
     const s = numbers(channels.get(name ?? ""));
@@ -568,7 +572,7 @@ export function currentBreakdown(
 ): CurrentUse[] {
   const result: CurrentUse[] = [];
   const explicit = deviceCurrents === undefined ? undefined : new Set(deviceCurrents);
-  for (const channel of recording.channels) {
+  for (const channel of explicit ? recording.channels : withoutCopies(recording.channels)) {
     if (channel.name === exclude) continue;
     if (explicit ? !explicit.has(channel.name) : !isDeviceCurrentSignal(channel.name)) continue;
     const samples = channel.samples.filter(

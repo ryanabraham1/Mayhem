@@ -14,7 +14,7 @@ import {
   qualifiedTransitionId,
 } from "../src/suite/core/export-cpp.ts";
 import { exampleMachine, parseMachineManifest, settleMachine, type MachineManifest } from "../src/suite/core/machines.ts";
-import { parseProject, type SuiteProject } from "../src/suite/core/model.ts";
+import { parseProject, validateProject, type SuiteProject } from "../src/suite/core/model.ts";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const script = resolve(root, "scripts/mayhem.mjs");
@@ -82,6 +82,25 @@ describe("C++ export for robot projects", () => {
     const cpp = exportCpp(p);
     expect(JSON.parse(manifestText(cpp, "autonomous"))).toEqual(manifest);
     expect(autonomousManifest({ ...p, routines: [] })).toBeUndefined();
+  });
+
+  it("exports a project with an unlabeled input, which validation accepts", () => {
+    const p = twoRoutines();
+    p.signals = [{ key: "ready", name: "", type: "boolean", initial: false }, ...p.signals];
+    expect(validateProject(p).filter((i) => i.severity === "error")).toEqual([]);
+    expect(autonomousManifest(p)!.inputs[0]).toMatchObject({ key: "ready", name: "ready" });
+    expect(exportCpp(p)).toContain("namespace autonomous {");
+  });
+
+  it("keeps a label ending in a backslash from swallowing the next input's line", () => {
+    const p = load();
+    const inputs = [
+      { key: "path", name: "Drive C:\\", type: "boolean", initial: false },
+      { key: "next", name: "Next", type: "boolean", initial: false },
+    ];
+    (p.extensions as any).machines = [{ ...exampleMachine, inputs, transitions: [] }];
+    const line = exportCpp(p).split("\n").find((l) => l.startsWith("  bool path = false;"))!;
+    expect(line).toBe("  bool path = false; // Drive C:");
   });
 
   it("is deterministic: same bytes for revision bumps and reordered keys", () => {

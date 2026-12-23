@@ -93,6 +93,9 @@ function useLogLibraryState({
     >(),
   );
 
+  /** The latest log asked for; one that takes longer to read doesn't replace it. */
+  const wanted = useRef(0);
+
   const closed = useRef(false);
   useEffect(() => {
     closed.current = false;
@@ -218,17 +221,18 @@ function useLogLibraryState({
   const bytesOf = readStoredLog;
 
   const open = async (log: StoredLog) => {
+    const asked = ++wanted.current;
     setBusy(true);
     try {
       const { buffer: _, ...result } = await parse(await bytesOf(log), log.name);
-      setCurrent({ ...withSavedMapping(log.id, result, policy), id: log.id });
+      if (asked === wanted.current) setCurrent({ ...withSavedMapping(log.id, result, policy), id: log.id });
       const summary = summarize(result);
       if (JSON.stringify(summary) !== JSON.stringify(log.summary))
         await updateLog(log.id, { summary }).catch(() => {});
     } catch (e) {
       notify(String(e));
     } finally {
-      setBusy(false);
+      if (asked === wanted.current) setBusy(false);
     }
   };
 

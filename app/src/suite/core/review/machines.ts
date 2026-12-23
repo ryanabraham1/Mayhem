@@ -38,6 +38,8 @@ export interface InputChange {
   category: string;
   before?: string;
   after?: string;
+  /** Same name, different use: `now counts for one tick per press`. */
+  use?: string;
 }
 
 export interface MachineDiff {
@@ -47,6 +49,8 @@ export interface MachineDiff {
   states: StateChange[];
   transitions: TransitionChange[];
   inputs: InputChange[];
+  /** Changes to the machine itself, in plain words: its first state, how transitions are picked. */
+  rules?: string[];
   /** Driver (operator) inputs or the transitions they trigger changed. */
   controls: boolean;
   /** Union of both revisions for one graph; removed transitions have ids `removed:<id>`. */
@@ -174,6 +178,8 @@ export function diffMachine(before: MachineManifest | undefined, after: MachineM
     if (!o) inputs.push({ key: i.key, kind: "added", category: i.category ?? "", after: i.name });
     else if (o.name !== i.name || o.category !== i.category || o.type !== i.type)
       inputs.push({ key: i.key, kind: "changed", category: i.category ?? "", before: o.name, after: i.name });
+    else if (!!o.event !== !!i.event)
+      inputs.push({ key: i.key, kind: "changed", category: i.category ?? "", before: o.name, after: i.name, use: i.event ? "now counts for one tick per press" : "now counts for as long as it is on" });
   }
   for (const i of before.inputs) if (!newInputs.has(i.key)) inputs.push({ key: i.key, kind: "removed", category: i.category ?? "", before: i.name });
 
@@ -184,7 +190,13 @@ export function diffMachine(before: MachineManifest | undefined, after: MachineM
     transitions: [...after.transitions, ...removedEdges],
     inputs: [...after.inputs, ...before.inputs.filter((i) => !newInputs.has(i.key))],
   };
-  const changed = states.length + transitions.length + inputs.length > 0 || before.name !== after.name || before.initial !== after.initial;
+  const stateName = (x: MachineManifest) => x.states.find((s) => s.id === x.initial)?.name ?? x.initial;
+  const rules = [
+    before.initial !== after.initial && `starts in ${stateName(after)} (was ${stateName(before)})`,
+    before.selection !== after.selection &&
+      (after.selection ? "the first true transition now picks the state every tick, top to bottom" : "only the transitions leaving the current state are checked now"),
+  ].filter((r) => r !== false);
+  const changed = states.length + transitions.length + inputs.length + rules.length > 0 || before.name !== after.name;
   return {
     id: after.id,
     name: after.name,
@@ -192,6 +204,7 @@ export function diffMachine(before: MachineManifest | undefined, after: MachineM
     states,
     transitions,
     inputs,
+    ...(rules.length ? { rules } : {}),
     controls: inputs.some((i) => i.category === "operator") || transitions.some((t) => t.driver),
     merged,
     marks,

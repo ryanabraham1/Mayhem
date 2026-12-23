@@ -8,7 +8,8 @@ export function SignalsEditor({
   commit,
 }: {
   project: SuiteProject;
-  commit: (edit: (draft: SuiteProject) => void) => void;
+  /** Applies an edit; undefined when it was refused. */
+  commit: (edit: (draft: SuiteProject) => void) => SuiteProject | undefined;
 }) {
   const [key, setKey] = useState(""),
     [name, setName] = useState(""),
@@ -45,7 +46,7 @@ export function SignalsEditor({
         onSubmit={(e) => {
           e.preventDefault();
           if (!key.trim()) return;
-          commit((p) => {
+          const added = commit((p) => {
             p.signals.push({
               key: key.trim(),
               name: name.trim() || key.trim(),
@@ -53,6 +54,7 @@ export function SignalsEditor({
               initial: type === "boolean" ? false : type === "number" ? 0 : "",
             });
           });
+          if (!added) return;
           setKey("");
           setName("");
         }}

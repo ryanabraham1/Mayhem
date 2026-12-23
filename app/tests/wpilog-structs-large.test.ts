@@ -97,6 +97,18 @@ describe("struct schemas", () => {
     expect(first(r, "/Robot/Pose/heading")).toBe(0.5);
     expect(first(r, "/Vision/Targets/1/y")).toBe(6);
   });
+  it("uses a schema that only NetworkTables published (a robot without its own log entries)", () => {
+    const log = builder();
+    const id = log.entry("NT:/.schema/struct:Target", "structschema");
+    expect(id).toBeGreaterThan(0);
+    log.put("NT:/.schema/struct:Target", 0, Buffer.from("double yaw;double pitch"));
+    log.entry("NT:/Vision/Target", "struct:Target");
+    log.put("NT:/Vision/Target", 1, f64(12, -3));
+    const r = parseWPILog(log.buffer(), "t");
+    expect(first(r, "NT:/Vision/Target/yaw")).toBe(12);
+    expect(first(r, "NT:/Vision/Target/pitch")).toBe(-3);
+    expect(r.warnings).toEqual([]);
+  });
   it("lists a struct without a schema and keeps reading the rest of the log", () => {
     const log = builder();
     log.entry("/Mystery", "struct:Unlogged");

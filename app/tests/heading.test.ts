@@ -130,6 +130,22 @@ describe("pickup heading lint", () => {
   });
 });
 
+describe("pickup heading lint on the native follower", () => {
+  it("names the step whose marker fired when the robot moves on in the same tick, and the action's own key", () => {
+    const { p, routine } = pickupRoute({ markers: [{ kind: "event", t: 0.98, key: "intake", hold: true }] });
+    routine.nodes[1].goal!.handoffRadius = 0.05;
+    const lints = headingLints(simulate(p, routine, {}, { mode: "path", follower: "native" }).frames);
+    expect(lints.map((l) => [l.key, l.node])).toEqual([["intake", "b"]]);
+    expect(lints[0].message).toMatch(/^b: event "intake" fires/);
+  });
+  it("does not take the end of a timed window for an event marker", () => {
+    const frame = { ...run({}).frames[40], velocity: { vx: 0, vy: 2, omega: 0 } } as Frame;
+    frame.pose = { ...frame.pose, heading: 0 };
+    frame.events = [{ time: frame.time, kind: "event", node: "shoot", message: "Shoot: 3.5 s window ended; continuing" }];
+    expect(headingLints([frame])).toEqual([]);
+  });
+});
+
 describe("native follower parity", () => {
   it("keeps a path on the native follower after a Motion step instead of restarting from rest", () => {
     const frames = run({ headingMode: "motion" }).frames;

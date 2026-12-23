@@ -20,6 +20,7 @@ import { simulate } from "../core/runtime.ts";
 import { routineLegs } from "../core/legs.ts";
 import { resolveConstraints } from "../core/model.ts";
 import { type PlaceTool, type SuiteState } from "../useSuiteProject";
+import { useOnChange } from "../useOnChange";
 import { seasonOf } from "../core/seasons.ts";
 import { Badge, Button, IconButton, PageHeader, Segmented } from "../ui";
 import { AutoInspector } from "./AutoInspector";
@@ -87,7 +88,7 @@ export function AutosPage({ s }: { s: SuiteState }) {
   );
   const [focusLeg, setFocusLeg] = useState<string | null>(null);
   const leg = legs.find((l) => l.id === focusLeg);
-  useEffect(() => setFocusLeg(null), [s.routine.id]);
+  useOnChange(s.routine.id, () => setFocusLeg(null));
   // Selecting a goal elsewhere (rail, inspector, keys) brings its leg into focus.
   useEffect(() => {
     if (!leg || leg.nodeIds.includes(s.selected)) return;
@@ -105,6 +106,11 @@ export function AutosPage({ s }: { s: SuiteState }) {
         )
       )
         return;
+      // Keys pressed in a dialog or menu over the editor are not for the routine behind it.
+      if (document.querySelector("dialog[open]") || (event.target as HTMLElement)?.closest("[role=menu]")) {
+        if (event.key === "?") setShortcutsOpen(false);
+        return;
+      }
       const { s, legs, focusLeg, inspect } = shortcuts.current;
       const key = event.key.toLowerCase();
       if ((event.metaKey || event.ctrlKey) && key === "z") {

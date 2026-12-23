@@ -144,6 +144,11 @@ describe("machine specs", () => {
     twice.transitions.push("OFF -> REV: inAllianceZone");
     expect(machineFromSpec(twice).transitions.at(-1)!.id).toBe("OFF-to-REV-2");
   });
+  it("keeps the state order and the first state of a machine whose ids are numbers", () => {
+    const m = machineFromSpec({ id: "Level", inputs: { operator: { up: "Up" } }, states: [{ id: "3", name: "Top" }, "1", "2"], transitions: ["3 -> 1: up"] });
+    const back = machineFromSpec(JSON.parse(JSON.stringify(specFromMachine(m))));
+    expect(back).toEqual(m);
+  });
   it("round-trips existing machines through specFromMachine", () => {
     const example = parseProject(readFileSync(resolve(root, "examples/suite/example-robot.mayhem.json"), "utf8"));
     const competition = parseProject(readFileSync(resolve(root, "examples/suite/competition.mayhem.json"), "utf8"));

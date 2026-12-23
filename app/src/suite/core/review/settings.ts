@@ -62,6 +62,8 @@ export interface Setting {
   /** What a person reads: `80 A`, `Brake`, `44, 45, 42, 41`. */
   display: string;
   number?: number;
+  /** Declared with an integer type: a fraction would be cut off on the robot. */
+  integer?: boolean;
   unit?: string;
   list?: string[];
   table?: [number, number][];
@@ -261,18 +263,19 @@ const MATH: Record<string, number> = {
 interface Value {
   v: number;
   unit?: string;
+  /** A C++ integer: dividing two of them drops the fraction. */
+  int?: boolean;
 }
+const INTEGER_TYPE = /^(int|unsigned|long|size_t|u?int\d+_t)$/;
+/** WPILib-style helpers that return meters/radians as plain numbers. */
+const HELPERS: Record<string, number> = { Inches: 0.0254, Feet: 0.3048, Degrees: 0.017453292519943295 };
 
 /** Evaluates `+ - * /`, parentheses, numbers with unit literals and references. */
 function evaluate(expression: string, lookup: (name: string) => Value | undefined): Value | undefined {
   const text = expression
     .replace(/\.value\(\)/g, "")
-    // WPILib-style helpers that return meters/radians as plain numbers.
-    .replace(/\bInches\s*\(/g, "0.0254*(")
-    .replace(/\bFeet\s*\(/g, "0.3048*(")
-    .replace(/\bDegrees\s*\(/g, "0.017453292519943295*(")
-    .replace(/\b(units::)?\w+_t\s*[{(]/g, "(") // units::degree_t{45} → (45)
-    .replace(/\bstatic_cast<[^>]+>\s*\(/g, "(");
+    .replace(/(\d)'(?=\d)/g, "$1")
+    .replace(/\bstatic_cast<([^>]+)>\s*\(/g, (_, type: string) => (INTEGER_TYPE.test(type.trim()) ? "size_t(" : "double("));
   const tokens = text.match(/\d*\.?\d+(?:[eE][+-]?\d+)?(?:_\w+)?|[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*|[-+*/(){}]|\S/g);
   if (!tokens) return undefined;
   let k = 0;
@@ -292,9 +295,16 @@ function evaluate(expression: string, lookup: (name: string) => Value | undefine
     }
     if (t === "+") return primary();
     const number = /^(\d*\.?\d+(?:[eE][+-]?\d+)?)(?:_(\w+))?$/.exec(t);
-    if (number) return { v: Number(number[1]), ...(number[2] ? { unit: LITERAL_UNITS[number[2]] ?? number[2] } : {}) };
+    if (number) return { v: Number(number[1]), ...(number[2] ? { unit: LITERAL_UNITS[number[2]] ?? number[2] } : { int: /^\d+$/.test(t) }) };
     if (t === "true" || t === "false") return { v: t === "true" ? 1 : 0 };
     if (t in MATH) return { v: MATH[t] };
+    if (peek() === "(" || peek() === "{") {
+      // `units::degree_t{45}`, `static_cast<double>(n)`, `Inches(2)`.
+      const type = t.split("::").pop()!;
+      if (!(type in HELPERS) && !/_t$|^(double|float|int)$/.test(type)) throw fail;
+      const { v, unit = TYPE_UNITS[type] } = primary();
+      return INTEGER_TYPE.test(type) ? { v: Math.trunc(v), int: true } : { v: v * (HELPERS[type] ?? 1), ...(unit ? { unit } : {}) };
+    }
     if (/^[A-Za-z_]/.test(t)) {
       const v = lookup(t);
       if (!v) throw fail;
@@ -308,7 +318,9 @@ function evaluate(expression: string, lookup: (name: string) => Value | undefine
       const op = tokens[k++];
       const right = primary();
       const unit = left.unit && right.unit ? undefined : op === "/" && right.unit ? undefined : left.unit ?? right.unit;
-      left = { v: op === "*" ? left.v * right.v : left.v / right.v, ...(unit ? { unit } : {}) };
+      const int = left.int && right.int;
+      const v = op === "*" ? left.v * right.v : left.v / right.v;
+      left = { v: int ? Math.trunc(v) : v, ...(unit ? { unit } : {}), int };
     }
     return left;
   };
@@ -317,8 +329,9 @@ function evaluate(expression: string, lookup: (name: string) => Value | undefine
     while (peek() === "+" || peek() === "-") {
       const op = tokens[k++];
       const right = product();
-      const unit = left.unit === right.unit ? left.unit : left.unit ?? right.unit;
-      left = { v: op === "+" ? left.v + right.v : left.v - right.v, ...(unit ? { unit } : {}) };
+      if (left.unit && right.unit && left.unit !== right.unit) throw fail; // `1_m + 2_in`: not converted here
+      const unit = left.unit ?? right.unit;
+      left = { v: op === "+" ? left.v + right.v : left.v - right.v, ...(unit ? { unit } : {}), int: left.int && right.int };
     }
     return left;
   };
@@ -403,7 +416,8 @@ export function readSettings(files: SourceFile[]): Setting[] {
     });
     visiting.delete(c.name);
     const typeUnit = TYPE_UNITS[c.type.split("::").pop() ?? ""];
-    const result = v && { v: v.v, unit: v.unit ?? (typeUnit || undefined) };
+    const int = INTEGER_TYPE.test(c.type);
+    const result = v && { v: int ? Math.trunc(v.v) : v.v, unit: v.unit ?? (typeUnit || undefined), int };
     cache.set(c.name, result);
     return result;
   };
@@ -485,6 +499,7 @@ export function readSettings(files: SourceFile[]): Setting[] {
       category: sim ? "simulation" : constantCategory(c, unit),
       display,
       ...(v ? { number: v.v } : {}),
+      ...(INTEGER_TYPE.test(c.type) ? { integer: true } : {}),
       ...(unit ? { unit } : {}),
     });
   }
@@ -502,15 +517,18 @@ export function readSettings(files: SourceFile[]): Setting[] {
     for (const [path, { value, from }] of Object.entries(flat(c))) {
       // Bare references (`WithSlipCurrent(kSlipCurrent)`) repeat a constant listed already.
       if (/^[A-Za-z_][\w.]*(\(\))?$/.test(value) && !value.includes("::")) continue;
-      const v = evaluate(value.replace(/\s*\/\s*1_\w+$/, ""), () => undefined);
+      const v = evaluate(value.replace(/\s*\/\s*1_\w+$/, ""), (ref) => {
+        const hit = resolve(ref, from.scope);
+        return hit ? valueOf(hit) : undefined;
+      });
       const display = /^(true|false)$/.test(value)
         ? value === "true"
           ? "On"
           : "Off"
-        : /::/.test(value)
-          ? enumText(value)
-          : v
-            ? formatValue(v.v, v.unit)
+        : v
+          ? formatValue(v.v, v.unit)
+          : /^[\w:]*::\w+$/.test(value)
+            ? enumText(value)
             : value;
       out.push({
         key: `${c.name}.${path}`,
@@ -521,7 +539,7 @@ export function readSettings(files: SourceFile[]): Setting[] {
         ...(v ? { number: v.v } : {}),
         ...(v?.unit ? { unit: v.unit } : {}),
         expression: value,
-        refs: [],
+        refs: references(value).flatMap((r) => resolve(r, from.scope)?.name ?? []),
         file: c.file,
         line: c.line,
         config: c.name,

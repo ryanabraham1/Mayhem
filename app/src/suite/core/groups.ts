@@ -140,17 +140,26 @@ const same = (a: Json, b: Json) => JSON.stringify(a) === JSON.stringify(b);
 /**
  * Fold an edited produced value back into its template: where the template holds a parameter
  * the edit becomes this use's argument, everywhere else it changes the template (all uses).
+ * `current` is the use's value for each parameter before the edit: one that still has it was not
+ * edited (the same parameter may have been edited elsewhere in the step, or be a default).
  */
-function fold(group: StepGroup, args: Record<string, Json>, template: Json, actual: Json): Json {
+function fold(group: StepGroup, args: Record<string, Json>, current: Record<string, Json>, template: Json, actual: Json): Json {
   const param = paramOf(group, template);
   if (param !== undefined) {
-    args[param] = structuredClone(actual);
+    if (!same(current[param], actual)) args[param] = structuredClone(actual);
     return template;
   }
   if (isRecord(template) && isRecord(actual))
-    return Object.fromEntries(Object.entries(actual).map(([k, v]) => [k, k in template ? fold(group, args, template[k], v) : v]));
-  if (Array.isArray(template) && Array.isArray(actual) && template.length === actual.length)
-    return actual.map((v, i) => fold(group, args, template[i], v));
+    return Object.fromEntries(Object.entries(actual).map(([k, v]) => [k, k in template ? fold(group, args, current, template[k], v) : v]));
+  if (Array.isArray(template) && Array.isArray(actual)) {
+    if (template.length === actual.length) return actual.map((v, i) => fold(group, args, current, template[i], v));
+    // Entries were added or removed: the ones that were there keep how the template writes them.
+    const left = [...template];
+    return actual.map((v) => {
+      const i = left.findIndex((t) => same(substitute(group, current, t), v));
+      return i < 0 ? v : left.splice(i, 1)[0];
+    });
+  }
   return actual;
 }
 const strip = (text: string, prefix: string) => (text.startsWith(prefix) ? text.slice(prefix.length) : text);
@@ -173,6 +182,7 @@ export function reconcileGroups<P extends SuiteProject>(project: P): P {
       if (!group || !original) continue;
       const expected = instantiate(original, structuredClone(use));
       const args = { ...use.args };
+      const current = groupArgs(original, use);
       let changed = false;
       const inner = new Set(group.nodes.map((n) => n.id));
       for (const want of expected.nodes) {
@@ -186,9 +196,9 @@ export function reconcileGroups<P extends SuiteProject>(project: P): P {
         const suffix = ` (${label(use)})`;
         const renamed = name !== want.name;
         group.nodes[index] = {
-          ...(fold(group, args, templateRest, rest) as object),
+          ...(fold(group, args, current, templateRest, rest) as object),
           id,
-          name: renamed ? (fold(group, args, templateName, name.endsWith(suffix) ? name.slice(0, -suffix.length) : name) as string) : templateName,
+          name: renamed ? (fold(group, args, current, templateName, name.endsWith(suffix) ? name.slice(0, -suffix.length) : name) as string) : templateName,
         } as AutoNode;
         changed = true;
       }
@@ -201,12 +211,12 @@ export function reconcileGroups<P extends SuiteProject>(project: P): P {
         const { id, from: templateFrom, to: templateTo, ...templateRest } = template;
         // An endpoint inside this use goes back to the template as the group's own step ID.
         const endpoint = (templateValue: string, value: string) => {
-          if (paramOf(group, templateValue) !== undefined) return fold(group, args, templateValue, value) as string;
+          if (paramOf(group, templateValue) !== undefined) return fold(group, args, current, templateValue, value) as string;
           const own = strip(value, `${use.id}.`);
           return own !== value && inner.has(own) ? own : value;
         };
         group.transitions[index] = {
-          ...(fold(group, args, templateRest, rest) as object),
+          ...(fold(group, args, current, templateRest, rest) as object),
           id,
           from: endpoint(templateFrom, from),
           to: endpoint(templateTo, to),
@@ -217,6 +227,23 @@ export function reconcileGroups<P extends SuiteProject>(project: P): P {
     }
   }
   return syncGroups(project);
+}
+
+/**
+ * Point an exit a use produced at another step. Where it leads is an argument of the use; set
+ * on the produced exit alone it would be regenerated away the next time the project loads.
+ */
+export function retargetExit(project: SuiteProject, routine: AutoRoutine, exit: Transition, to: string) {
+  if (exit.fromGroup) {
+    const use = routine.uses?.find((u) => u.id === exit.fromGroup!.use);
+    const group = project.groups?.find((g) => g.id === use?.group);
+    const param = group && paramOf(group, group.transitions.find((t) => t.id === exit.fromGroup!.transition)?.to);
+    if (!use || !group) throw new Error(`Exit ${exit.id} is produced by a step group use that does not exist.`);
+    if (param === undefined)
+      throw new Error(`Exit ${exit.id} is produced by step group ${group.id}, which leads every use to ${exit.to}: set "group:${group.id}.transitions.${exit.fromGroup.transition}.to" to change them all.`);
+    use.args = { ...use.args, [param]: to };
+  }
+  exit.to = to;
 }
 
 /** Add another use of a group to a routine, with the arguments of `like` (or the defaults). */

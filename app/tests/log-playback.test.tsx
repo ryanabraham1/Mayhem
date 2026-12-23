@@ -1,3 +1,4 @@
+import { Activity } from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 vi.mock("../src/suite/logLibrary", () => ({ useLogLibrary: vi.fn() }));
@@ -32,4 +33,20 @@ it("scrubs a recording without redrawing the Logs page on every move", () => {
   expect(Number(slider.getAttribute("aria-valuenow"))).toBeGreaterThan(0);
   expect(screen.getByLabelText("Time in the recording").textContent).not.toBe("0.0s");
   expect(vi.mocked(useLogLibrary).mock.calls.length).toBe(drawn);
+});
+
+it("keeps the time and an unsaved signal mapping while another page is open", () => {
+  const page = (open: boolean) => <Activity mode={open ? "visible" : "hidden"}><LogsPage notify={() => {}} openRobot={() => {}} /></Activity>;
+  const view = render(page(true));
+  act(() => void fireEvent.keyDown(screen.getByRole("slider", { name: "Recording time" }), { key: "ArrowRight" }));
+  const time = () => screen.getByRole("slider", { name: "Recording time" }).getAttribute("aria-valuenow");
+  expect(Number(time())).toBeGreaterThan(0);
+  const at = time();
+  fireEvent.click(screen.getByText("Power"));
+  const mapping = () => screen.getByLabelText("Signal mapping JSON") as HTMLTextAreaElement;
+  fireEvent.change(mapping(), { target: { value: '{ "voltage": "half typed' } });
+  view.rerender(page(false));
+  view.rerender(page(true));
+  expect(mapping().value).toBe('{ "voltage": "half typed');
+  expect(time()).toBe(at);
 });

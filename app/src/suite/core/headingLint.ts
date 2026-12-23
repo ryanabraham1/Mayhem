@@ -31,23 +31,25 @@ export function headingLints(frames: Frame[], limit = HEADING_LINT_DEGREES, node
   const out: HeadingLint[] = [];
   for (const frame of frames)
     for (const event of frame.events) {
-      if (event.kind !== "event" || event.time !== frame.time) continue;
+      // A timed window's end is an "event" too, but no marker.
+      const key = /^Event trigger (.*?)( \(held until done\))?$/.exec(event.message)?.[1];
+      if (event.kind !== "event" || event.time !== frame.time || key === undefined) continue;
       const { vx, vy } = frame.velocity;
       if (Math.hypot(vx, vy) < MIN_SPEED) continue;
       const travel = Math.atan2(vy, vx);
       const degrees = (Math.abs(wrap(frame.pose.heading - travel)) * 180) / Math.PI;
       if (degrees <= limit) continue;
-      const key = event.message.replace(/^Event trigger /, "");
       out.push({
         time: frame.time,
         key,
-        node: frame.node,
+        // Not frame.node: the robot may have moved on to the next step in this same tick.
+        node: event.node,
         x: frame.pose.x,
         y: frame.pose.y,
         heading: frame.pose.heading,
         travel,
         degrees,
-        message: `${nodeName(frame.node)}: event "${key}" fires with the front ${Math.round(degrees)}° off the direction of travel. Use the Motion heading on this step (or a rotation marker before it) so the intake leads.`,
+        message: `${nodeName(event.node)}: event "${key}" fires with the front ${Math.round(degrees)}° off the direction of travel. Use the Motion heading on this step (or a rotation marker before it) so the intake leads.`,
       });
     }
   return out;

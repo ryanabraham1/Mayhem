@@ -1,7 +1,8 @@
 import { beforeAll, beforeEach, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import SuiteApp, { preloadPages } from "../src/suite/SuiteApp";
 import { PROJECT_KEY } from "../src/suite/storage";
+import { sampleProject } from "../src/suite/core/sample";
 import { IDBFactory } from "fake-indexeddb";
 class FakeWorker {
   onmessage: ((e: MessageEvent) => void) | null = null;
@@ -274,4 +275,127 @@ it("edits a step of a step group: parameter values for that use, everything else
   // A step of a group is not deleted on its own.
   fireEvent.click(screen.getByRole("button", { name: "Delete selected state" }));
   expect(node("c1.arm")).toBeTruthy();
+});
+/** Opens another page from the sidebar. */
+const openPage = (name: string) =>
+  fireEvent.click(within(screen.getByRole("navigation", { name: "Suite tools" })).getByRole("button", { name: new RegExp(`^${name}`) }));
+it("shows on State machines the routine now open in Autos, not the one open before", () => {
+  render(<SuiteApp />);
+  openPage("State machines");
+  const listed = () => document.querySelector(".mx-machine-list button.is-active span")?.textContent;
+  expect(listed()).toBe("Collect & score");
+  openPage("Autonomous");
+  fireEvent.click(screen.getByRole("button", { name: "Create routine" }));
+  const created = JSON.parse(localStorage.getItem(PROJECT_KEY)!).routines.at(-1).name;
+  openPage("State machines");
+  expect(listed()).toBe(created);
+  expect(document.querySelectorAll(".mx-state")).toHaveLength(1);
+});
+it("can replay a log or generate constraints again after leaving the page while one was being worked on", async () => {
+  render(<SuiteApp />);
+  // The workers here never answer; leaving the page ends them.
+  fireEvent.click(screen.getByRole("button", { name: "Whole path", exact: true }));
+  const generate = () => screen.getByRole("button", { name: "Generate", exact: true }) as HTMLButtonElement;
+  fireEvent.click(generate());
+  expect(generate().disabled).toBe(true);
+  openPage("State machines");
+  openPage("Autonomous");
+  expect(generate().disabled).toBe(false);
+
+  openPage("State machines");
+  fireEvent.click(screen.getByRole("button", { name: /Intake state machine/ }));
+  const file = new File(["log"], "match.wpilog");
+  Object.assign(file, { arrayBuffer: async () => new ArrayBuffer(3) });
+  const input = document.querySelector<HTMLInputElement>('input[accept=".wpilog,.json"]')!;
+  await act(async () => void fireEvent.change(input, { target: { files: [file] } }));
+  expect(screen.getByText("Reading…")).toBeTruthy();
+  openPage("Autonomous");
+  openPage("State machines");
+  expect(screen.queryByText("Reading…")).toBeNull();
+});
+it("goes back to the saved number when a typed one can't be used", () => {
+  render(<SuiteApp />);
+  const field = screen.getByLabelText("Autonomous field editor");
+  fireEvent.click(screen.getByRole("button", { name: "Create routine" }));
+  fireEvent.pointerDown(field, { clientX: 5, clientY: 4, button: 0 });
+  const x = screen.getByRole("spinbutton", { name: "X position", exact: true }) as HTMLInputElement;
+  const saved = x.value;
+  fireEvent.change(x, { target: { value: "900" } });
+  fireEvent.blur(x);
+  expect(screen.getByText(/^Change not applied/)).toBeTruthy();
+  expect(x.value).toBe(saved);
+});
+it("doesn't change the routine from keys pressed in a dialog over the editor", () => {
+  render(<SuiteApp />);
+  const steps = () => (JSON.parse(localStorage.getItem(PROJECT_KEY) ?? "null")?.routines[0].nodes.length);
+  fireEvent.click(screen.getByRole("button", { name: "Create routine" }));
+  const field = screen.getByLabelText("Autonomous field editor");
+  fireEvent.pointerDown(field, { clientX: 5, clientY: 4, button: 0 });
+  expect(steps()).toBeDefined();
+  fireEvent.keyDown(document.body, { key: "?" });
+  const close = screen.getByRole("dialog", { hidden: true }).querySelector("button")!;
+  const saved = localStorage.getItem(PROJECT_KEY);
+  fireEvent.keyDown(close, { key: "Delete" });
+  fireEvent.keyDown(close, { key: "z", metaKey: true });
+  expect(localStorage.getItem(PROJECT_KEY)).toBe(saved);
+});
+it("uses the team number it shows, also when more is typed than a team number has", () => {
+  localStorage.setItem("mayhem.page.v1", "robot");
+  render(<SuiteApp />);
+  fireEvent.click(screen.getByRole("button", { name: "Connection", exact: true }));
+  const team = screen.getByLabelText("Team number") as HTMLInputElement;
+  fireEvent.change(team, { target: { value: "123456" } });
+  expect(team.value).toBe("12345");
+  expect(JSON.parse(localStorage.getItem("mayhem.robot.v1")!).team).toBe(12345);
+});
+it("keeps what was typed for a new input when it can't be added", () => {
+  localStorage.setItem("mayhem.page.v1", "robot");
+  render(<SuiteApp />);
+  fireEvent.click(screen.getByRole("button", { name: "Specs & limits", exact: true }));
+  const key = screen.getByLabelText("New signal key") as HTMLInputElement;
+  const name = screen.getByLabelText("New signal name") as HTMLInputElement;
+  fireEvent.change(key, { target: { value: "pieceDetected" } });
+  fireEvent.change(name, { target: { value: "Second beam break" } });
+  fireEvent.click(screen.getByRole("button", { name: "Add input" }));
+  expect(screen.getByText(/^Change not applied/)).toBeTruthy();
+  expect([key.value, name.value]).toEqual(["pieceDetected", "Second beam break"]);
+  fireEvent.change(key, { target: { value: "secondBeam" } });
+  fireEvent.click(screen.getByRole("button", { name: "Add input" }));
+  expect([key.value, name.value]).toEqual(["", ""]);
+});
+it("doesn't say range limits were updated when they were refused", () => {
+  render(<SuiteApp />);
+  fireEvent.click(screen.getByRole("button", { name: "Whole path", exact: true }));
+  fireEvent.click(screen.getByRole("button", { name: "Range", exact: true }));
+  const speed = screen.getByRole("spinbutton", { name: "Max speed", exact: true });
+  fireEvent.change(speed, { target: { value: "3" } });
+  fireEvent.blur(speed);
+  // Another window saves the project meanwhile, so this window's change is refused.
+  const other = { ...JSON.parse(localStorage.getItem(PROJECT_KEY) ?? JSON.stringify(sampleProject)), revision: 40 };
+  localStorage.setItem(PROJECT_KEY, JSON.stringify(other));
+  fireEvent.click(screen.getByRole("button", { name: "Apply range limits" }));
+  expect(screen.getByText(/^Change not applied/)).toBeTruthy();
+});
+it("keeps the focused leg, and the zoom of the field and the state graph, while another page is open", () => {
+  render(<SuiteApp />);
+  const leg = () => document.querySelector('.mx-legs [aria-pressed="true"]')?.textContent;
+  const all = leg();
+  fireEvent.keyDown(document.body, { key: "]" });
+  const focused = leg();
+  expect(focused).not.toBe(all);
+  openPage("State machines");
+  fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+  const fit = () => document.querySelector('.mx-graph-zoom [title="Fit the whole graph"]')?.getAttribute("aria-pressed");
+  expect(fit()).toBe("false");
+  openPage("Autonomous");
+  expect(leg()).toBe(focused);
+  const field = () => screen.getByLabelText("Autonomous field editor").getAttribute("viewBox");
+  const framed = field();
+  fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+  const zoomed = field();
+  expect(zoomed).not.toBe(framed);
+  openPage("State machines");
+  expect(fit()).toBe("false");
+  openPage("Autonomous");
+  expect(field()).toBe(zoomed);
 });

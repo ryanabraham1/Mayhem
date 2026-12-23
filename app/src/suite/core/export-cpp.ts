@@ -41,7 +41,7 @@ export function autonomousManifest(project: SuiteProject): MachineManifest | und
     transitions: project.routines.flatMap((r) =>
       r.transitions.map((t) => ({ ...t, id: qualifiedTransitionId(r.id, t.id) })),
     ),
-    inputs: project.signals,
+    inputs: project.signals.map((s) => (s.name ? s : { ...s, name: s.key })),
   });
 }
 
@@ -220,7 +220,7 @@ export function exportCpp(project: SuiteProject): string {
     };
     const cppType = (t: string) => (t === "boolean" ? "bool" : t === "number" ? "double" : "std::string");
     const initial = (v: boolean | number | string) => (typeof v === "string" ? quoted(v) : `${v}`);
-    const comment = (text: string) => text.replace(/[\r\n\u2028\u2029]+/g, " ").replace(/\*\//g, "* /");
+    const comment = (text: string) => text.replace(/[\r\n\u2028\u2029]+/g, " ").replace(/\*\//g, "* /").replace(/[\\\s]+$/, ""); // a last "\\" would continue the comment
     return [
       "// Typed API: mayhem::TypedMachine<Def> (alias Machine). A misspelled state or input does not compile.",
       `enum class State : int { ${states.join(", ")} };`,

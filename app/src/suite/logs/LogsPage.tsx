@@ -45,6 +45,7 @@ import {
 } from "../ui";
 import { AtPlayhead, usePlayhead } from "./playhead";
 import { FindingTimeline, SignalChart } from "./SignalChart";
+import { useOnChange } from "../useOnChange";
 import { OrionCameras } from "./OrionCameras";
 
 /** Signals and the field replay are Studio's; the Logs page is the health check and the power analysis. */
@@ -346,9 +347,7 @@ export function LogsPage({ notify, openRobot }: { notify: (m: string) => void; o
   const analysis = current?.analysis;
   const log = lib.logs.find((l) => l.id === current?.id);
 
-  useEffect(() => {
-    playhead.setState({ time: 0 });
-  }, [current?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useOnChange(current?.id, () => playhead.setState({ time: 0 }));
 
   const visible = lib.logs.filter(
     (l) => (showArchived || !l.archived) && l.name.toLowerCase().includes(query.trim().toLowerCase()),
@@ -365,7 +364,7 @@ export function LogsPage({ notify, openRobot }: { notify: (m: string) => void; o
   const defaultMapping = analysis
     ? { ...analysis.mapping, deviceCurrents: analysis.mapping.deviceCurrents ?? channels.filter((c) => c.name !== analysis.mapping.current && isDeviceCurrentSignal(c.name)).map((c) => c.name) }
     : {};
-  useEffect(() => { setMappingText(null); setMappingError(""); }, [current?.id]);
+  useOnChange(current?.id, () => { setMappingText(null); setMappingError(""); });
   const errors = analysis?.findings.filter((f) => f.severity === "error") ?? [];
   const warnings = analysis?.findings.filter((f) => f.severity === "warning") ?? [];
   // Repeats of the same rule share one card: the advice once, then one compact row per occurrence.
