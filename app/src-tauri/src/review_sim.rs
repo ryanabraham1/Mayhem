@@ -255,7 +255,7 @@ pub(crate) fn export(root: &str, rev: &str, dest: &Path) -> Result<(), String> {
         .spawn()
         .map_err(|e| e.to_string())?;
     let stdout = archive.stdout.take().ok_or("git archive output")?;
-    let status = Command::new("tar").arg("-x").arg("-C").arg(dest).stdin(stdout).status().map_err(|e| e.to_string())?;
+    let status = Command::new("tar").args(["-x", "-f", "-", "-C"]).arg(dest).stdin(stdout).status().map_err(|e| e.to_string())?;
     let archived = archive.wait().map_err(|e| e.to_string())?;
     if !status.success() || !archived.success() {
         return Err(format!("Could not export {rev} from the repository"));
@@ -567,7 +567,7 @@ pub async fn sim_session_start(dir: String, alliance: String, field: bool) -> Re
         let stderr = child.stderr.take().ok_or("No output from the simulation")?;
         let t = tail.clone();
         std::thread::spawn(move || {
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            for line in lossy_lines(stdout) {
                 match line.strip_prefix("@@mayhem ") {
                     Some(json) => {
                         if send.send(json.to_string()).is_err() {
@@ -580,7 +580,7 @@ pub async fn sim_session_start(dir: String, alliance: String, field: bool) -> Re
         });
         let t = tail.clone();
         std::thread::spawn(move || {
-            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+            for line in lossy_lines(stderr) {
                 keep_tail(&t, &line);
             }
         });
@@ -599,6 +599,15 @@ pub async fn sim_session_start(dir: String, alliance: String, field: bool) -> Re
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Lines of a program's output. Robot code prints what it likes, so a byte that is not UTF-8 must not
+/// end the reading: the replies after it would never arrive.
+fn lossy_lines(out: impl std::io::Read) -> impl Iterator<Item = String> {
+    BufReader::new(out)
+        .split(b'\n')
+        .map_while(Result::ok)
+        .map(|line| String::from_utf8_lossy(&line).trim_end_matches('\r').to_string())
 }
 
 fn session(id: &str) -> Result<Arc<Mutex<Session>>, String> {
@@ -673,7 +682,9 @@ pub fn sim_session_running() -> bool {
 pub fn stop_all_sessions() {
     let sessions: Vec<_> = live_sessions().lock().map(|mut m| m.drain().map(|(_, s)| s).collect()).unwrap_or_default();
     for session in sessions {
-        if let Ok(mut s) = session.lock() {
+        // One still answering a request (up to minutes) is not waited for: its program ends when
+        // its input closes with this app.
+        if let Ok(mut s) = session.try_lock() {
             let _ = s.child.kill();
         }
     }
@@ -785,5 +796,42 @@ mod tests {
         left.sort();
         assert_eq!(left, ["session-2", "session-3"]);
         let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A session running `script` instead of the robot program.
+    #[cfg(unix)]
+    fn fake_session(script: &str) -> Session {
+        let mut child = Command::new("sh").args(["-c", script]).stdin(Stdio::piped()).spawn().unwrap();
+        let (_, replies) = mpsc::channel();
+        Session { stdin: child.stdin.take(), child, replies, tail: Arc::default(), out: PathBuf::new() }
+    }
+
+    #[test]
+    fn a_line_that_is_not_utf8_does_not_hide_the_replies_after_it() {
+        let out: Vec<String> = lossy_lines(&b"arm at 40\xb0\r\n@@mayhem {}\nend"[..]).collect();
+        assert_eq!(out, ["arm at 40\u{fffd}", "@@mayhem {}", "end"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn closing_the_app_does_not_wait_for_a_sim_that_is_busy() {
+        let (busy, idle) = (Arc::new(Mutex::new(fake_session("read line"))), Arc::new(Mutex::new(fake_session("sleep 60"))));
+        for (name, s) in [("busy", &busy), ("idle", &idle)] {
+            live_sessions().lock().unwrap().insert(name.into(), s.clone());
+        }
+        // A request being answered holds its session.
+        let answering = busy.lock().unwrap();
+        let (done, stopped) = mpsc::channel();
+        std::thread::spawn(move || {
+            stop_all_sessions();
+            let _ = done.send(());
+        });
+        assert!(stopped.recv_timeout(Duration::from_secs(5)).is_ok(), "waited for the request");
+        drop(answering);
+        assert!(!idle.lock().unwrap().child.wait().unwrap().success());
+        // The busy one ends by itself once its input closes.
+        let mut s = busy.lock().unwrap();
+        drop(s.stdin.take());
+        s.child.wait().unwrap();
     }
 }

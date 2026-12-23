@@ -148,6 +148,9 @@ struct Entry {
     bytes: u64,
     /// Index and time of the entry's latest data record so far.
     latest: Option<(usize, u64)>,
+    /// Its timestamps go backwards somewhere. The record before one in the file is then not the one
+    /// before it in time, so none can be called a repeat.
+    backwards: bool,
 }
 
 /// The current rate-cap window of one entry: indices of its lowest, highest and last record.
@@ -192,7 +195,7 @@ pub fn compact(bytes: &[u8], options: Options) -> Result<(Vec<u8>, Compaction), 
             owner.push(0);
             if let Some((entry, name, kind)) = start_record(payload) {
                 let kind = kind_of(name, kind);
-                generations.push(Entry { kind, last: usize::MAX, first_time: u64::MAX, last_time: 0, count: 0, bytes: 0, latest: None });
+                generations.push(Entry { kind, last: usize::MAX, first_time: u64::MAX, last_time: 0, count: 0, bytes: 0, latest: None, backwards: false });
                 active.insert(entry, generations.len() - 1);
             } else if payload.first() == Some(&1) {
                 if let Some(entry) = le_u32(payload, 1) {
@@ -218,6 +221,7 @@ pub fn compact(bytes: &[u8], options: Options) -> Result<(Vec<u8>, Compaction), 
                 superseded[previous] = time == record.time;
             }
         }
+        entry.backwards |= entry.latest.is_some_and(|(_, time)| record.time < time);
         entry.latest = Some((index, record.time));
     }
 
@@ -304,6 +308,7 @@ pub fn compact(bytes: &[u8], options: Options) -> Result<(Vec<u8>, Compaction), 
                 let payload = &bytes[record.payload..record.end];
                 let last = index == entry.last;
                 let repeat = entry.kind != Kind::Keep
+                    && !entry.backwards
                     && previous.get(&g).is_some_and(|&(a, b)| &bytes[a..b] == payload);
                 if last {
                     true
@@ -428,6 +433,18 @@ pub(crate) mod tests {
         }
         assert_eq!(stats.records, stats.kept + stats.repeats + stats.superseded);
         assert_eq!(stats.thinned, 0);
+    }
+
+    #[test]
+    fn a_late_record_still_starts_its_value_at_its_own_time() {
+        let mut w = Writer::new();
+        w.start(1, "/Vision/Distance", "double");
+        for (time, value) in [(10, 1.0), (30, 2.0), (20, 2.0), (40, 3.0)] {
+            w.double(1, time, value);
+        }
+        // Readers sort by time, so 2.0 holds from 20.
+        let (packed, _) = compact(&w.0, Options::default()).unwrap();
+        assert_eq!(parse(&packed).0, parse(&w.0).0);
     }
 
     #[test]
