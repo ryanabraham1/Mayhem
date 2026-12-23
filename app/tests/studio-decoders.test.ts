@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { indexWPILog } from "../src/studio/core/wpilog.ts";
 import { isExpandableType, LogData, structuredType, viewType } from "../src/studio/core/source.ts";
 import { ProtoRegistry } from "../src/studio/core/protobuf.ts";
+import { structCompiler } from "../src/studio/core/struct.ts";
 import { decodeMsgpack } from "../src/studio/core/msgpack.ts";
 import { expandEmbedded, hootChildNote } from "../src/studio/core/embedded.ts";
 import { convertRoadRunner } from "../src/studio/core/roadrunner.ts";
@@ -51,6 +52,13 @@ describe("protobuf entries", () => {
     expect(childNames(log, "/Auto/Trajectory")).toContain("states/2/pose/translation/y");
     expect(childNames(log, "/Auto/Trajectory")).toContain("states/length");
     expect(log.valueAt("/Auto/Trajectory#states/length", 1)).toBe(3);
+  });
+
+  it("graphs a field under another name of its signal, as a dashboard made live asks for it", () => {
+    const id = "NT:/Robot/Pose#translation/x";
+    expect(log.signal(id)).toMatchObject({ id, name: "translation/x", kind: "number" });
+    expect(Array.from(log.numbers(id)!.v)).toEqual([1, 3]);
+    expect(log.signal("/Robot/Pose#translation/x")?.id).toBe("/Robot/Pose#translation/x");
   });
 
   it("fills defaults like protobufjs's toObject: scalars, empty repeats and maps, null messages, oneofs left out", () => {
@@ -110,6 +118,38 @@ describe("protobuf entries", () => {
     expect(isExpandableType("proto:FileDescriptorProto")).toBe(false);
     const fields = exportFields(log, { prefixes: "/Robot", includeGenerated: true }).map((f) => f.name);
     expect(fields).toEqual(["/Robot/Pose", "/Robot/Pose/translation/x", "/Robot/Pose/translation/y", "/Robot/Pose/rotation/value"]);
+  });
+});
+
+describe("struct schemas", () => {
+  const read = (schema: string, bytes: number[]) => {
+    const layout = structCompiler({ S: schema })("S");
+    const b = Uint8Array.from(bytes);
+    return layout && { size: layout.size, value: layout.read(new DataView(b.buffer), b, 0) };
+  };
+
+  it("reads an enum written without the optional enum keyword", () => {
+    expect(read("{idle=0, run=1} int8 mode;uint8 n", [1, 7])).toEqual({ size: 2, value: { mode: "run", n: 7 } });
+  });
+
+  it("packs a bool bit-field into the unit before it, or a byte of its own when that is full", () => {
+    // struct.adoc's examples, then a full int16 followed by a bool (WPILib starts a uint8 for it).
+    expect(read("int16 a:4;uint16 b:5;bool c:1;int16 d:7", [0x53, 0x03, 0x05, 0])).toEqual({ size: 4, value: { a: 3, b: 21, c: true, d: 5 } });
+    expect(read("uint16 a:16;bool b:1;uint8 c", [0x34, 0x12, 1, 9])).toEqual({ size: 4, value: { a: 0x1234, b: true, c: 9 } });
+  });
+
+  it("finds the schemas a WPILib DataLog captured from NetworkTables", () => {
+    for (const prefix of ["NT:/.schema/", "/AdvantageKit/.schema/"]) {
+      const w = new WPILogWriter("nt", 1 << 12);
+      w.string(w.entry(`${prefix}struct:Shot`, "structschema"), 0, "double speed;int32 count", false);
+      const payload = new Uint8Array(12);
+      new DataView(payload.buffer).setFloat64(0, 12.5, true);
+      new DataView(payload.buffer).setInt32(8, 3, true);
+      w.bytes(w.entry("NT:/Shooter/Shot", "struct:Shot"), 1e6, payload, false);
+      const log = open(w.finish());
+      expect(log.valueAt("NT:/Shooter/Shot", 1)).toEqual({ speed: 12.5, count: 3 });
+      expect(log.typeWarning("NT:/Shooter/Shot")).toBeNull();
+    }
   });
 });
 

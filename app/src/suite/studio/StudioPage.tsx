@@ -119,7 +119,7 @@ export default function StudioPage() {
   useEffect(() => {
     if (!pending) return;
     useStudioLink.setState({ pending: null });
-    host.openLibraryLog?.(pending).catch(() => undefined);
+    host.openLibraryLog?.(pending).catch((e) => useStudio.setState({ error: e instanceof Error ? e.message : String(e) }));
   }, [pending, host]);
   return (
     <>

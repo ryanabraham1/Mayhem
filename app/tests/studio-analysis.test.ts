@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { LiveLog, encodeValue } from "../src/studio/core/live.ts";
 import { affine, convert, evalFactor, filteredUnit, unitForMetadata, unitForName, unitSymbol } from "../src/studio/core/units.ts";
 import { Decimated, alertRows, alertSpans, axisUnits, differentiate, fieldSeries, fieldTransform, integrate, signalUnit } from "../src/studio/core/graphData.ts";
+import { formatTime } from "../src/studio/views/canvas";
 import { autoBins, histogram, measures, quantileSorted, sampleTimes, sortedSamples } from "../src/studio/core/statistics.ts";
 import { parseAnsi, stripAnsi } from "../src/studio/core/ansi.ts";
 import { consoleLines, filterLines } from "../src/studio/views/ConsoleView.tsx";
@@ -119,6 +120,24 @@ describe("derivatives and integrals", () => {
     expect(b.n).toBeGreaterThan(0);
     expect(b.before).toBeCloseTo(9 * 1.9);
     expect(b.min[0]).toBeCloseTo(18);
+  });
+
+  it("a NaN doesn't hide the other samples that share its pixel", () => {
+    const s = { t: Float64Array.from([0, 0.1, 0.2, 1, 1.1, 2]), v: Float64Array.from([NaN, 5, 7, 3, NaN, NaN]) };
+    const b = new Decimated().fill(s, 0, 3, 3);
+    expect(b.n).toBe(3);
+    expect([b.first[0], b.min[0], b.max[0], b.last[0]]).toEqual([5, 5, 7, 7]);
+    expect([b.first[1], b.last[1]]).toEqual([3, 3]);
+    // Only a pixel with nothing but NaN is a gap in the line.
+    expect(b.first[2]).toBeNaN();
+  });
+
+  it("shows a time just under a minute as the next minute, not 60 seconds", () => {
+    expect(formatTime(119.996)).toBe("2:00.00");
+    expect(formatTime(59.999)).toBe("1:00.00");
+    expect(formatTime(-59.999)).toBe("-1:00.00");
+    expect(formatTime(59.99)).toBe("59.99s");
+    expect(formatTime(61.5, 0)).toBe("1:02");
   });
 });
 

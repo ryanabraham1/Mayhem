@@ -42,8 +42,7 @@ test("Orion's simulator: each camera drawn from its pose and lens, with the tags
     const front = view.getByRole("figure", { name: "Camera front" });
     await expect(front).toHaveAttribute("data-tags", "26");
     await expect(front).toContainText("50 fps · 12 ms · tags 26");
-    // Then disconnect: the recorded session stays with the same views, still, so they stop redrawing. (While live
-    // both views redraw with the moving playhead, which on CI's CPU-drawn WebGL slows every step after it.)
+    // Then disconnect: the recorded session stays with the same views.
     // (Events here and below: on CPU-drawn WebGL Playwright's wait for a button to hold still can outlast the test.)
     await page.getByRole("button", { name: "Disconnect", exact: true }).dispatchEvent("click");
     await expect(page.getByRole("button", { name: "Disconnect", exact: true })).toHaveCount(0);
@@ -88,6 +87,22 @@ test("the 3D field draws each Orion camera's frustum where it looks, green while
     await pane(page, "2D field").getByRole("group", { name: "Field view" }).getByRole("button", { name: "3D" }).click();
     const canvas = pane(page, "3D field").locator("canvas").first();
     await expect(canvas).toHaveAttribute("data-orion-cameras", "back:none,front:sees");
+    // Nothing on the field moves while the log grows, so the field isn't drawn again (a frame of the season's field takes
+    // seconds where WebGL runs on the CPU, and this was one after another, starving the page).
+    await expect(canvas).toHaveAttribute("data-field", /Field3d/, { timeout: 60_000 });
+    const frames = async () => Number(await canvas.getAttribute("data-frames"));
+    const settled = async () => {
+      const n = await frames();
+      await page.waitForTimeout(1000);
+      return (await frames()) - n;
+    };
+    await expect.poll(settled, { timeout: 60_000 }).toBe(0);
+    const drawn = await frames();
+    expect(drawn).toBeGreaterThan(0);
+    const time = page.locator(".st-timeline");
+    const before = await time.textContent();
+    await expect.poll(() => time.textContent()).not.toBe(before);
+    expect(await frames()).toBe(drawn);
     await page.getByRole("button", { name: "Disconnect", exact: true }).dispatchEvent("click");
     await expect(page.getByRole("button", { name: "Disconnect", exact: true })).toHaveCount(0);
     await page.waitForTimeout(1500);

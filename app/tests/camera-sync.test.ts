@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { WPILogWriter } from "../src/studio/core/logwriter.ts";
 import { indexWPILog } from "../src/studio/core/wpilog.ts";
+import { mergeLogs } from "../src/studio/core/mergeJob.ts";
 import { LogData } from "../src/studio/core/source.ts";
 import type { CameraFile, CameraRecording } from "../src/studio/video/cameraHost.ts";
 import { epochMs, frameIndexOffset, logClock, pairCameras, robotClockOffset } from "../src/studio/video/cameraSync.ts";
@@ -80,6 +81,38 @@ describe("Orion cameras with robot logs", () => {
     // Without a wall clock on either side, the robot clock is all there is.
     expect(pairCameras(logClock(robotLog(60, 300, { wall: null })), [otherDay])).toHaveLength(1);
     expect(pairCameras(logClock(log), [recording([file("front", 400)])])).toEqual([]);
+  });
+
+  it("places a camera at the same moment once another log is added and times move to make room for it", () => {
+    const enabledFrom = (from: number, to: number, enable: number, orion?: string) => {
+      const w = new WPILogWriter("merge test", 1 << 16);
+      const enabled = w.entry("DS:enabled", "boolean");
+      for (let t = from; t <= to; t += 1) w.bytes(enabled, s(t), new Uint8Array([t >= enable && t < enable + 30 ? 1 : 0]), false);
+      if (orion) w.string(w.entry("NT:/orion/front/recording/file", "string"), s(from), orion, false);
+      return w.finish();
+    };
+    const front = file("front", 90);
+    const video = (log: LogData, t: number) => t - log.start + robotClockOffset(logClock(log), front)!;
+    const merged = (base: ArrayBuffer, added: ArrayBuffer) => {
+      const r = mergeLogs({ base: { name: "a", buffer: base.slice(0), sources: [], shift: 0 }, logs: [[{ name: "b.wpilog", bytes: new Uint8Array(added) }]] });
+      const log = new LogData("both", r.buffer, r.index);
+      log.merge = { sources: r.sources, shift: r.shift };
+      return log;
+    };
+    // The robot was enabled at 100 s of its clock, 10 s into the video; the other log had been running for 150 s.
+    const robot = enabledFrom(60, 300, 100, front.video);
+    const other = enabledFrom(0, 300, 150);
+    const enable = (log: LogData, key: string) => {
+      const e = log.numbers(key)!;
+      return e.t[e.v.indexOf(1)];
+    };
+    const onto = merged(robot, other);
+    expect(onto.merge!.shift).toBeCloseTo(50, 6);
+    expect(video(onto, enable(onto, "DS:enabled"))).toBeCloseTo(10, 6);
+    expect(pairCameras(logClock(onto), [recording([front])])[0].overlap).toBeCloseTo(150, 6);
+    // And the other way around: the robot log added to the other one.
+    const under = merged(other, robot);
+    expect(video(under, enable(under, "/Log1/DS:enabled"))).toBeCloseTo(10, 6);
   });
 
   it("pairs a recording the log names, and places an unsynced one by the frame indices the log captured", () => {

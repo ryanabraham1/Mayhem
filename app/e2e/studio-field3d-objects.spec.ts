@@ -68,11 +68,11 @@ function objectsLog() {
   return Buffer.from(log.bytes());
 }
 
-async function openLog(page: Page) {
+async function openLog(page: Page, buffer = objectsLog()) {
   await page.goto("/");
   await page.getByRole("button", { name: "Toggle navigation" }).click();
   await page.getByRole("button", { name: "Studio", exact: true }).click();
-  await page.getByLabel("Open log file").setInputFiles({ name: "objects.wpilog", mimeType: "application/octet-stream", buffer: objectsLog() });
+  await page.getByLabel("Open log file").setInputFiles({ name: "objects.wpilog", mimeType: "application/octet-stream", buffer });
   await page.getByRole("button", { name: "Build from this log" }).click();
   await expect(page.getByRole("region", { name: "2D field", exact: true })).toBeVisible();
 }
@@ -460,4 +460,53 @@ test("each robot picks its own model, a game piece source picks one of the field
   await dropOn(page, "/RealOutputs/Vision/TagIds", pane);
   await expect(source(pane, "Vision/TagIds")).toHaveAccessibleName("Vision/TagIds, AprilTag IDs");
   await expect.poll(async () => (await middle(page, await snap(view))).symmetry).toBeLessThan(0.9);
+});
+
+/** 6 s: an estimate logged once and never again, and a path replanned at 3 s between the same two ends. */
+function changesLog() {
+  const log = new LiveLog("changes.wpilog");
+  const estimate = log.entry("/RealOutputs/Odometry/Estimate", "struct:Pose2d");
+  const path = log.entry("/RealOutputs/Auto/Path", "struct:Pose2d[]");
+  const robot = log.entry("/RealOutputs/Odometry/Robot", "struct:Pose2d");
+  log.append(estimate, 0, encodeValue("double[]", [4, 4, 0])!);
+  const through = (y: number) => encodeValue("double[]", [6, 4, 0, 9, y, 0, 12, 4, 0])!;
+  log.append(path, 0, through(7));
+  log.append(path, 3_000_000, through(1));
+  for (let i = 0; i <= 60; i++) log.append(robot, i * 100_000, encodeValue("double[]", [2, 2, 0])!);
+  return Buffer.from(log.bytes());
+}
+
+test("a ghost takes a new color and fades out, and a path replanned between the same ends is drawn anew", async ({ page }) => {
+  test.setTimeout(90_000);
+  await routeBundled(page);
+  await openLog(page, changesLog());
+  const pane = await newField3d(page, "/RealOutputs/Odometry/Estimate");
+  const view = pane.getByLabel(/^3D field view/);
+  await pane.getByRole("button", { name: "Maximize pane" }).click();
+  await pane.getByRole("status", { name: "3D field notes" }).getByRole("button", { name: "Hide note" }).click();
+  await fromSourceMenu(page, pane, "Odometry/Estimate", "Ghost", "Show as");
+  await page.waitForTimeout(500);
+
+  const before = await snap(view);
+  await pane.getByRole("button", { name: "Odometry/Estimate options", exact: true }).click();
+  await page.getByRole("menuitemradio", { name: "Color #e5534b" }).click();
+  await expect.poll(async () => (await compare(page, before, await snap(view))).changed, { message: "the ghost is red" }).toBeGreaterThan(100);
+
+  // Its value stopped updating at 0 s: 5 s later it has faded away.
+  await pane.getByRole("button", { name: "Odometry/Estimate options", exact: true }).click();
+  await page.getByRole("menuitemcheckbox", { name: "Fade out when it stops updating" }).click();
+  // (By keyboard: the timeline's buttons show a tooltip over the view.)
+  await page.waitForTimeout(300);
+  const solid = await snap(view);
+  await page.keyboard.press("Shift+ArrowRight");
+  await expect.poll(async () => (await compare(page, solid, await snap(view))).changed, { message: "the ghost fades" }).toBeGreaterThan(100);
+
+  await page.keyboard.press("Shift+ArrowLeft");
+  await dropOn(page, "/RealOutputs/Auto/Path", pane);
+  await expect(source(pane, "Auto/Path")).toHaveAccessibleName("Auto/Path, Trajectory");
+  await fromSourceMenu(page, pane, "Odometry/Estimate", "Hide");
+  await page.waitForTimeout(500);
+  const first = await snap(view);
+  await page.keyboard.press("Shift+ArrowRight");
+  await expect.poll(async () => (await compare(page, first, await snap(view))).changed, { message: "the replanned path" }).toBeGreaterThan(200);
 });

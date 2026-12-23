@@ -83,7 +83,7 @@ export function viewType(type: string) {
 }
 
 /** A schema entry's name (`/.schema/struct:Pose2d`, `NT:/.schema/proto:geometry2d.proto`) to what it defines. */
-const SCHEMA_RE = /(?:^|\/)\.schema\/(.*)$/;
+export const SCHEMA_RE = /(?:^|\/)\.schema\/(.*)$/;
 
 /** What putUnknownStruct would make of a decoded value: one child field per leaf, by path below the entry. */
 type LeafKind = "number" | "boolean" | "string" | "numberArray" | "booleanArray" | "stringArray" | "raw";
@@ -179,7 +179,7 @@ export class LogData {
   /** The definitions `define` was given, as text (to tell whether they changed). */
   definedKey = "";
   private readonly buffer: ArrayBuffer;
-  private readonly index: LogIndex;
+  readonly index: LogIndex;
   private timesCache = new Map<string, Float64Array>();
   private numberCache = new Map<string, NumberSeries | null>();
   private textCache = new Map<string, TextSeries | null>();
@@ -374,7 +374,10 @@ export class LogData {
   children(key: string): Signal[] {
     const e = this.byKey.get(key);
     if (!e) return [];
-    if (isDecodedType(e.type)) return this.decodedChildren(e);
+    if (isDecodedType(e.type)) {
+      const own = this.decodedChildren(e);
+      return key === e.key ? own : own.map((c) => ({ ...c, id: `${key}#${c.name}` }));
+    }
     const kind = kindOf(e.type);
     const computed = this.computed.get(e.key);
     if (computed) return computed.fieldPaths.map((path) => ({ id: `${key}#${path}`, name: path, kind: "number", type: "field", count: e.count }));

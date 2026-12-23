@@ -57,6 +57,13 @@ it("shows what deviated around a moment", () => {
   const w = whatChanged(recording, { time: 10, window: 0.5 });
   expect(w.top.slice(0, 2).map((r) => r.channel).sort()).toEqual(["/Arm/supplyCurrent", "/Battery"]);
 });
+it("scans a channel with hundreds of thousands of samples", () => {
+  const samples = Array.from({ length: 300_000 }, (_, i) => ({ time: i * 0.004, value: i === 150_000 ? 90 : Math.sin(i) }));
+  const long: Recording = { name: "practice", duration: 1200, warnings: [], channels: [{ name: "/Fast", type: "double", samples }] };
+  expect(findAnomalies(long).anomalies[0]).toMatchObject({ channel: "/Fast", start: 600 });
+  expect(whatChanged(long, { time: 600, window: 600 }).top[0]).toMatchObject({ channel: "/Fast", windowMax: 90, windowMin: -1 });
+});
+
 it("lists non-numeric transitions in order", () => {
   const e = logEvents(recording, { channels: ["/Mode"] });
   expect(e.events.map((x) => x.to)).toEqual(["IDLE", "SHOOT", "IDLE"]);
@@ -87,6 +94,19 @@ describe("machine states for agents", () => {
       transitions: ["OFF → SHOOTING", "SHOOTING → OFF"],
       inputs: { shootHeld: true, outtakeHeld: true },
     });
+  });
+  it("reads machines published only over NetworkTables and skips one that never logged a state", () => {
+    const nt = {
+      ...recording,
+      channels: [
+        ch("NT:/Mayhem/States/Arm/state", [[0, "STOW"], [1, "UP"]]),
+        ch("NT:/Mayhem/States/Arm/inputs/raise", [[0, false], [0.9, true]]),
+        { name: "Mayhem/States/Idle/state", type: "string", samples: [] },
+      ],
+    } as unknown as Recording;
+    const { machines } = machineStates(nt);
+    expect(machines.map((m) => m.id)).toEqual(["Arm"]);
+    expect(machines[0].history[1]).toMatchObject({ from: "STOW", to: "UP", inputs: { raise: true } });
   });
   it("ranks flapping first and keeps dashboard plumbing and NT copies out of events", () => {
     expect(findAnomalies(recording).anomalies[0]).toMatchObject({ kind: "flapping", channel: "Mayhem/States/ShooterMode/state" });
