@@ -135,7 +135,8 @@ export function act(action: UiAction, target: string | undefined, value?: string
   if (action === "press") {
     const el = target ? find(target, role) : (document.activeElement ?? document.body);
     const key = value ?? "Enter";
-    const parts = key.split("+");
+    // "Control+k", and "+" or "Control++" for the plus key itself.
+    const parts = key.split(/\+(?!$)/);
     const k = parts.pop()!;
     const mods = { ctrlKey: parts.includes("Control"), metaKey: parts.includes("Meta"), shiftKey: parts.includes("Shift"), altKey: parts.includes("Alt") };
     el.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...mods }));

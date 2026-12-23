@@ -32,6 +32,11 @@ export const LOW_BANDWIDTH_ALWAYS = [
   "/FMSInfo/FMSControlData",
 ];
 
+/** How often the clock is synced, and how many syncs in a row may go unanswered before the robot counts as gone
+ * (the spec's connection aliveness check: a robot that loses power never closes the socket). */
+const SYNC_MS = 1000;
+const MAX_UNANSWERED = 3;
+
 /** NetworkTables type ids, for values sent to the robot. */
 const NT_TYPE_ID: Record<string, number> = { boolean: 0, double: 1, int: 2, float: 3, string: 4, json: 4 };
 
@@ -113,6 +118,8 @@ export class NT4Recorder {
   private closed = false;
   private retry: ReturnType<typeof setTimeout> | undefined;
   private syncTimer: ReturnType<typeof setInterval> | undefined;
+  /** Syncs sent since the robot was last heard from. */
+  private unanswered = 0;
   private delay = 500;
   /** Server time = local time (µs) + offset. */
   private offset: number | null = null;
@@ -168,24 +175,31 @@ export class NT4Recorder {
       this.options.onState("connected");
       this.announcedEarly = [];
       ws.send(JSON.stringify(this.subscriptions()));
-      // Tuned values carry over a reconnect: publish them again.
-      const tuned = [...this.published.entries()];
-      this.published.clear();
-      for (const [name, p] of tuned) this.publish(name, p.ntType, p.value);
+      // Tuned values carry over a reconnect: publish them again. Their values wait for the time sync (onBinary).
+      if (this.published.size) this.send([...this.published].map(([name, p]) => ({ method: "publish", params: { name, pubuid: p.pubuid, type: p.ntType, properties: {} } })));
+      this.unanswered = 0;
       this.sync();
-      this.syncTimer = setInterval(() => this.sync(), 3000);
+      this.syncTimer = setInterval(() => {
+        if (this.unanswered >= MAX_UNANSWERED) lost();
+        else this.sync();
+      }, SYNC_MS);
     };
     ws.onmessage = (event) => {
+      this.unanswered = 0;
       if (typeof event.data === "string") this.onText(event.data);
       else this.onBinary(event.data as ArrayBuffer);
     };
-    ws.onclose = () => {
+    const lost = () => {
+      // Closing a dead connection can take long to finish: don't wait for it, or hear from it again.
+      ws.onclose = ws.onmessage = ws.onerror = null;
+      ws.close();
       clearInterval(this.syncTimer);
       if (this.ws === ws) this.ws = null;
       if (this.closed) return;
       this.options.onState("disconnected", `No robot at ${this.host}:${this.port}. Retrying…`);
       this.schedule();
     };
+    ws.onclose = lost;
     ws.onerror = () => ws.close();
   }
 
@@ -196,7 +210,9 @@ export class NT4Recorder {
   }
 
   private sync() {
-    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(nt4Ping(performance.now() * 1000));
+    if (this.ws?.readyState !== WebSocket.OPEN) return;
+    this.unanswered++;
+    this.ws.send(nt4Ping(performance.now() * 1000));
   }
 
   /** The subscribe messages for the current mode. */
@@ -280,9 +296,10 @@ export class NT4Recorder {
       if (open) this.send([{ method: "publish", params: { name, pubuid: p.pubuid, type: ntType, properties: {} } }]);
     }
     p.value = value;
-    const serverUs = this.offset === null ? 0 : performance.now() * 1000 + this.offset;
-    if (open) this.ws!.send(packValue(p.pubuid, serverUs, typeId, value));
+    // Until the clock is known the value waits: a timestamp of 0 would make it a default the robot's own value beats.
     if (this.offset !== null) {
+      const serverUs = performance.now() * 1000 + this.offset;
+      if (open) this.ws!.send(packValue(p.pubuid, serverUs, typeId, value));
       const type = logType(ntType);
       const payload = encodeValue(type, value);
       if (payload) {
@@ -363,6 +380,7 @@ export class NT4Recorder {
           this.announcedEarly = [];
           for (const t of early) this.record(t);
           for (const b of held) this.onBinary(b);
+          for (const [name, p] of this.published) this.publish(name, p.ntType, p.value);
         }
         continue;
       }

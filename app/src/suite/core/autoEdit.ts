@@ -4,6 +4,7 @@
  * project. Pure: returns the edited copy and what changed; the caller validates and saves.
  */
 import type { AutoNode, AutoRoutine, Goal, Pose, SuiteProject, Transition } from "./model.ts";
+import { retargetExit } from "./groups.ts";
 import { validateProject } from "./model.ts";
 
 /** A step in shorthand: `x`/`y`/`heading` (and `stop`, `markers`, …) make a pose step. */
@@ -203,7 +204,7 @@ export function editAuto(project: SuiteProject, ops: AutoEditOp[], routineId?: s
         // Before: every way into `before` now goes to the new step, which continues to it.
         const node = nodeFrom(spec, anchor.kind !== "pose", anchor);
         r.nodes.splice(r.nodes.indexOf(anchor), 0, node);
-        for (const t of r.transitions) if (t.to === anchor.id) t.to = node.id;
+        for (const t of r.transitions) if (t.to === anchor.id) retargetExit(p, r, t, node.id);
         if (r.initial === anchor.id) r.initial = node.id;
         r.transitions.push({ id: uniqueId(r, `${node.id}-to-${anchor.id}`), from: node.id, to: anchor.id, condition: { kind: "always" } });
         changes.push(`Inserted ${node.id} before ${anchor.id}.`);
@@ -217,7 +218,7 @@ export function editAuto(project: SuiteProject, ops: AutoEditOp[], routineId?: s
       if (exits.length > 1 || (exits.length === 0 && (into.length || r.initial === n.id)))
         throw new Error(`${label}: ${n.id} has ${exits.length} exits; remove only a step with one exit (its callers then go where it went), or rewire with set first.`);
       const next = exits[0]?.to;
-      for (const t of into) t.to = next!;
+      for (const t of into) retargetExit(p, r, t, next!);
       if (r.initial === n.id) r.initial = next!;
       r.transitions = r.transitions.filter((t) => t.from !== n.id);
       r.nodes = r.nodes.filter((x) => x !== n);

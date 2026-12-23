@@ -391,5 +391,19 @@ int main() {
     m.Reset();
     assert(m.Is(S::IDLE) && rec.log.back() == "enter Typed IDLE 1");
   }
+  // CombinedObserver: both sinks get the manifest and every guard, not only the observations.
+  {
+    Inputs in; Recorder a, b;
+    mayhem::StateMachine m(kMachine, in);
+    mayhem::CombinedObserver both(a, b);
+    m.Attach(both);
+    in.values["requested"] = true;
+    assert(m.Tick(.02));
+    for (const Recorder* r : {&a, &b}) {
+      assert(r->described == "{\"id\":\"Shooter\",\"states\":[]}");
+      assert(r->guards.size() == 5 && r->guards[0] == "start|condition");
+      assert(r->log.back() == "enter Shooter SPINNING 0");
+    }
+  }
   std::cout << "State machine checks passed\n";
 }

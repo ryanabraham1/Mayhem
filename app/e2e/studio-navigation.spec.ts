@@ -4,6 +4,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bridgeState, createBridge, installBridge } from "../../scripts/desktop-bridge.mjs";
+import { startFakeNT4 } from "../../scripts/fake-nt4.mjs";
 import { studioMatchLog } from "./studioMatchLog";
 
 // AdvantageScope's navigation in Studio: the timeline (zoom to enabled, selections, scroll zoom, looping),
@@ -194,6 +195,37 @@ test("pop-out: a pane opens in its own window that follows the main window's cur
   await popup.close();
   await second.close();
   expect(errors).toEqual([]);
+});
+
+test("pop-out: keeps showing what was recorded after disconnecting from the robot, and when opened after that", async ({ page, context }) => {
+  const robot = await startFakeNT4({ port: 0 });
+  try {
+    await page.goto("/");
+    await page.getByRole("button", { name: "Studio", exact: true }).click();
+    await page.getByRole("textbox", { name: "Robot address" }).fill(`localhost:${robot.port}`);
+    await page.getByRole("button", { name: "Connect", exact: true }).click();
+    await expect(page.getByText(/^Streaming from 127\.0\.0\.1/)).toBeVisible();
+    await page.getByRole("button", { name: "Add view" }).click();
+    await page.getByRole("menu").getByRole("menuitem", { name: /^Table/ }).click();
+    const popOut = async () => {
+      await pane(page, "Table").getByRole("button", { name: "Table options" }).click();
+      const [popup] = await Promise.all([context.waitForEvent("page"), page.getByRole("menuitem", { name: "Pop out into a window" }).click()]);
+      return popup;
+    };
+    const popup = await popOut();
+    await expect(cursor(popup)).toBeVisible();
+    await expect.poll(() => robot.receivers("/AdvantageKit/SystemStats/BatteryVoltage")).toBe(2);
+    await page.getByRole("button", { name: "Disconnect", exact: true }).click();
+    // Both windows let go of the robot and show the same recording.
+    await expect.poll(() => robot.receivers("/AdvantageKit/SystemStats/BatteryVoltage")).toBe(0);
+    await page.keyboard.press("End");
+    const end = await cursor(page).textContent();
+    await expect(cursor(popup)).toHaveText(end!);
+    const later = await popOut();
+    await expect(cursor(later)).toHaveText(end!);
+  } finally {
+    await robot.close();
+  }
 });
 
 test("video: a match video lines up from its score overlay, moves on its own until locked, and downloads from YouTube and The Blue Alliance", async ({ page }) => {

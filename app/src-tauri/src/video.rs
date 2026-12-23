@@ -223,6 +223,112 @@ pub fn download_args(id: &str, out: &Path) -> Vec<String> {
     ]
 }
 
+/// Changes a job, unless it was cancelled. Returns whether it still runs.
+fn advance(status: &Mutex<VideoJob>, change: impl FnOnce(&mut VideoJob)) -> bool {
+    let mut job = status.lock().unwrap_or_else(|e| e.into_inner());
+    if job.state == "cancelled" {
+        return false;
+    }
+    change(&mut job);
+    true
+}
+
+/// Ends yt-dlp and the programs it started: its release build unpacks itself and downloads in a
+/// second process, which outlives the first one.
+fn stop(child: &mut Child) {
+    let id = child.id().to_string();
+    #[cfg(unix)]
+    let _ = Command::new("kill").args(["-KILL", "--", &format!("-{id}")]).stderr(Stdio::null()).status();
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let _ = Command::new("taskkill").args(["/T", "/F", "/PID", &id]).creation_flags(CREATE_NO_WINDOW).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    }
+    let _ = child.kill();
+}
+
+/// Runs yt-dlp for one job until it ends or is cancelled (which removes what it wrote).
+fn download(program: Result<PathBuf, String>, id: &str, dir: &Path, status: &Mutex<VideoJob>, child: &Mutex<Option<Child>>) {
+    let fail = |message: String| {
+        advance(status, |j| {
+            j.state = "error".into();
+            j.detail = Some(message);
+        });
+    };
+    let clean = || {
+        let _ = fs::remove_dir_all(dir);
+    };
+    let program = match program {
+        Ok(p) => p,
+        Err(e) => return fail(e),
+    };
+    if !advance(status, |j| j.state = "downloading".into()) {
+        return clean();
+    }
+    let mut command = Command::new(&program);
+    command.args(download_args(id, dir)).stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0); // for `stop`
+    let mut process = match command.spawn() {
+        Ok(c) => c,
+        Err(e) => return fail(format!("Could not run yt-dlp: {e}")),
+    };
+    let stdout = process.stdout.take();
+    let stderr = process.stderr.take();
+    *child.lock().unwrap_or_else(|e| e.into_inner()) = Some(process);
+    // Cancelled while it was starting: there was nothing to stop yet.
+    if !advance(status, |_| {}) {
+        if let Some(c) = child.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            stop(c);
+        }
+    }
+    let errors = Arc::new(Mutex::new(String::new()));
+    let err_reader = stderr.map(|s| {
+        let errors = errors.clone();
+        std::thread::spawn(move || {
+            for line in BufReader::new(s).lines().map_while(Result::ok) {
+                if line.contains("ERROR") {
+                    *errors.lock().unwrap_or_else(|e| e.into_inner()) = line;
+                }
+            }
+        })
+    });
+    if let Some(out) = stdout {
+        for line in BufReader::new(out).lines().map_while(Result::ok) {
+            if let Some(p) = progress_of(&line).filter(|_| line.contains("[download]")) {
+                advance(status, |j| j.progress = j.progress.max(p.min(0.999)));
+            }
+        }
+    }
+    if let Some(r) = err_reader {
+        let _ = r.join();
+    }
+    let exit = child.lock().unwrap_or_else(|e| e.into_inner()).take().map(|mut c| c.wait());
+    match (exit, downloaded(dir)) {
+        (Some(Ok(code)), Some(file)) if code.success() => {
+            let bytes = fs::metadata(&file).map(|m| m.len()).ok();
+            advance(status, |j| {
+                j.state = "done".into();
+                j.progress = 1.0;
+                j.bytes = bytes;
+                j.path = Some(file);
+            });
+        }
+        _ => {
+            let said = errors.lock().unwrap_or_else(|e| e.into_inner()).trim().trim_start_matches("ERROR:").trim().chars().take(300).collect::<String>();
+            fail(if said.is_empty() {
+                "yt-dlp could not download this video. YouTube changes often; try again later, or download the video yourself and open the file.".into()
+            } else {
+                format!("yt-dlp could not download this video: {said}")
+            })
+        }
+    }
+    if !advance(status, |_| {}) {
+        clean();
+    }
+}
+
 /// Starts downloading a YouTube video (a link or an 11-character id). Poll video_status with the job id.
 #[tauri::command]
 pub fn video_download(app: tauri::AppHandle, url: String) -> Result<String, String> {
@@ -238,73 +344,7 @@ pub fn video_download(app: tauri::AppHandle, url: String) -> Result<String, Stri
     let status = Arc::new(Mutex::new(VideoJob { state: "starting".into(), ..Default::default() }));
     let child: Arc<Mutex<Option<Child>>> = Arc::new(Mutex::new(None));
     with_jobs(|jobs| jobs.insert(job.clone(), Job { status: status.clone(), child: child.clone() }));
-    std::thread::spawn(move || {
-        let set = |f: &dyn Fn(&mut VideoJob)| f(&mut status.lock().unwrap_or_else(|e| e.into_inner()));
-        let fail = |message: String| {
-            set(&|j| {
-                j.state = "error".into();
-                j.detail = Some(message.clone());
-            })
-        };
-        let program = match ytdlp(&data) {
-            Ok(p) => p,
-            Err(e) => return fail(e),
-        };
-        set(&|j| j.state = "downloading".into());
-        let spawned = Command::new(&program).args(download_args(&id, &dir)).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
-        let mut process = match spawned {
-            Ok(c) => c,
-            Err(e) => return fail(format!("Could not run yt-dlp: {e}")),
-        };
-        let stdout = process.stdout.take();
-        let stderr = process.stderr.take();
-        *child.lock().unwrap_or_else(|e| e.into_inner()) = Some(process);
-        let errors = Arc::new(Mutex::new(String::new()));
-        let err_reader = stderr.map(|s| {
-            let errors = errors.clone();
-            std::thread::spawn(move || {
-                for line in BufReader::new(s).lines().map_while(Result::ok) {
-                    if line.contains("ERROR") {
-                        *errors.lock().unwrap_or_else(|e| e.into_inner()) = line;
-                    }
-                }
-            })
-        });
-        if let Some(out) = stdout {
-            for line in BufReader::new(out).lines().map_while(Result::ok) {
-                if let Some(p) = progress_of(&line).filter(|_| line.contains("[download]")) {
-                    set(&|j| j.progress = j.progress.max(p.min(0.999)));
-                }
-            }
-        }
-        if let Some(r) = err_reader {
-            let _ = r.join();
-        }
-        let exit = child.lock().unwrap_or_else(|e| e.into_inner()).take().map(|mut c| c.wait());
-        if status.lock().unwrap_or_else(|e| e.into_inner()).state == "cancelled" {
-            let _ = fs::remove_dir_all(&dir);
-            return;
-        }
-        match (exit, downloaded(&dir)) {
-            (Some(Ok(code)), Some(file)) if code.success() => {
-                let bytes = fs::metadata(&file).map(|m| m.len()).ok();
-                set(&|j| {
-                    j.state = "done".into();
-                    j.progress = 1.0;
-                    j.bytes = bytes;
-                    j.path = Some(file.clone());
-                });
-            }
-            _ => {
-                let said = errors.lock().unwrap_or_else(|e| e.into_inner()).trim().trim_start_matches("ERROR:").trim().chars().take(300).collect::<String>();
-                fail(if said.is_empty() {
-                    "yt-dlp could not download this video. YouTube changes often; try again later, or download the video yourself and open the file.".into()
-                } else {
-                    format!("yt-dlp could not download this video: {said}")
-                })
-            }
-        }
-    });
+    std::thread::spawn(move || download(ytdlp(&data), &id, &dir, &status, &child));
     Ok(job)
 }
 
@@ -321,7 +361,7 @@ pub fn video_cancel(job: String) -> Result<(), String> {
         if let Some(j) = jobs.get(&job) {
             j.status.lock().unwrap_or_else(|e| e.into_inner()).state = "cancelled".into();
             if let Some(c) = j.child.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
-                let _ = c.kill();
+                stop(c);
             }
         }
     });
@@ -446,5 +486,60 @@ mod tests {
         fs::write(dir.join("video.info.json"), b"{}").unwrap();
         assert_eq!(downloaded(&dir).unwrap(), dir.join("video.mp4"));
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A yt-dlp stand-in (`script`) in its own job folder.
+    #[cfg(unix)]
+    fn fake(name: &str, script: &str) -> (PathBuf, PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let base = std::env::temp_dir().join(format!("mayhem-video-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let job = base.join("job");
+        fs::create_dir_all(&job).unwrap();
+        let program = base.join("yt-dlp");
+        fs::write(&program, format!("#!/bin/sh\n{script}\n")).unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        (program, job)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_download_cancelled_before_it_starts_stays_cancelled() {
+        let (program, job) = fake("early", "for out; do case \"$out\" in *video.*) echo v > \"${out%.*}.mp4\";; esac; done");
+        // It works when nobody cancels.
+        let status = Mutex::new(VideoJob { state: "starting".into(), ..Default::default() });
+        download(Ok(program.clone()), "dQw4w9WgXcQ", &job, &status, &Mutex::new(None));
+        assert_eq!(status.lock().unwrap().state, "done", "{:?}", status.lock().unwrap().detail);
+        for got in [Ok(program), Err("Could not reach GitHub".to_string())] {
+            let status = Mutex::new(VideoJob { state: "cancelled".into(), ..Default::default() });
+            download(got, "dQw4w9WgXcQ", &job, &status, &Mutex::new(None));
+            assert_eq!(status.lock().unwrap().state, "cancelled");
+            assert!(!job.join("video.mp4").exists());
+        }
+        fs::remove_dir_all(job.parent().unwrap()).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cancelling_stops_the_process_that_downloads() {
+        // Like yt-dlp's release build: the program run is a parent, the work happens in its child.
+        let (program, job) = fake("tree", "sleep 20 &\nwait");
+        let status = Arc::new(Mutex::new(VideoJob { state: "starting".into(), ..Default::default() }));
+        let child = Arc::new(Mutex::new(None));
+        let started = std::time::Instant::now();
+        let running = {
+            let (status, child, job) = (status.clone(), child.clone(), job.clone());
+            std::thread::spawn(move || download(Ok(program), "dQw4w9WgXcQ", &job, &status, &child))
+        };
+        with_jobs(|jobs| jobs.insert("tree".into(), Job { status: status.clone(), child: child.clone() }));
+        while child.lock().unwrap().is_none() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        video_cancel("tree".into()).unwrap();
+        running.join().unwrap();
+        assert!(started.elapsed() < Duration::from_secs(10), "the child kept running for {:?}", started.elapsed());
+        assert!(!job.exists());
+        fs::remove_dir_all(job.parent().unwrap()).unwrap();
     }
 }

@@ -8,6 +8,9 @@ import { valueAt } from "./analysis.ts";
  * (anomalies -> what changed -> table) instead of reading raw dumps.
  */
 const round = (n: number, digits = 4) => Math.round(n * 10 ** digits) / 10 ** digits;
+/** Without spreading into Math.max, which overflows the stack on a long recording's channel. */
+const largest = (v: number[]) => v.reduce((m, x) => Math.max(m, x), -Infinity);
+const smallest = (v: number[]) => v.reduce((m, x) => Math.min(m, x), Infinity);
 const isNumeric = (c: Channel) =>
   c.samples.length > 0 && c.samples.every((s) => typeof s.value === "number");
 const toNumber = (v: Sample["value"]) =>
@@ -221,7 +224,7 @@ export function findAnomalies(
       });
     if (isNumeric(c)) {
       const v = c.samples.map((s) => s.value as number);
-      const range = Math.max(...v) - Math.min(...v);
+      const range = largest(v) - smallest(v);
       const raw = baseline(v);
       // A tiny spread must not make ordinary changes look huge: floor it at 2% of the channel's range.
       const base = { median: raw.median, scale: Math.max(raw.scale, range * 0.02) };
@@ -326,15 +329,15 @@ export function whatChanged(
     if (!before.length && !after.length) continue;
     const win = [...before, ...after];
     const mean = (a: number[]) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : NaN);
-    const deviation = Math.max(...win.map((x) => Math.abs(x - base.median))) / base.scale;
+    const deviation = largest(win.map((x) => Math.abs(x - base.median))) / base.scale;
     const shift = before.length && after.length ? Math.abs(mean(after) - mean(before)) / base.scale : 0;
     rows.push({
       channel: c.name,
       score: round(Math.max(deviation, shift), 2),
       before: before.length ? round(mean(before)) : null,
       after: after.length ? round(mean(after)) : null,
-      windowMin: round(Math.min(...win)),
-      windowMax: round(Math.max(...win)),
+      windowMin: round(smallest(win)),
+      windowMax: round(largest(win)),
       typical: round(base.median),
       spread: round(base.scale),
     });
@@ -393,15 +396,22 @@ export function machineStates(
 ) {
   const from = opts.from ?? -Infinity;
   const to = opts.to ?? Infinity;
-  const ids = [...new Set(recording.channels.flatMap((c) => /^\/?(?:RealOutputs\/)?Mayhem\/States\/([^/]+)\/state$/.exec(c.name)?.[1] ?? []))]
+  // The robot's own entries first; their NetworkTables copies only when there is nothing else.
+  const logged = recording.channels.filter((c) => c.samples.length).sort((a, b) => Number(a.name.startsWith("NT:")) - Number(b.name.startsWith("NT:")));
+  const part = (c: Channel) => /^(?:NT:)?\/?(?:AdvantageKit\/)?(?:RealOutputs\/)?Mayhem\/States\/([^/]+)\/(state|transition|inputs\/[^/]+)$/.exec(c.name)?.slice(1) ?? [];
+  const ids = [...new Set(logged.flatMap((c) => (part(c)[1] === "state" ? [part(c)[0]] : [])))]
     .filter((id) => !opts.machines?.length || opts.machines.some((m) => id.toLowerCase().includes(m.toLowerCase())));
-  const find = (re: RegExp) => recording.channels.find((c) => !c.name.startsWith("NT:") && re.test(c.name) && c.samples.length);
   const limit = Math.min(opts.limit ?? 40, 200);
   return {
     machines: ids.map((id) => {
-      const state = find(new RegExp(`Mayhem/States/${id}/state$`))!;
-      const transition = find(new RegExp(`Mayhem/States/${id}/transition$`));
-      const inputs = recording.channels.filter((c) => new RegExp(`Mayhem/States/${id}/inputs/[^/]+$`).test(c.name) && !c.name.startsWith("NT:") && c.samples.length);
+      const own = new Map<string, Channel>();
+      for (const c of logged) {
+        const [machine, field] = part(c);
+        if (machine === id && !own.has(field)) own.set(field, c);
+      }
+      const state = own.get("state")!;
+      const transition = own.get("transition");
+      const inputs = [...own].filter(([field]) => field.startsWith("inputs/")).map(([, c]) => c);
       const inputsAt = (t: number) =>
         Object.fromEntries(inputs.filter((c) => !/stateTime$/.test(c.name)).map((c) => [c.name.split("/").pop()!, show(valueAt(c, t))]));
       const changes: { time: number; from: unknown; to: unknown; transition?: unknown; inputs: Record<string, unknown> }[] = [];

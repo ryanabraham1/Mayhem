@@ -254,6 +254,18 @@ describe("AdvantageKit RLOG", () => {
     expect(log.valueAt("/Drive/Labels", 2)).toEqual(["a", "bc"]);
   });
 
+  it("goes on after a damaged value in revision 1", () => {
+    const bytes = rlogRevision1();
+    // The type of "/Drive/Modules" in the first cycle becomes one RLOG doesn't have.
+    const modules = bytes.findIndex((b, i) => b === 2 && bytes[i + 1] === 0 && bytes[i + 2] === 5 && bytes[i + 3] === 4);
+    bytes[modules + 3] = 99;
+    const log = open(convertRLOG(bytes));
+    expect(series(log, "/Drive/State")).toEqual([
+      [1, "Idle"],
+      [1.02, "Drive"],
+    ]);
+  });
+
   it("keeps everything before a cut-off cycle", () => {
     const full = rlogRevision2();
     const log = open(convertRLOG(full.slice(0, full.length - 3)));

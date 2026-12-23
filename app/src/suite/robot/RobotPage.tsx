@@ -93,9 +93,9 @@ export function ConnectionPanel() {
             aria-label="Team number"
             value={team}
             onChange={(e) => {
-              setTeam(e.target.value.replace(/\D/g, "").slice(0, 5));
-              const n = Number(e.target.value);
-              if (Number.isInteger(n) && n > 0) robot.update({ team: n });
+              const digits = e.target.value.replace(/\D/g, "").slice(0, 5);
+              setTeam(digits);
+              if (Number(digits) > 0) robot.update({ team: Number(digits) });
             }}
           />
         </Field>
@@ -124,9 +124,11 @@ export function ConnectionPanel() {
   );
 }
 
-function CollectionPanel() {
+export function CollectionPanel() {
   const { sync } = useLogLibrary();
   const c = sync.config;
+  // Selections are remembered; only the ones in the list now can be downloaded.
+  const selected = sync.remote.filter((log) => c.selected.includes(log.path)).length;
   return (
     <Panel
       title="Automatic log collection"
@@ -230,10 +232,10 @@ function CollectionPanel() {
         <Button
           icon={ArrowDownToLine}
           size="sm"
-          disabled={!desktop || sync.busy || !c.selected.length}
+          disabled={!desktop || sync.busy || !selected}
           onClick={() => void sync.downloadSelected()}
         >
-          Download selected ({c.selected.length})
+          Download selected ({selected})
         </Button>
         <span className="mx-remote-status" role="status">
           {sync.status}

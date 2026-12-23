@@ -330,10 +330,17 @@ export class Decimated {
         min = first,
         max = first,
         last = first;
-      const x = t[i];
+      let x = t[i];
       i++;
       while (i < n && t[i] < bucketEnd && t[i] <= t1) {
         const y = v[i++];
+        if (Number.isNaN(y)) continue;
+        // Nothing but NaN so far: the bucket starts at its first real value.
+        if (Number.isNaN(first)) {
+          first = min = max = last = y;
+          x = t[i - 1];
+          continue;
+        }
         if (y < min) min = y;
         if (y > max) max = y;
         last = y;

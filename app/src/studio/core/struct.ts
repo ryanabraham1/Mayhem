@@ -73,7 +73,7 @@ export function structCompiler(schemas: Record<string, string>) {
     for (const raw of schema.split(";")) {
       const declaration = raw.trim();
       if (!declaration) continue;
-      const m = /^(?:enum\s*\{([^}]*)\}\s*)?([A-Za-z_]\w*)\s+([A-Za-z_]\w*)\s*(?:\[\s*(\d+)\s*\])?\s*(?::\s*(\d+))?$/.exec(declaration);
+      const m = /^(?:(?:enum\s*)?\{([^}]*)\}\s*)?([A-Za-z_]\w*)\s+([A-Za-z_]\w*)\s*(?:\[\s*(\d+)\s*\])?\s*(?::\s*(\d+))?$/.exec(declaration);
       if (!m) return null;
       const [, enumText, type, fieldName, countText, bitsText] = m;
       const names = new Map<number, string>();
@@ -85,7 +85,8 @@ export function structCompiler(schemas: Record<string, string>) {
       const prim = PRIMITIVES[type];
       if (bitsText !== undefined && prim && prim.kind !== "float" && prim.kind !== "char") {
         const bits = Number(bitsText);
-        const size = prim.kind === "bool" ? (unit?.size ?? 1) : prim.size;
+        // A bool goes into the unit before it if there is room, else starts a uint8.
+        const size = prim.kind !== "bool" ? prim.size : unit && unit.used < unit.size * 8 ? unit.size : 1;
         if (!unit || unit.size !== size || unit.used + bits > size * 8) {
           unit = { at: offset, size, used: 0 };
           offset += size;

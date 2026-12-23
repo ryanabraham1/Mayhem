@@ -1,6 +1,7 @@
 // @vitest-environment node
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { afterAll, expect, it } from "vitest";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -147,3 +148,37 @@ it("open_in_app validates the file before handing it to the desktop app", async 
   if (process.platform === "darwin")
     await expect(execute("open_in_app", { path, app: "No Such Mayhem App 3256" })).rejects.toThrow(/No Such Mayhem App|Unable to find/);
 });
+it("drives the window --app names, whichever app command it follows", async () => {
+  const port = 47894, tokenFile = join(directory, "bridge.json");
+  const env = { ...process.env, MAYHEM_BRIDGE_PORT: String(port), MAYHEM_BRIDGE_TOKEN_FILE: tokenFile };
+  const url = new URL("../../scripts/", import.meta.url);
+  // The hub another agent's MCP server runs, in its own process: the token file is chosen when it loads.
+  const hub = spawn(process.execPath, ["-e", `import(${JSON.stringify(new URL("agent-bridge.mjs", url).href)}).then(async ({ AgentBridge }) => { await new AgentBridge().ensure(); console.log("ready"); setInterval(() => {}, 1000); })`], { env });
+  const windows: WebSocket[] = [];
+  try {
+    await new Promise((done) => hub.stdout.once("data", done));
+    for (const app of ["older", "newer"]) {
+      const socket = new WebSocket(`ws://127.0.0.1:${port}/app`);
+      windows.push(socket);
+      socket.onmessage = (event) => {
+        const call = JSON.parse(String(event.data));
+        socket.send(JSON.stringify({ type: "result", id: call.id, result: call.method === "commands" ? [{ name: `${app}.go` }] : { app } }));
+      };
+      await new Promise((done) => (socket.onopen = done));
+      socket.send(JSON.stringify({ type: "hello", app }));
+      await new Promise((done) => setTimeout(done, 100));
+    }
+    const app = async (...args: string[]) => JSON.parse((await promisify(execFile)(process.execPath, [fileURLToPath(new URL("mayhem.mjs", url)), "app", ...args], { env })).stdout);
+    expect(await app("snapshot")).toEqual({ app: "newer" });
+    expect(await app("snapshot", "--app", "1")).toEqual({ app: "older" });
+    expect(await app("commands", "--app", "1")).toEqual([{ name: "older.go" }]);
+    expect(await app("do", "x", "{}", "--app", "1")).toEqual({ app: "older" });
+    // A window that isn't there is an error, not the newest window.
+    await expect(app("snapshot", "--app", "7")).rejects.toThrow(/No open window 7/);
+    await expect(app("snapshot", "--app", "older")).rejects.toThrow(/--app needs a window's index/);
+    await expect(app("snapshot", "--app")).rejects.toThrow(/--app needs a window's index/);
+  } finally {
+    for (const socket of windows) socket.close();
+    hub.kill();
+  }
+}, 30_000);

@@ -71,10 +71,13 @@ async function exportRevision(root, rev, dest) {
   await mkdir(dest, { recursive: true });
   await new Promise((done, fail) => {
     const archive = spawn("git", ["-C", root, "archive", "--format=tar", rev]);
-    const tar = spawn("tar", ["-x", "-C", dest]);
+    // `-f -`: without it tar may read a tape device instead of the pipe.
+    const tar = spawn("tar", ["-x", "-f", "-", "-C", dest]);
     archive.stdout.pipe(tar.stdin);
     tar.on("close", (code) => (code ? fail(new Error(`Could not export ${rev}`)) : done()));
     archive.on("error", fail);
+    tar.on("error", fail);
+    tar.stdin.on("error", () => {}); // tar gave up; its exit code says so
   });
 }
 
@@ -282,9 +285,11 @@ export async function openSession(dir, { alliance = "blue", field = true, steps 
   let tail = "", buffer = "", exited = null;
   const waiting = [];
   const note = (text) => (tail = (tail + text).split("\n").slice(-40).join("\n"));
-  child.stderr.on("data", (d) => note(String(d)));
-  child.stdout.on("data", (d) => {
-    buffer += String(d);
+  // A program that ended or closed its input: "close" below answers whoever is waiting.
+  child.stdin.on("error", () => {});
+  child.stderr.setEncoding("utf8").on("data", note);
+  child.stdout.setEncoding("utf8").on("data", (d) => {
+    buffer += d;
     let i;
     while ((i = buffer.indexOf("\n")) >= 0) {
       const line = buffer.slice(0, i);
@@ -311,7 +316,10 @@ export async function openSession(dir, { alliance = "blue", field = true, steps 
       waiting.push({ resolve: (v) => (clearTimeout(timer), resolve(v)), reject: (e) => (clearTimeout(timer), reject(e)) });
     });
   const findLog = async () => (await readdir(out).catch(() => [])).filter((f) => f.endsWith(".wpilog")).map((f) => join(out, f))[0];
-  const first = await next(180_000);
+  const first = await next(180_000).catch((e) => {
+    child.kill("SIGKILL"); // nobody holds the session yet, so nothing else could end it
+    throw e;
+  });
   let queue = Promise.resolve();
   return {
     id,

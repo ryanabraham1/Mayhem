@@ -243,6 +243,7 @@ export const useOrions = create<OrionStore>(() => ({
 
 const cancels = new Map<string, Cancel>();
 let queue: Promise<unknown> = Promise.resolve();
+let latestLook = 0;
 
 export async function loadLocal() {
   if (!desktop) return;
@@ -262,6 +263,7 @@ export function setOrionSettings(patch: Partial<OrionSettings>) {
 /** Finds the Orions (on the robot at `robot`, plus the typed ones) and lists each one's recordings. */
 export async function refreshOrions(robot: string) {
   if (!desktop) return;
+  const look = ++latestLook;
   useOrions.setState({ loading: true });
   const { settings } = useOrions.getState();
   let found: OrionDevice[] = [];
@@ -286,6 +288,8 @@ export async function refreshOrions(robot: string) {
       }
     }),
   );
+  // A robot or address chosen meanwhile has its own look, which shows instead.
+  if (look !== latestLook) return;
   useOrions.setState({ devices, robotNote, listings, loading: false });
   await loadLocal();
 }

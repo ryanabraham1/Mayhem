@@ -236,6 +236,17 @@ void WallsAndPrisms() {
   SIM_CHECK(tp.Get(off).position[2] < 0.15, "tips off the edge: z %.3f", tp.Get(off).position[2]);
 }
 
+// A piece thrown over the wall is out: it lands outside instead of being pulled back through.
+void OverTheWall() {
+  Obstacles obstacles;
+  obstacles.SetPerimeter(0, 0, 5, 5);
+  CylinderPieces pieces;
+  const int coral = pieces.Spawn({{4.5, 2.5, 1.2}, {}}, {4, 0, 1});
+  const int ball = pieces.SpawnBall({4.5, 1.0, 1.2}, {4, 0, 1});
+  Run(pieces, 2, &obstacles);
+  for (int i : {coral, ball}) SIM_CHECK(pieces.Get(i).position[0] > 5.5, "outside the wall: x = %.3f", pieces.Get(i).position[0]);
+}
+
 void Stacking() {
   // Two lying side by side between blocks (PVC on PVC is slippery: without them the pair rolls
   // apart under the third), a third dropped onto the groove; another dropped across a fourth.
@@ -725,6 +736,7 @@ int main() {
   RollVsSlide();
   BumperPushes();
   WallsAndPrisms();
+  OverTheWall();
   Stacking();
   IntakeHook();
   PolygonCollider();

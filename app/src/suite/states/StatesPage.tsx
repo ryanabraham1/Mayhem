@@ -56,6 +56,7 @@ import {
   Dot,
   EmptyState,
   FileButton,
+  NumberInput,
   PageHeader,
   Segmented,
 } from "../ui";
@@ -70,7 +71,7 @@ export function StatesPage({ s, openAutos }: { s: SuiteState; openAutos: () => v
   const { project, notify } = s;
   const robot = useRobot();
   const live = robot.live;
-  const [choice, setChoice] = useState(`auto:${s.routine.id}`);
+  const [picked, setPicked] = useState("");
   const [selected, setSelected] = useState(s.routine.initial);
   const [selectedEdge, setSelectedEdge] = useState<string>();
   const [manualInputs, setManualInputs] = useState<Signals>({});
@@ -123,10 +124,12 @@ export function StatesPage({ s, openAutos }: { s: SuiteState; openAutos: () => v
   const showExample = manifests.length === 0;
   const allMachines = showExample ? [exampleMachine] : manifests;
 
-  const machine = choice.startsWith("machine:")
-    ? allMachines.find((m) => m.id === choice.slice(8))
+  const machine = picked.startsWith("machine:")
+    ? allMachines.find((m) => m.id === picked.slice(8))
     : undefined;
-  const auto = project.routines.find((r) => r.id === choice.slice(5)) ?? s.routine;
+  // Routines are shared with Autos: always the one open there, which the preview runs.
+  const auto = s.routine;
+  const choice = machine ? picked : `auto:${auto.id}`;
   const graph = useMemo(() => (machine ? machineGraph(machine) : auto), [machine, auto]);
   // Edges use input keys, as robot code does; the Inputs list maps keys to names.
   const edgeInfo = useMemo(() => edgeLabels(graph.transitions), [graph.transitions]);
@@ -164,6 +167,7 @@ export function StatesPage({ s, openAutos }: { s: SuiteState; openAutos: () => v
     return () => {
       instance.terminate();
       worker.current = null;
+      setBusy(false); // the page may only be paused, with its state kept
     };
   }, [notify]);
   useEffect(() => {
@@ -264,7 +268,7 @@ export function StatesPage({ s, openAutos }: { s: SuiteState; openAutos: () => v
   };
 
   const pick = (value: string) => {
-    setChoice(value);
+    setPicked(value);
     setSimState(null);
     setManualInputs({});
     setRecording(null);
@@ -289,7 +293,7 @@ export function StatesPage({ s, openAutos }: { s: SuiteState; openAutos: () => v
           : [];
         p.extensions.machines = [...old, m];
       });
-      setChoice(`machine:${m.id}`);
+      setPicked(`machine:${m.id}`);
       setSelected(m.initial);
     } catch (e) {
       notify(String(e));
@@ -629,15 +633,11 @@ export function StatesPage({ s, openAutos }: { s: SuiteState; openAutos: () => v
                         {value === true ? "true" : "false"}
                       </button>
                     ) : editable && input.type === "number" ? (
-                      <input
-                        type="number"
+                      <NumberInput
                         aria-label={input.name}
                         className="mx-input-num"
                         value={typeof value === "number" ? value : Number(input.initial)}
-                        onChange={(e) => {
-                          const v = Number(e.target.value);
-                          if (Number.isFinite(v)) setInput(input.key, v);
-                        }}
+                        change={(v) => setInput(input.key, v)}
                       />
                     ) : (
                       <code className={`mx-value ${value === true ? "is-on" : value === undefined ? "is-unknown" : ""}`}>

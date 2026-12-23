@@ -335,8 +335,9 @@ export function parseWPILog(buffer: ArrayBuffer, name: string, options: ParseOpt
       }
       const width = ARRAY_WIDTHS[s.type];
       if (width && size % width === 0 && size / width <= MAX_ARRAY_ELEMENTS) s.elements += size / width;
-      if (s.type === "structschema" && s.name.startsWith("/.schema/struct:"))
-        schemas.set(s.name.slice("/.schema/struct:".length), DECODER.decode(bytes.subarray(offset, end)));
+      // `NT:/.schema/…` is what NetworkTables published; the log's own entry wins.
+      const schema = s.type === "structschema" ? /^(NT:)?\/\.schema\/struct:(.+)$/.exec(s.name) : null;
+      if (schema && !(schema[1] && schemas.has(schema[2]))) schemas.set(schema[2], DECODER.decode(bytes.subarray(offset, end)));
     });
   }
   for (const s of stats.values()) s.kept += Math.min(s.run, 2);

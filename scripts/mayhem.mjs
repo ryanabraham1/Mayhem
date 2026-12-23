@@ -1468,7 +1468,9 @@ async function main() {
         );
       }
     }
-    // The client hung up. A socket joined to another program's bridge hub would keep this process alive.
+    // The client hung up, so nobody is left to stop its simulations.
+    await Promise.all([...sessions.values()].map((s) => s.stop().catch(() => undefined)));
+    // A socket joined to another program's bridge hub would keep this process alive.
     agentBridge?.close();
     return;
   }
@@ -1719,17 +1721,20 @@ async function main() {
   }
   if (command === "app") {
     // app status | commands [prefix] | do <command> '<args JSON>' | snapshot | act <action> <target> [value], each with an optional --app <index>
-    const rest = process.argv.slice(5);
+    const rest = process.argv.slice(3);
     const at = rest.indexOf("--app");
     // Which open window to drive when several are connected (`app status` lists them); the most recently connected by default.
-    const app = at >= 0 ? Number(rest.splice(at, 2)[1]) : undefined;
+    const given = at >= 0 ? rest.splice(at, 2)[1] : undefined;
+    if (at >= 0 && !/^\d+$/.test(given ?? "")) throw new Error(`--app needs a window's index (app status lists them)${given === undefined ? "" : `, not ${given}`}.`);
+    const app = given === undefined ? undefined : Number(given);
+    const [what, first, ...more] = rest;
     const run = {
       status: () => execute("app_status", { app }),
-      commands: () => execute("app_commands", { app, prefix: path === "commands" ? json : undefined }),
-      do: () => execute("app_do", { app, command: json, args: rest[0] ? JSON.parse(rest[0]) : {} }),
+      commands: () => execute("app_commands", { app, prefix: first }),
+      do: () => execute("app_do", { app, command: first, args: more[0] ? JSON.parse(more[0]) : {} }),
       snapshot: () => execute("ui_snapshot", { app }),
-      act: () => execute("ui_act", { app, action: json, target: rest[0], value: rest[1] }),
-    }[path];
+      act: () => execute("ui_act", { app, action: first, target: more[0], value: more[1] }),
+    }[what];
     if (!run) throw new Error("Usage: node scripts/mayhem.mjs app status | commands [prefix] | do <command> '<args JSON>' | snapshot | act <action> [target] [value]  (add --app <index> to pick a window)");
     try {
       console.log(JSON.stringify(await run(), null, 2));

@@ -296,8 +296,10 @@ export function useLogSync({
   // A different website or account sees a different library. A layout effect, so the reset lands
   // before the Team cloud's own effect starts loading the new library (not after, discarding it).
   const accountKey = account ? `${account.site}|${account.device}|${account.email}` : "";
+  const library = useRef("");
   useLayoutEffect(() => {
     cloudRequest.current++;
+    library.current = `${site}|${accountKey}`;
     setCloud(cloudEmpty);
   }, [site, accountKey]);
 
@@ -337,15 +339,17 @@ export function useLogSync({
   /** The next page of one folder's recordings, older than those loaded. */
   const loadCloudFolder = async (path: string) => {
     const oldest = cloud.logs.filter((l) => l.folder === path).at(-1)?.uploaded;
+    const asked = library.current;
     try {
       const page = await invoke<{ logs: TeamLog[]; folders?: FolderCount[] }>("list_team_logs", { site, before: oldest ?? null, folder: path });
+      if (asked !== library.current) return;
       setCloud((c) => ({
         ...c,
         logs: [...c.logs, ...page.logs.filter((l) => !c.logs.some((o) => o.sha256 === l.sha256))].sort(byNewest),
         folders: page.folders ?? c.folders,
       }));
     } catch (e) {
-      notify(`Could not load ${path}: ${String(e)}`);
+      if (asked === library.current) notify(`Could not load ${path}: ${String(e)}`);
     }
   };
   // The latest cloud list, so a refused change restores what was there just before it.
@@ -489,6 +493,7 @@ export function useLogSync({
               host,
               directory: config.directory,
             });
+        if (previousTarget.current !== target) return; // another robot or folder is chosen now
         setRemote(files);
         setReach("reachable");
         setLastChecked(Date.now());
@@ -527,6 +532,7 @@ export function useLogSync({
           else setStatus("Up to date");
         }
       } catch (e) {
+        if (previousTarget.current !== target) return;
         setReach("unreachable");
         setLastChecked(Date.now());
         // Background polling is expected to fail while the robot is unplugged.
@@ -540,6 +546,7 @@ export function useLogSync({
     [
       host,
       origin,
+      target,
       fromFolder,
       config.folder,
       config.directory,

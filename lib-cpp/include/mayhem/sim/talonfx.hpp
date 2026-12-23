@@ -680,7 +680,8 @@ class TalonFx {
       current_ = d.mode == Mode::Brake ? BrakeCurrent(emf / m.R()) : 0;
       limited_ = d.mode == Mode::Brake && std::abs(current_ * m.R() + emf) > 1e-12;
       volts_ = d.mode == Mode::Brake ? emf + current_ * m.R() : 0;  // ~0 unless the limit acts
-      lowerTimer_ = lowered_ ? lowerTimer_ : 0;
+      lowered_ = false;  // no demand: below any lower limit
+      lowerTimer_ = 0;
       Report();
       return;
     }

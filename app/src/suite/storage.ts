@@ -27,6 +27,15 @@ export function loadProject(): { project: SuiteProject; error?: string } {
     };
   }
 }
+/** Whether the saved working copy is this version (false once another window saved another one). */
+export function holdsProject(project: Pick<SuiteProject, "id" | "revision">) {
+  try {
+    const saved = parseProject(localStorage.getItem(PROJECT_KEY) ?? "");
+    return saved.id === project.id && saved.revision === project.revision;
+  } catch {
+    return true; // nothing (valid) saved: saveProject keeps what was there for recovery
+  }
+}
 export function saveProject(
   project: SuiteProject,
   expected?: Pick<SuiteProject, "id" | "revision">,

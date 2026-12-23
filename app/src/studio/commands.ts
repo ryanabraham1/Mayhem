@@ -67,6 +67,12 @@ function resolveSignal(log: LogData, name: string): string {
   throw new Error(`"${name}" matches ${matches.length} signals: ${matches.slice(0, 10).map((e) => e.name).join(", ")}${matches.length > 10 ? ", …" : ""}. Use the full name.`);
 }
 
+/** The id of a pane on the active dashboard; an unknown one is an error, not a change that does nothing. */
+function paneNamed(id: unknown): string {
+  if (!activeDashboard(useStudio.getState().workspace).panes[String(id)]) throw new Error(`No pane ${id} on the active dashboard (see studio.status).`);
+  return String(id);
+}
+
 function paneSummary(d: Dashboard) {
   return paneOrder(d.root).map((id) => {
     const p = d.panes[id];
@@ -194,6 +200,7 @@ export function studioCommands(host: StudioHost): Command[] {
         side: { type: "string", description: "Which side of target", enum: ["left", "right", "top", "bottom"] },
       },
       run: (a) => {
+        if (a.target !== undefined) paneNamed(a.target);
         const kind = a.kind as PaneKind;
         const log = st().log;
         const signals = ((a.signals as string[]) ?? []).map((name) => {
@@ -209,7 +216,7 @@ export function studioCommands(host: StudioHost): Command[] {
         return { pane: pane.id, kind: pane.kind, signals: pane.signals.map((x) => x.id) };
       },
     },
-    { name: "studio.remove_pane", description: "Closes a pane.", params: { pane: { type: "string", description: "Pane id", required: true } }, run: (a) => st().removePane(String(a.pane)) },
+    { name: "studio.remove_pane", description: "Closes a pane.", params: { pane: { type: "string", description: "Pane id", required: true } }, run: (a) => st().removePane(paneNamed(a.pane)) },
     {
       name: "studio.add_signal",
       description: "Shows a signal: in the given pane, or wherever it fits (a graph for numbers, the field for poses, swerve for module states), making a pane if needed.",
@@ -236,7 +243,7 @@ export function studioCommands(host: StudioHost): Command[] {
       params: { pane: { type: "string", description: "Pane id", required: true }, signal: { type: "string", description: "Signal name", required: true } },
       run: (a) => {
         const log = need();
-        st().removeSignal(String(a.pane), resolveSignal(log, String(a.signal)));
+        st().removeSignal(paneNamed(a.pane), resolveSignal(log, String(a.signal)));
       },
     },
     {
@@ -244,7 +251,7 @@ export function studioCommands(host: StudioHost): Command[] {
       description: "Changes a pane: title, kind, or options (field: season 2025|2026, robotSize (30|27|24 inches, project, or meters), trail s, camera orbit|follow|ds|fixed, station auto|0-5 (blue 1-3, red 1-3), fixedCamera index, fov degrees, view x,y,z,tx,ty,tz (saved field camera position and target, m), robot model name; swerve: maxSpeed m/s, sizeX/sizeY m (frame), orientation 0|90|180|270 (where the robot front points, degrees counterclockwise from right; 90 = up); points: width/height (camera resolution px, 0 = fit to the points), orientation xr,yd|xr,yu|xu,yl, origin ul|ur|ll|lr|c (per-signal settings: studio.signal_options); joysticks: joystick 0-5; video: offset s, locked; cameras: cameras, Orion camera recordings added by hand as <recording key>/<camera> keys separated by commas).",
       params: { pane: { type: "string", description: "Pane id", required: true }, title: { type: "string", description: "New title" }, kind: { type: "string", description: "New view type", enum: PANE_KINDS }, options: { type: "object", description: "Options to merge" } },
       run: (a) =>
-        st().updatePane(String(a.pane), (p) => ({
+        st().updatePane(paneNamed(a.pane), (p) => ({
           ...p,
           ...(a.title !== undefined ? { title: String(a.title) } : {}),
           ...(a.kind ? { kind: a.kind as PaneKind } : {}),

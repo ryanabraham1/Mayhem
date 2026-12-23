@@ -1,6 +1,6 @@
 import { webcrypto } from "node:crypto";
 import type { ReactNode } from "react";
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { act, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { analyze } from "../src/suite/core/analysis";
 import { packLog, type LogRequest } from "../src/suite/logTransfer";
@@ -9,8 +9,9 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(async () => "/sim/matc
 vi.mock("../src/suite/native", () => ({ desktop: true, invoke: vi.fn(), nativeRead: vi.fn(async () => new Uint8Array([1, 2, 3]).buffer) }));
 vi.mock("../src/suite/storage", () => ({ listLogs: vi.fn(), storeLog: vi.fn(), patchLog: vi.fn(), readLog: vi.fn(), setLogArchived: vi.fn(), deleteLog: vi.fn() }));
 import { invoke } from "../src/suite/native";
-import { listLogs, storeLog, patchLog, deleteLog } from "../src/suite/storage";
+import { listLogs, storeLog, patchLog, readLog, deleteLog } from "../src/suite/storage";
 import { LogLibraryProvider, useLogLibrary } from "../src/suite/logLibrary";
+import { CollectionPanel } from "../src/suite/robot/RobotPage";
 import { SYNC_KEY, deletedSources } from "../src/suite/logSync";
 const recording = { name: "match.wpilog", duration: 2, channels: [], warnings: [] };
 class ParsedWorker {
@@ -130,4 +131,75 @@ it("reports a file that could not be deleted while still removing it from the li
   await act(() => view.result.current.remove([log]));
   expect(view.result.current.logs).toEqual([]);
   expect(notify).toHaveBeenCalledWith(expect.stringContaining("its file stayed on disk"));
+});
+/** A native answer the test gives when it wants to. */
+const later = <T,>() => {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((r) => (resolve = r));
+  return { promise, resolve };
+};
+it("shows the log opened last when an earlier one takes longer to read", async () => {
+  const slow = later<ArrayBuffer>();
+  const log = (id: string): StoredLog => ({ id, name: `${id}.wpilog`, bytes: 3, added: 1 });
+  saved = [log("slow"), log("quick")];
+  vi.mocked(patchLog).mockResolvedValue(log("any"));
+  vi.mocked(readLog).mockImplementation(async (id) => (id === "slow" ? slow.promise : new ArrayBuffer(3)));
+  const view = setup({});
+  let first!: Promise<void>;
+  act(() => void (first = view.result.current.open(log("slow"))));
+  await act(() => view.result.current.open(log("quick")));
+  expect(view.result.current.current?.id).toBe("quick");
+  await act(async () => {
+    slow.resolve(new ArrayBuffer(3));
+    await first;
+  });
+  expect(view.result.current.current?.id).toBe("quick");
+  expect(view.result.current.busy).toBe(false);
+});
+it("doesn't list the last folder's logs as the new one's", async () => {
+  const answers: Record<string, ReturnType<typeof later<unknown>>> = { "/old": later(), "/new": later() };
+  const native = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async (name, args) =>
+    name === "list_local_logs" ? (answers[(args as { directory: string }).directory].promise as any) : native(name, args));
+  const view = setup({ source: "folder", folder: "/old" });
+  let listing!: Promise<void>;
+  act(() => void (listing = view.result.current.sync.refresh()));
+  act(() => view.result.current.sync.update({ folder: "/new" }));
+  await act(async () => {
+    answers["/old"].resolve([{ path: "/old/a.wpilog", name: "a.wpilog", size: 3 }]);
+    await listing;
+  });
+  expect(view.result.current.sync.remote).toEqual([]);
+  expect(view.result.current.sync.reach).toBe("unknown");
+  expect(view.result.current.sync.busy).toBe(false);
+});
+it("doesn't show team recordings that arrive after signing out", async () => {
+  signIn();
+  const page = later<unknown>();
+  const native = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async (name, args) =>
+    name === "list_team_logs" ? (page.promise as any) : name === "team_sign_out" ? (null as any) : native(name, args));
+  const view = setup({});
+  await waitFor(() => expect(view.result.current.sync.signedIn).toBe(true));
+  let loading!: Promise<void>;
+  act(() => void (loading = view.result.current.sync.loadCloudFolder("Practice")));
+  await act(() => view.result.current.sync.signOut());
+  await act(async () => {
+    page.resolve({ logs: [{ sha256: "d".repeat(64), name: "secret.wpilog", size: 3, uploaded: "2026-12-01T00:00:00Z", device: null, folder: "Practice" }], next: null });
+    await loading;
+  });
+  expect(view.result.current.sync.cloud.logs).toEqual([]);
+});
+it("offers to download only selected logs that are listed", async () => {
+  // Selections are kept across restarts and folders; the list is not.
+  localStorage.setItem(SYNC_KEY, JSON.stringify({ site, source: "folder", folder: "/logs", selected: ["/logs/a.wpilog", "/home/lvuser/gone.wpilog"] }));
+  const native = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async (name, args) =>
+    name === "list_local_logs" ? ([{ path: "/logs/a.wpilog", name: "a.wpilog", size: 3 }] as any) : native(name, args));
+  render(<LogLibraryProvider policy={undefined} notify={notify} host="offline-robot.local"><CollectionPanel /></LogLibraryProvider>);
+  const download = () => screen.getByRole("button", { name: /^Download selected/ }) as HTMLButtonElement;
+  expect(download().disabled).toBe(true);
+  await act(async () => screen.getByRole("button", { name: "List folder logs" }).click());
+  expect(download().disabled).toBe(false);
+  expect(download().textContent).toContain("(1)");
 });

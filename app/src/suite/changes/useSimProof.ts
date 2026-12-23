@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { readProject } from "../core/review/autos.ts";
 import { parseMachineSpecs } from "../core/review/machines.ts";
 import { MACHINES_FILE, projectFile, SCENARIOS_FILE, type Snapshot } from "../core/review/report.ts";
@@ -7,6 +7,7 @@ import { runSimProof, type SimProof } from "../core/review/simproof.ts";
 import { parseWPILog } from "../core/wpilog.ts";
 import probe from "../core/review/probe.cpp?raw";
 import { invoke, nativeRead } from "../native";
+import { useOnChange } from "../useOnChange";
 
 /**
  * Runs every scenario in the robot's own simulation (desktop only): on two versions to compare
@@ -23,12 +24,12 @@ export function useSimProof(repo: string, key: string) {
   // The latest proof started; a run left behind by a newer one (or by switching versions) is dropped.
   const run = useRef(0);
   const busy = useRef(0);
-  useEffect(() => {
+  useOnChange(`${repo}\n${key}`, () => {
     run.current++;
     setProof(undefined);
     setError(undefined);
     setProgress(undefined);
-  }, [repo, key]);
+  });
 
   /** Builds `after` (and `before`, when given) with the probe and runs every scenario `after`'s files define. */
   const start = async (after: Snapshot, revisions: { before?: string; after: string }) => {

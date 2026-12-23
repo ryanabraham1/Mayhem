@@ -1,5 +1,6 @@
 /** When the robot was enabled, and in which mode, read from the driver station data a log carries
  * (WPILib DataLogManager `DS:*`, AdvantageKit `/DriverStation/*`, DogLog `/Robot/DriverStation/*`). */
+import { removeMergePrefix } from "./merge.ts";
 import type { LogData, NumberSeries } from "./source.ts";
 
 export type Mode = "auto" | "teleop" | "test";
@@ -14,10 +15,12 @@ const AUTO = [/^DS:autonomous$/, /^\/DriverStation\/Autonomous$/i, /\/DriverStat
 const TEST = [/^DS:test$/, /\/DriverStation\/Test$/i];
 
 function find(log: LogData, tests: RegExp[]): NumberSeries | null {
-  for (const test of tests) {
-    const e = log.entries.find((x) => x.type === "boolean" && test.test(x.name));
-    if (e) return log.numbers(e.key);
-  }
+  // Under its own name first, then in logs opened together (/Log0/DS:enabled).
+  for (const name of [(n: string) => n, removeMergePrefix])
+    for (const test of tests) {
+      const e = log.entries.find((x) => x.type === "boolean" && test.test(name(x.name)));
+      if (e) return log.numbers(e.key);
+    }
   return null;
 }
 

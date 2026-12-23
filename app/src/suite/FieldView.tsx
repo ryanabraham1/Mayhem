@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { copyText, openContextMenu, type MenuItem } from "./ContextMenu";
 import { useTrackpadZoom } from "./trackpad";
+import { useOnChange } from "./useOnChange";
 import { routeSegments, routeWarnings } from "./core/routes.ts";
 import { FieldArt } from "./FieldArt";
 import { seasonOf, type Season } from "./core/seasons.ts";
@@ -252,7 +253,7 @@ export function FieldView({
       return Math.hypot(q.x - p.x, q.y - p.y) < reach;
     });
   };
-  useEffect(() => setFan(null), [routine.id, focusKey]);
+  useOnChange(`${routine.id}\n${focusKey}`, () => setFan(null));
   useEffect(() => {
     if (!fan) return;
     const close = (e: KeyboardEvent) => e.key === "Escape" && setFan(null);
@@ -260,7 +261,7 @@ export function FieldView({
     return () => window.removeEventListener("keydown", close);
   }, [fan]);
   // Frame the focused leg, including the segment that leads into it.
-  useEffect(() => {
+  useOnChange(`${routine.id}\n${focusKey}`, () => {
     if (!live) {
       setView(fit());
       return;
@@ -278,7 +279,7 @@ export function FieldView({
     const cx = (Math.max(...xs) + Math.min(...xs)) / 2,
       cy = height - (Math.max(...ys) + Math.min(...ys)) / 2;
     setView({ x: cx - w / 2, y: cy - h / 2, w, h });
-  }, [focusKey, routine.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  });
   const svgPoint = (e: { clientX: number; clientY: number }) => {
     const matrix = svg.current?.getScreenCTM();
     if (!matrix) return null;
