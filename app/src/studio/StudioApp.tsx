@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type SetStateAction } from "react";
 import { ChevronDown, ChevronRight, CloudAlert, CloudCheck, CloudDownload, CloudOff, CloudUpload, Command, Download, FilePlus2, FileText, FolderOpen, Keyboard, Link2, Lock, MoreHorizontal, PanelLeft, PanelRight, PictureInPicture2, Plus, Radio, Search, Settings, TriangleAlert, Unplug, Users, X } from "lucide-react";
-import { useStudio } from "./store";
+import { useStudio, warmLogReader } from "./store";
 import { activeDashboard, duplicateDashboard, MENU_KINDS, PANE_LABEL, viewLabel, PALETTE, parseWorkspace, type Dashboard } from "./core/layout.ts";
 import { EntryBrowser } from "./EntryBrowser";
 import { DashboardView, notePanePositions, PANE_ICON } from "./Tiles";
@@ -707,6 +707,10 @@ export function StudioApp({ host = {}, brand, libraryExtra }: { host?: StudioHos
     setHootConverter(host.convertHoot ?? null);
     return () => setHootConverter(null);
   }, [host.convertHoot]);
+  // Start the log reader now, so the first log opened doesn't wait for its worker to load.
+  useEffect(() => {
+    warmLogReader();
+  }, []);
   const log = useStudio((s) => s.log);
   const status = useStudio((s) => s.status);
   const error = useStudio((s) => s.error);

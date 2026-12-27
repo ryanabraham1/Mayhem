@@ -299,6 +299,11 @@ function indexer(): Worker {
   return worker;
 }
 
+/** Starts the log worker ahead of the first open (Studio calls this when it appears); harmless to call again. */
+export function warmLogReader() {
+  indexer();
+}
+
 type MergeReply = { index: LogIndex; buffer: ArrayBuffer; ms: number; sources: NonNullable<LogData["merge"]>["sources"]; shift: number };
 function mergeInWorker(merge: { base?: { name: string; buffer: ArrayBuffer; sources: MergeReply["sources"]; shift: number }; logs: { name: string; buffer: ArrayBuffer }[][] }) {
   return new Promise<MergeReply>((resolve, reject) => {
