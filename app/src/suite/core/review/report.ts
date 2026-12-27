@@ -183,7 +183,12 @@ export function buildReport(before: Snapshot, after: Snapshot): ReviewReport {
   for (const d of duplicates)
     if (!duplicatesBefore.has(`${d.kind}${d.canId}`))
       findings.push({ level: "red", area: "hardware", text: `CAN ID ${d.canId} is used by ${d.devices.length} ${d.kind} devices (${d.devices.join(", ")}). They conflict if they share a CAN bus.` });
-  const shownOnDevices = new Set(devices.flatMap((d) => [...(d.before?.sources ?? []), ...(d.after?.sources ?? [])]));
+  // The settings behind the fields those findings name (all of them for a new or removed device).
+  const shownOnDevices = new Set(
+    devices.flatMap((d) =>
+      [d.before, d.after].flatMap((x) => Object.entries(x?.fieldSources ?? {}).flatMap(([field, from]) => (d.kind !== "changed" || d.fields.some((f) => f.field === field) ? [from.key] : []))),
+    ),
+  );
   for (const c of settings) {
     if (c.category === "simulation") continue;
     const safety = SAFETY_CATEGORIES.has(c.category);
@@ -218,7 +223,7 @@ export function buildReport(before: Snapshot, after: Snapshot): ReviewReport {
         findings.push({
           level: "yellow",
           area: "controls",
-          text: `${m.name}: driver input "${i.after ?? i.before}" ${i.kind === "changed" ? `relabeled from "${i.before}"` : i.kind}`,
+          text: `${m.name}: driver input "${i.after ?? i.before}" ${i.use ?? (i.kind === "changed" ? `relabeled from "${i.before}"` : i.kind)}`,
         });
     // Plain words: input and state names instead of code keys.
     const inputNames = new Map(m.merged?.inputs.map((i) => [i.key, i.name]));
@@ -231,7 +236,8 @@ export function buildReport(before: Snapshot, after: Snapshot): ReviewReport {
           area: "controls",
           text: `${m.name}: ${state(t.from)} → ${state(t.to)} ${t.kind === "changed" ? `now when ${plain(t.after)} (was ${plain(t.before)})` : t.kind === "added" ? `new, when ${plain(t.after)}` : `removed (was when ${plain(t.before)})`}`,
         });
-    if (m.kind !== "same" && !m.controls)
+    for (const rule of m.rules ?? []) findings.push({ level: "yellow", area: "machines", text: `${m.name}: ${rule}` });
+    if (m.kind !== "same" && !m.controls && (!m.rules || m.states.length + m.transitions.length + m.inputs.length))
       findings.push({ level: "yellow", area: "machines", text: `${m.name}: ${m.kind === "changed" ? `${m.states.length} state and ${m.transitions.length} transition changes` : m.kind}` });
   }
   for (const r of routines.routines) {

@@ -18,6 +18,7 @@ import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeome
 import type { Pane, PaneSignal } from "../core/layout.ts";
 import { CAMERAS, cameraOf, fovOf, FOV_CHOICES, FOV_MAX, FOV_MIN, type CameraMode } from "./cameraModes.ts";
 import { fieldSystemOf, frameOf, systemFor, toBlue, toBlue3, type CoordinateSystem } from "./coordinates.ts";
+import { DrawnState } from "./drawnState.ts";
 import { useRenderMode } from "./renderMode.ts";
 import { usePrefs } from "../prefs";
 import { BUILTIN_FIELDS, DEFAULT_STATIONS, STANDARD_LENGTH, STANDARD_WIDTH, axesField, evergreenField, isBuiltinField, type BuiltinField } from "../../three/builtinFields.ts";
@@ -572,13 +573,22 @@ export default function Field3D({ pane }: { pane: Pane }) {
     let frame = 0;
     let wait = 0;
     let lastFrame = 0;
+    // A frame asked for by `schedule` is always drawn; one asked for by `request`, because the log, the time or the
+    // camera moved on, only when that changes the picture.
+    let stale = true;
+    const lastDrawn = new DrawnState();
+    let frames = 0;
     const schedule = () => {
+      stale = true;
+      request();
+    };
+    const request = () => {
       if (frame || wait || disposed) return;
       const early = lowPower || embedded ? lastFrame + 1000 / (embedded ? 20 : 30) - performance.now() : 0;
       if (early > 0)
         wait = window.setTimeout(() => {
           wait = 0;
-          schedule();
+          request();
         }, early);
       else frame = requestAnimationFrame(render);
     };
@@ -667,7 +677,7 @@ export default function Field3D({ pane }: { pane: Pane }) {
       moved = true;
       tween = undefined;
     });
-    controls.addEventListener("change", schedule);
+    controls.addEventListener("change", request);
 
     // Fly: W/S forward and back (level with the floor), A/D sideways, Q/E down and up, Shift faster.
     // The camera and the point it turns around move together, so dragging still turns from where you are.
@@ -1030,9 +1040,22 @@ export default function Field3D({ pane }: { pane: Pane }) {
     // The box robots are rebuilt when the pane's robot size changes.
     let boxSize = "";
 
+    const viewport = new THREE.Vector4();
+    const draw = (must: boolean, piecesLogged: boolean) => {
+      renderer.getViewport(viewport);
+      const view = [...camera.position.toArray(), ...camera.quaternion.toArray(), camera.fov, camera.aspect, ...viewport.toArray(), piecesLogged ? 1 : 0];
+      // The field itself and the lights only change with a `schedule`.
+      const changed = lastDrawn.changed(scene.children.filter((o) => o !== fieldHolder && o !== rig), view);
+      if (!must && !changed) return;
+      renderer.render(scene, camera);
+      renderer.domElement.dataset.frames = String(++frames);
+    };
+
     const render = () => {
       frame = 0;
       lastFrame = performance.now();
+      const must = stale;
+      stale = false;
       const s = useStudio.getState();
       const p = paneRef.current;
       const robotBox = robotSizeFor(p.options).size.join("x");
@@ -1092,6 +1115,7 @@ export default function Field3D({ pane }: { pane: Pane }) {
               const i = log.indexAt(sig.id.split("#")[0], time);
               fade = i < 0 ? 0 : Math.max(0, Math.min(1, (1.5 - (time - times[i])) / 1.5));
             }
+            if (type === "ghost") seen.add(key);
             const ghost = type === "ghost" ? ghostMaterial(key, color) : undefined;
             if (ghost) ghost.opacity = 0.35 * fade;
             let list = robots.get(robotKey);
@@ -1216,7 +1240,7 @@ export default function Field3D({ pane }: { pane: Pane }) {
             seen.add(key);
             const poses = posesOf(sig);
             const width = opts.bold ? 6 : 3;
-            const sigKey = `${poses.length}|${poses[0]?.x}|${poses[0]?.y}|${poses.at(-1)?.x}|${poses.at(-1)?.y}|${color}|${width}`;
+            const sigKey = `${poses.map((q) => `${q.x},${q.y},${q.z}`).join(";")}|${color}|${width}`;
             let entry = lines.get(key);
             if (!entry || entry.sig !== sigKey) {
               if (entry) {
@@ -1454,7 +1478,7 @@ export default function Field3D({ pane }: { pane: Pane }) {
         renderer.setViewport((w - vw) / 2, (h - vh) / 2, vw, vh);
         renderer.setScissor((w - vw) / 2, (h - vh) / 2, vw, vh);
         controls.enabled = false;
-        renderer.render(scene, camera);
+        draw(must, piecesLogged);
         return;
       }
       const orbitFov = fovOf(paneRef.current);
@@ -1499,8 +1523,8 @@ export default function Field3D({ pane }: { pane: Pane }) {
         if (k < 1) schedule();
         else tween = undefined;
       }
-      if (fly(shiftHeld)) schedule();
-      if (controls.update()) schedule();
+      if (fly(shiftHeld)) request();
+      if (controls.update()) request();
       // Where the camera is and the point it looks at (field metres), for tests and agents reading the page.
       renderer.domElement.dataset.camera = camera.position
         .toArray()
@@ -1510,7 +1534,7 @@ export default function Field3D({ pane }: { pane: Pane }) {
         .toArray()
         .map((v) => v.toFixed(2))
         .join(",");
-      renderer.render(scene, camera);
+      draw(must, piecesLogged);
     };
 
     const resize = () => {
@@ -1530,8 +1554,10 @@ export default function Field3D({ pane }: { pane: Pane }) {
     };
     const ro = new ResizeObserver(resize);
     ro.observe(el);
+    // The browser took the picture with the GL context (a GPU reset, too many views): draw it again.
+    canvas.addEventListener("webglcontextrestored", schedule);
     const unsubscribe = useStudio.subscribe((s, prev) => {
-      if (viewTime(s) !== viewTime(prev) || s.log !== prev.log || s.workspace !== prev.workspace || s.range !== prev.range) schedule();
+      if (viewTime(s) !== viewTime(prev) || s.log !== prev.log || s.workspace !== prev.workspace || s.range !== prev.range) request();
     });
     const unsubscribePrefs = usePrefs.subscribe((s, prev) => s.coordinateSystem !== prev.coordinateSystem && schedule());
     if (isBuiltinField(fieldChoice)) showBuiltin(fieldChoice, systemFor(pane, usePrefs.getState().coordinateSystem, "center-red"));

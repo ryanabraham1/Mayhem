@@ -124,7 +124,8 @@ pub async fn review_repo(repo: String) -> Result<RepoInfo, String> {
         )?;
         for line in refs.lines() {
             let f: Vec<&str> = line.splitn(5, '\t').collect();
-            if f.len() < 5 || f[0].ends_with("/HEAD") {
+            // git shortens refs/remotes/origin/HEAD to "origin", so ask the full name.
+            if f.len() < 5 || f[4].ends_with("/HEAD") {
                 continue;
             }
             let kind = if f[4].starts_with("refs/tags") {
@@ -269,11 +270,17 @@ pub async fn review_write_file(repo: String, path: String, expected: String, tex
         }
         let target = inside(&root, &path)?;
         // A missing file reads as empty, so the first save of a new file expects "".
-        let current = fs::read_to_string(&target).unwrap_or_default();
+        let current = match fs::read_to_string(&target) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            read => read.map_err(|e| format!("Could not read {path}: {e}"))?,
+        };
         if current != expected {
             return Err("The file changed on disk since it was read. Reload and try again.".into());
         }
         let temporary = target.with_extension(format!("mayhem-{}.tmp", std::process::id()));
+        if let Some(folder) = target.parent() {
+            fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+        }
         fs::write(&temporary, text).map_err(|e| e.to_string())?;
         fs::rename(&temporary, &target).map_err(|e| {
             let _ = fs::remove_file(&temporary);
@@ -629,6 +636,33 @@ mod tests {
         assert_eq!(reaches(&root, &open.base, &open.sha, &open.sha), Some(true));
         assert_eq!(reaches(&root, &open.base, &open.sha, "0123456789012345678901234567890123456789"), None);
         assert_eq!(reaches(&root, &start, &by("squash-me").sha, &start), Some(false));
+    }
+
+    #[test]
+    fn the_remotes_default_branch_is_not_listed_as_a_revision() {
+        let s = Scratch::new("remote-head");
+        s.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        s.git(&["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
+        let info = tauri::async_runtime::block_on(review_repo(s.path())).unwrap();
+        let mut revs: Vec<&str> = info.revisions.iter().filter(|r| r.kind != "commit").map(|r| r.rev.as_str()).collect();
+        revs.sort();
+        assert_eq!(revs, ["main", "origin/main"]);
+    }
+
+    #[test]
+    fn a_settings_file_that_cannot_be_read_is_not_overwritten() {
+        let s = Scratch::new("write-file");
+        let save = |path: &str, expected: &str, text: &str| {
+            tauri::async_runtime::block_on(review_write_file(s.path(), path.into(), expected.into(), text.into()))
+        };
+        let file = "src/main/include/Constants.h";
+        // The first save of a new file makes its folder too.
+        save(file, "", "constexpr int kId = 4;\n").unwrap();
+        assert!(save(file, "", "lost").is_err());
+        let latin1 = b"constexpr double kAngle = 4; // 4\xb0\n";
+        fs::write(s.0.join(file), latin1).unwrap();
+        assert!(save(file, "", "constexpr int kId = 5;\n").is_err());
+        assert_eq!(fs::read(s.0.join(file)).unwrap(), latin1);
     }
 
     #[test]

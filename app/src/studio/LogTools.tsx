@@ -12,7 +12,11 @@ const offsetText = (s: number) => `${s >= 0 ? "+" : "−"}${Math.abs(s).toFixed(
 /** Adds a library log to the open log (AdvantageScope's Add New Log). */
 export async function addLibraryLog(host: StudioHost, id: string) {
   if (!host.readLibraryLog) throw new Error("This Studio has no log library.");
-  const file = await host.readLibraryLog(id);
+  const file = await host.readLibraryLog(id).catch((e) => {
+    // Reading can fail before the store sees the bytes (a missing file).
+    useStudio.setState({ error: e instanceof Error ? e.message : String(e) });
+    throw e;
+  });
   return useStudio.getState().addLogs([[file]]);
 }
 

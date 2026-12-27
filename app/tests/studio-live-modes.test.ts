@@ -123,4 +123,45 @@ describe("live modes and tuning", () => {
       await robot.close();
     }
   }, 20000);
+
+  it("sends tuned values again after a reconnect so the robot takes them over its own", async () => {
+    let robot = await startFakeNT4({ port: 0, tunables: true });
+    const port = robot.port;
+    const log = new LiveLog("Live");
+    const states: string[] = [];
+    const recorder = new NT4Recorder({ address: `127.0.0.1:${port}`, log, onState: (s) => states.push(s) });
+    try {
+      await until(() => count(log, /\/Tuning\/Kp$/) > 0 && recorder.serverNow() !== null);
+      recorder.publish("/Tuning/Kp", "double", 0.75);
+      await until(() => robot.value("/Tuning/Kp") === 0.75);
+      // The robot's program restarts with its own value again.
+      await robot.close();
+      await until(() => states.at(-1) === "disconnected");
+      robot = await startFakeNT4({ port, tunables: true });
+      expect(robot.value("/Tuning/Kp")).toBe(0.5);
+      await until(() => robot.value("/Tuning/Kp") === 0.75, 10000);
+    } finally {
+      recorder.close();
+      await robot.close();
+    }
+  }, 20000);
+
+  it("notices a robot that went silent without closing the connection (power or Wi-Fi lost)", async () => {
+    const robot = await startFakeNT4({ port: 0 });
+    const log = new LiveLog("Live");
+    const states: string[] = [];
+    const recorder = new NT4Recorder({ address: `127.0.0.1:${robot.port}`, log, onState: (s) => states.push(s) });
+    try {
+      await until(() => recorder.serverNow() !== null);
+      robot.silence(true);
+      await until(() => states.includes("disconnected"), 8000);
+      robot.silence(false);
+      await until(() => states.at(-1) === "connected", 8000);
+      const before = count(log, /BatteryVoltage$/);
+      await until(() => count(log, /BatteryVoltage$/) > before + 5);
+    } finally {
+      recorder.close();
+      await robot.close();
+    }
+  }, 30000);
 });

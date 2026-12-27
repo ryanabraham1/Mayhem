@@ -193,6 +193,13 @@ void CurrentLimits() {
     std::printf("supply limit: %.2f A before lower time, %.2f A after\n", maxSupply, lateSupply);
     SIM_CHECK(maxSupply <= 70 + 1e-6 && maxSupply > 65, "supply limit 70 A: %.3f", maxSupply);
     SIM_CHECK(lateSupply <= 40 + 1e-6 && talon.SupplyLimitLowered(), "lowered to 40 A: %.3f", lateSupply);
+    // Neutral demands nothing, so the regular limit is back when the motor starts again.
+    talon.SetControl(NeutralOut{});
+    talon.Step(kDt, 12, load.RotorPosition(), load.RotorVelocity());
+    SIM_CHECK(!talon.SupplyLimitLowered(), "neutral returns to the regular supply limit");
+    talon.SetControl(VoltageOut{12});
+    talon.Step(kDt, 12, load.RotorPosition(), load.RotorVelocity());
+    SIM_NEAR(talon.SupplyCurrent(), 70, 1e-6, "70 A again after neutral");
   }
   {
     // Torque current request is honoured up to the peak torque current.

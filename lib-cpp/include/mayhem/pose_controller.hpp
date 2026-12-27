@@ -67,7 +67,8 @@ enum class MarkerTrigger { Progress, GoalDistance, PointDistance };
 // Rotation target or event trigger on the segment leading into its anchor,
 // placed by projected progress t in [0, 1]. Progress event markers fire in list order (one
 // waits for those before it); an event marker with a distance trigger fires on its own, by
-// distance instead of t (first 64 markers of a step). `hold` (AutoRunner): the
+// distance instead of t (first 64 markers of a step). Those left when the step hands off or
+// reaches its goal, which is a tolerance short of t = 1, fire then. `hold` (AutoRunner): the
 // bound action is begun at the marker and ticked every loop until it succeeds or the step
 // exits (a `during` action started at the marker), instead of only running its `begin`.
 struct PathMarker {
@@ -263,6 +264,13 @@ class PathFollower {
                       std::abs(measured.omega) <= T.velocityTolerance;
     const double settled = inPose && (T.settleTime <= 0 || slow) ? state_.settled + dt : 0;
     if (inPose && (T.settleTime <= 0 || settled >= T.settleTime)) {
+      out.eventsEnd = events = T.markerCount;
+      for (std::size_t m = 0; m < T.markerCount && m < 64; ++m) {
+        const std::uint64_t bit = std::uint64_t{1} << m;
+        if (T.markers[m].kind == MarkerKind::Event && T.markers[m].trigger != MarkerTrigger::Progress && !(distanceFired & bit)) {
+          distanceFired |= bit; out.distanceEvents |= bit;
+        }
+      }
       state_.previous = {}; state_.settled = settled; state_.events = events; state_.distanceFired = distanceFired;
       out.reached = true; return out;
     }

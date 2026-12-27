@@ -67,7 +67,7 @@ type Shared = Pick<StudioState, (typeof SHARED)[number]>;
 type Message =
   | { type: "hello"; from: string }
   | { type: "bye"; from: string }
-  | { type: "log"; to?: string; log: { name: string; buffer: ArrayBuffer; index: LogIndex; merge?: LogData["merge"] } | null; live: string | null }
+  | { type: "log"; to?: string; log: { name: string; buffer: ArrayBuffer; index: LogIndex; merge?: LogData["merge"]; zero?: number } | null; live: string | null }
   | { type: "state"; from: string; state: Partial<Shared> }
   | { type: "workspace"; from: string; workspace: Workspace }
   | { type: "theme"; theme?: string; accent?: string; custom?: string }
@@ -125,15 +125,15 @@ export function useHubSync() {
     let applying = false;
     const sendLog = (to?: string) => {
       const s = useStudio.getState();
-      const index = s.log && !s.live ? logIndexes.get(s.log) : undefined;
-      const log = s.log && index ? { name: s.log.name, buffer: s.log.bytes.slice(0, s.log.sizeBytes).buffer as ArrayBuffer, index, merge: s.log.merge } : null;
+      const log = s.log && !s.live ? { name: s.log.name, buffer: s.log.bytes.slice(0, s.log.sizeBytes).buffer as ArrayBuffer, index: s.log.index, merge: s.log.merge, zero: s.log.zero } : null;
       ch.postMessage({ type: "log", to, log, live: s.live?.address ?? null } satisfies Message);
     };
     postVideo = (pane, video) => ch.postMessage({ type: "video", from: "hub", pane, video } satisfies Message);
     const unsubscribe = useStudio.subscribe((s, prev) => {
       if (applying) return;
       if (popouts.size && (s.log !== prev.log || s.live?.address !== prev.live?.address) && !(s.live && prev.live && s.live.address === prev.live.address)) sendLog();
-      const state = changed(s, prev);
+      // A pop-out follows a live robot on its own; once disconnected it goes by this window's cursor again.
+      const state = prev.live && !s.live ? pick(s) : changed(s, prev);
       if (state && popouts.size) ch.postMessage({ type: "state", from: "hub", state } satisfies Message);
       if (s.workspace !== prev.workspace && popouts.size) ch.postMessage({ type: "workspace", from: "hub", workspace: s.workspace } satisfies Message);
     });
@@ -219,16 +219,18 @@ export function usePopoutSync(target: PopoutTarget) {
           if (m.live) {
             if (liveAddress !== m.live) useStudio.getState().connectLive(m.live);
             liveAddress = m.live;
-          } else if (m.log) {
-            liveAddress = null;
+            return;
+          }
+          // The main window left the robot (or was never on one): so does this one.
+          useStudio.getState().disconnectLive();
+          liveAddress = null;
+          if (m.log) {
             const log = new LogData(m.log.name, m.log.buffer, m.log.index);
             if (m.log.merge) log.merge = m.log.merge;
+            if (m.log.zero !== undefined) log.zero = m.log.zero;
             logIndexes.set(log, m.log.index);
             useStudio.setState({ log, live: null, status: "ready", error: undefined });
-          } else {
-            liveAddress = null;
-            useStudio.setState({ log: null, live: null, status: "empty" });
-          }
+          } else useStudio.setState({ log: null, live: null, status: "empty" });
         });
       } else if (m.type === "state" && m.from === "hub") apply(() => useStudio.setState(m.state));
       else if (m.type === "workspace" && m.from !== target.id) {

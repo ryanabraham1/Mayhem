@@ -247,6 +247,7 @@ export function startFakeNT4({ port = 5810, host = "127.0.0.1", hz = 50, tunable
   const started = performance.now();
   const now = () => Math.round((performance.now() - started) * 1000) + 5_000_000; // robot clock, µs
   const clients = new Set();
+  let silent = false;
   const topics = TOPICS.map((t) => ({ ...t }));
   /** Latest value per topic id: [type id, value]. */
   const last = new Map();
@@ -293,6 +294,7 @@ export function startFakeNT4({ port = 5810, host = "127.0.0.1", hz = 50, tunable
     clients.add(client);
     let buffer = Buffer.alloc(0);
     socket.on("data", (chunk) => {
+      if (silent) return;
       buffer = Buffer.concat([buffer, chunk]);
       for (;;) {
         if (buffer.length < 2) return;
@@ -330,6 +332,8 @@ export function startFakeNT4({ port = 5810, host = "127.0.0.1", hz = 50, tunable
             if (v[0] === -1) socket.write(frame(2, Buffer.from(pack([-1, now(), 2, v[3]]))));
             else if (client.pubs.has(v[0])) {
               const i = client.pubs.get(v[0]);
+              // A value with timestamp 0 is a "weak" default: it never replaces a value the server already has.
+              if (!v[1] && last.has(i)) continue;
               last.set(i, [v[2], v[3]]);
               const bytes = Buffer.from(pack([i, v[1] || now(), v[2], v[3]]));
               for (const c of clients) if (c !== client && c.wanted.has(i)) c.socket.write(frame(2, bytes));
@@ -344,6 +348,7 @@ export function startFakeNT4({ port = 5810, host = "127.0.0.1", hz = 50, tunable
   });
   const id = (name) => topics.findIndex((t) => t.name === name);
   const timer = setInterval(() => {
+    if (silent) return;
     const t = now();
     const s = sample(t / 1e6 - 5);
     const values = [
@@ -400,6 +405,8 @@ export function startFakeNT4({ port = 5810, host = "127.0.0.1", hz = 50, tunable
         value: (name) => last.get(id(name))?.[1],
         /** How many clients receive values of a topic right now. */
         receivers: (name) => [...clients].filter((c) => c.wanted.has(id(name))).length,
+        /** Stops answering without closing any connection, as a robot that lost power does. */
+        silence: (on) => (silent = on),
         close: () => {
           clearInterval(timer);
           for (const c of clients) c.socket.destroy();

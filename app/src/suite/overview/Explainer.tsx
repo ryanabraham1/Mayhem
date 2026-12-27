@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { BookOpen, Cpu, FolderGit2, Gamepad2, History, Pencil, Radio } from "lucide-react";
 import { parseMachineSpecs } from "../core/review/machines.ts";
 import { readDevices } from "../core/review/hardware.ts";
@@ -26,15 +26,29 @@ export function Explainer() {
   const [error, setError] = useState<string>();
   const [picked, setPicked] = useState("");
   const [history, setHistory] = useState<{ sha: string; subject: string; body: string }[]>([]);
-  const [editing, setEditing] = useState<string>();
+  /** The description being written, with the part it is for (another may be picked meanwhile). */
+  const [editing, setEditing] = useState<{ part: string; text: string }>();
+  const [saveError, setSaveError] = useState<string>();
 
+  // Another repo (the open project switched): nothing of the last robot's left on screen.
+  const [shownRepo, setShownRepo] = useState(repo);
+  if (shownRepo !== repo) {
+    setShownRepo(repo);
+    setSnapshot(undefined);
+    setError(undefined);
+    setEditing(undefined);
+  }
+  const repoRef = useRef(repo);
+  repoRef.current = repo;
   const load = async () => {
     if (!desktop || !repo) return;
     try {
-      setSnapshot(await invoke<Snapshot>("review_snapshot", { repo, rev: WORKTREE }));
+      const next = await invoke<Snapshot>("review_snapshot", { repo, rev: WORKTREE });
+      if (repoRef.current !== repo) return;
+      setSnapshot(next);
       setError(undefined);
     } catch (e) {
-      setError(String(e));
+      if (repoRef.current === repo) setError(String(e));
     }
   };
   useEffect(() => {
@@ -54,9 +68,13 @@ export function Explainer() {
   const part = data?.parts.find((p) => p.name === partName) ?? data?.parts[0];
   useEffect(() => {
     if (!desktop || !repo || !part?.paths.length) return setHistory([]);
+    let current = true;
     invoke<{ sha: string; subject: string; body: string }[]>("review_history", { repo, paths: part.paths, limit: 6 })
-      .then(setHistory)
-      .catch(() => setHistory([]));
+      .catch(() => [])
+      .then((commits) => current && setHistory(commits));
+    return () => {
+      current = false;
+    };
   }, [repo, part?.name]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Live state of this part's machines, from the robot when connected.
@@ -72,8 +90,14 @@ export function Explainer() {
 
   const saveExplainer = async (next: ExplainerFile) => {
     if (!snapshot) return;
-    await invoke("review_write_file", { repo, path: EXPLAINER_FILE, expected: snapshot.files[EXPLAINER_FILE] ?? "", text: serializeExplainer(next) });
+    setSaveError(undefined);
+    try {
+      await invoke("review_write_file", { repo, path: EXPLAINER_FILE, expected: snapshot.files[EXPLAINER_FILE] ?? "", text: serializeExplainer(next) });
+    } catch (e) {
+      return setSaveError(String(e));
+    }
     await load();
+    setEditing(undefined);
   };
 
   if (!desktop) return null;
@@ -96,9 +120,10 @@ export function Explainer() {
           {part && (
             <div className="mx-part" aria-label={`${part.name} explained`}>
               <h3>{part.name}</h3>
-              {editing !== undefined ? (
+              {editing?.part === part.name ? (
                 <div className="mx-part-edit">
-                  <textarea rows={4} value={editing} onChange={(e) => setEditing(e.target.value)} aria-label={`What ${part.name} does`} placeholder="In plain words: what this part does in a match." />
+                  <textarea rows={4} value={editing.text} onChange={(e) => setEditing({ part: part.name, text: e.target.value })} aria-label={`What ${part.name} does`} placeholder="In plain words: what this part does in a match." />
+                  {saveError && <p className="mx-help is-bad">{saveError}</p>}
                   <div className="mx-now-actions">
                     <Button size="sm" onClick={() => setEditing(undefined)}>
                       Cancel
@@ -106,7 +131,7 @@ export function Explainer() {
                     <Button
                       size="sm"
                       variant="primary"
-                      onClick={() => void saveExplainer({ ...data.explainer, parts: { ...data.explainer.parts, [part.name]: editing.trim() } }).then(() => setEditing(undefined))}
+                      onClick={() => void saveExplainer({ ...data.explainer, parts: { ...data.explainer.parts, [part.name]: editing.text.trim() } })}
                     >
                       Save
                     </Button>
@@ -115,7 +140,10 @@ export function Explainer() {
               ) : (
                 <p className="mx-part-about">
                   {part.about ?? <span className="mx-muted">Nobody has described this part yet.</span>}{" "}
-                  <button type="button" className="mx-link" onClick={() => setEditing(part.about ?? "")}>
+                  <button type="button" className="mx-link" onClick={() => {
+                    setSaveError(undefined);
+                    setEditing({ part: part.name, text: part.about ?? "" });
+                  }}>
                     <Pencil size={12} /> {part.about ? "Edit" : "Describe it"}
                   </button>
                 </p>

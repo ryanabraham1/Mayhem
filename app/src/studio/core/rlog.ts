@@ -21,6 +21,7 @@ function swapped(src: Uint8Array, width: number) {
 }
 
 class Truncated extends Error {}
+class Damaged extends Error {}
 
 export function convertRLOG(bytes: Uint8Array): ArrayBuffer {
   const revision = bytes[0];
@@ -150,7 +151,7 @@ export function convertRLOG(bytes: Uint8Array): ArrayBuffer {
         return put(key, "string[]", time, out);
       }
       default:
-        throw new Error(`This RLOG file has an unknown value type (${tag}) at byte ${at - 1}.`);
+        throw new Damaged();
     }
   };
 
@@ -178,7 +179,14 @@ export function convertRLOG(bytes: Uint8Array): ArrayBuffer {
           const id = i16();
           const key = keys.get(id) ?? `/Unknown/${id}`;
           if (revision === 2) revision2Value(key, types.get(id) ?? "raw", us, take(u16()));
-          else revision1Value(key, us);
+          else
+            try {
+              revision1Value(key, us);
+            } catch (e) {
+              // A value type RLOG doesn't have: damaged data, so go on from the next believable timestamp.
+              if (e instanceof Damaged) continue cycles;
+              throw e;
+            }
         }
       }
       break;

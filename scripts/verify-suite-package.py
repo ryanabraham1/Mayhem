@@ -1,6 +1,7 @@
 """Exercise extracted release archives without imports from the source checkout."""
 import hashlib
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -31,6 +32,10 @@ def main():
                 source.extractall(destination)
             roots["tools" if "suite-tools" in name else "cpp"] = destination / archive.stem
         root = roots["tools"]
+        # Lazily imported modules (the app bridge) are only missed when their tool is used.
+        for script in (root / "scripts").glob("*.mjs"):
+            for path in re.findall(r"""(?:from |import |import\()"(\.[^"]+)\"""", script.read_text(encoding="utf-8")):
+                assert (script.parent / path).exists(), f"{script.name} imports {path}, which is not in the archive"
         cli = ["node", str(root / "scripts/mayhem.mjs")]
         project = root / "new robot.json"
         example = json.loads(run([*cli, "example"], root))

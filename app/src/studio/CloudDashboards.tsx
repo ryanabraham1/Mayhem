@@ -32,8 +32,10 @@ function link(local: string, value?: Link) {
   setLinks(next);
 }
 const savedAs = (d: Dashboard) => JSON.stringify(d);
-/** The local tab synced to a cloud row, if any. */
-export const localFor = (rowId: string) => Object.keys(cloud().links).find((k) => cloud().links[k].id === rowId);
+/** The local tab synced to a cloud row, if any (a closed tab keeps its link, for when it is reopened). */
+export const localFor = (rowId: string) => studio().workspace.dashboards.find((d) => cloud().links[d.id]?.id === rowId)?.id;
+/** The row as it is known now: a menu's copy can be older than the last save. */
+const latest = (row: CloudRow) => cloud().rows.find((r) => r.id === row.id) ?? row;
 export const rowFor = (localId: string) => {
   const l = cloud().links[localId];
   return l && cloud().rows.find((r) => r.id === l.id);
@@ -73,6 +75,7 @@ async function save(request: DashboardRequest, layout: Dashboard) {
     ? { action: "save", id: was.id, revision: was.revision, layout }
     : { action: "create", layout });
   link(layout.id, { id: result.id, revision: result.revision, saved: savedAs(layout) });
+  useCloud.setState({ rows: cloud().rows.map((r) => (r.id === result.id ? { ...r, revision: result.revision, name: layout.name } : r)) });
 }
 
 /** Start syncing a local dashboard. It is shared with the team at once, which is what the Cloud section is for;
@@ -97,7 +100,10 @@ export function stopSyncing(request: DashboardRequest, id: string) {
   if (row?.shared && !window.confirm("Your team can see this dashboard. Stop syncing it and remove it from the cloud? The tab stays on this device.")) return;
   link(id);
   return run(async () => {
-    await call(request, { action: "delete", id: was.id, revision: row?.revision ?? was.revision });
+    // A save that was on its way linked the tab again, at a newer revision.
+    const revision = Math.max(was.revision, row ? latest(row).revision : 0, cloud().links[id]?.revision ?? 0);
+    link(id);
+    await call(request, { action: "delete", id: was.id, revision });
     await list(request);
   });
 }
@@ -113,17 +119,18 @@ export const openRow = (request: DashboardRequest, rowId: string) => run(async (
   const dashboards = clean ? w.dashboards.map((d) => (d === existing ? layout : d)) : [...w.dashboards, layout];
   studio().setWorkspace({ ...w, dashboards, active: layout.id });
   if (remote.mine) {
-    const next = { ...cloud().links };
-    if (existing) delete next[existing.id];
+    // One tab per cloud dashboard: not the one just replaced, nor one closed earlier.
+    const next = Object.fromEntries(Object.entries(cloud().links).filter(([, l]) => l.id !== rowId));
     next[layout.id] = { id: rowId, revision: remote.revision, saved: savedAs(layout) };
     setLinks(next);
   }
 });
 
 export const shareRow = (request: DashboardRequest, row: CloudRow) => run(async () => {
-  const result = await call<CloudRow>(request, { action: "share", id: row.id, revision: row.revision, shared: !row.shared });
+  const { revision } = latest(row);
+  const result = await call<CloudRow>(request, { action: "share", id: row.id, revision, shared: !row.shared });
   const local = localFor(row.id);
-  if (local && cloud().links[local].revision === row.revision) link(local, { ...cloud().links[local], revision: result.revision });
+  if (local && cloud().links[local].revision === revision) link(local, { ...cloud().links[local], revision: result.revision });
   await list(request);
 });
 
@@ -175,11 +182,18 @@ export async function shareForLink(request: DashboardRequest, id: string): Promi
 export function deleteRow(request: DashboardRequest, row: CloudRow) {
   if (!window.confirm(`Delete “${row.name}” from the cloud?${row.shared ? " Your team will lose it too." : ""}`)) return;
   return run(async () => {
-    await call(request, { action: "delete", id: row.id, revision: row.revision });
+    await call(request, { action: "delete", id: row.id, revision: latest(row).revision });
     const local = localFor(row.id);
     if (local) link(local);
     await list(request);
   });
+}
+
+/** A link's dashboard is opened once: a reload then shows it as it was left, not another copy of it. */
+function openedLink() {
+  const url = new URL(location.href);
+  url.searchParams.delete("dashboard");
+  history.replaceState(history.state, "", url);
 }
 
 /** Keeps synced tabs and the cloud in step: lists on start, saves edits, pulls newer copies from other devices. */
@@ -200,13 +214,19 @@ export function CloudSync({ request }: { request: DashboardRequest }) {
         return;
       }
       const requested = new URLSearchParams(location.search).get("dashboard");
-      if (!requested || localFor(requested)) return;
+      if (!requested) return;
+      const here = localFor(requested);
+      if (here) {
+        studio().setWorkspace({ ...studio().workspace, active: here });
+        return openedLink();
+      }
       if (!rows.some((r) => r.id === requested)) throw new Error("This dashboard link is unavailable for this account.");
       const remote = await load(request, requested);
       const w = studio().workspace;
       const layout = { ...remote.layout, id: newId("dash") };
       studio().setWorkspace({ ...w, dashboards: [...w.dashboards, layout], active: layout.id });
       if (remote.mine) link(layout.id, { id: requested, revision: remote.revision, saved: savedAs(layout) });
+      openedLink();
     });
   }, [request]);
 

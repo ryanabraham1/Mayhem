@@ -10,9 +10,13 @@ export function CommitsPanel({ review }: { review: Review }) {
     after = review.snapshots?.after.rev;
   useEffect(() => {
     if (!desktop || !review.repo || !before || !after || before === after || review.imported) return setCommits([]);
+    let current = true;
     invoke<{ sha: string; subject: string; body: string }[]>("review_commits", { repo: review.repo, before, after })
-      .then(setCommits)
-      .catch(() => setCommits([]));
+      .catch(() => [])
+      .then((found) => current && setCommits(found));
+    return () => {
+      current = false;
+    };
   }, [review.repo, review.imported, before, after]);
   if (!commits.length) return null;
   return (

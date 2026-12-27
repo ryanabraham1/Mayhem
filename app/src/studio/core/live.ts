@@ -3,7 +3,7 @@
  * ordinary LogData over the bytes written so far, so every view works live, and `bytes()` is a valid .wpilog
  * file of the session. */
 import { LogData } from "./source.ts";
-import type { EntryInfo, LogIndex } from "./wpilog.ts";
+import { STRUCT_SCHEMA_RE, type EntryInfo, type LogIndex } from "./wpilog.ts";
 
 const ENCODER = new TextEncoder();
 const DECODER = new TextDecoder();
@@ -157,7 +157,8 @@ export class LiveLog {
     const t = timeUs / 1e6;
     if (t < this.start) this.start = t;
     if (t > this.latest) this.latest = t;
-    if (e.type === "structschema" && e.name.startsWith("/.schema/struct:")) this.schemas[e.name.slice("/.schema/struct:".length)] = DECODER.decode(payload);
+    const schema = e.type === "structschema" && STRUCT_SCHEMA_RE.exec(e.name);
+    if (schema) this.schemas[schema[1]] = DECODER.decode(payload);
   }
 
   /** The oldest timestamp written, seconds (0 before any value). */
@@ -332,7 +333,7 @@ export function encodeValue(type: string, value: unknown): Uint8Array | null {
     }
     case "int":
     case "int64": {
-      if (typeof value !== "number") return null;
+      if (typeof value !== "number" || !Number.isFinite(value)) return null;
       const out = new Uint8Array(8);
       new DataView(out.buffer).setBigInt64(0, BigInt(Math.trunc(value)), true);
       return out;
@@ -348,6 +349,7 @@ export function encodeValue(type: string, value: unknown): Uint8Array | null {
       return numbers(4, (v, at, x) => v.setFloat32(at, x, true));
     case "int[]":
     case "int64[]":
+      if (Array.isArray(value) && !value.every(Number.isFinite)) return null;
       return numbers(8, (v, at, x) => v.setBigInt64(at, BigInt(Math.trunc(x)), true));
     case "boolean[]":
       return Array.isArray(value) ? Uint8Array.from(value, (x) => (x ? 1 : 0)) : null;

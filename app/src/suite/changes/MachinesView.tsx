@@ -14,6 +14,11 @@ function ChangeList({ m }: { m: MachineDiff }) {
   const stateName = (id: string) => (id === "*" ? "Any state" : m.merged?.states.find((s) => s.id === id)?.name ?? id);
   return (
     <ul className="mx-change-list">
+      {m.rules?.map((r) => (
+        <li key={`r:${r}`} className="is-changed">
+          <Badge tone={TONE.changed}>changed</Badge> <span>{r[0].toUpperCase() + r.slice(1)}</span>
+        </li>
+      ))}
       {m.states.map((s) => (
         <li key={`s:${s.id}`} className={`is-${s.kind}`}>
           <Badge tone={TONE[s.kind]}>{s.kind}</Badge> State <strong>{s.name}</strong>
@@ -40,6 +45,7 @@ function ChangeList({ m }: { m: MachineDiff }) {
           <Badge tone={TONE[i.kind]}>{i.kind}</Badge>
           {i.category === "operator" && <Badge tone="bad">driver control</Badge>} Input <strong>{i.after ?? i.before}</strong>
           {i.kind === "changed" && i.before !== i.after && <span className="mx-before-after"> (was “{i.before}”)</span>}
+          {i.use && <span className="mx-before-after"> {i.use}</span>}
         </li>
       ))}
     </ul>
@@ -101,9 +107,11 @@ export function MachinesView({
   openScenario: (id: string) => void;
 }) {
   const machines = report.machines;
-  const [picked, setPicked] = useState(() => (machines.find((m) => m.kind !== "same") ?? machines[0])?.id);
+  const [chosen, setChosen] = useState<string>();
   const [state, setState] = useState("");
-  const m = machines.find((x) => x.id === picked);
+  // The chosen machine, unless the versions compared now don't have it.
+  const m = machines.find((x) => x.id === chosen) ?? machines.find((x) => x.kind !== "same") ?? machines[0];
+  const picked = m?.id;
   const merged = m?.merged;
   const graph = useMemo(() => merged && machineGraph(merged), [merged]);
   const signalLabel = useCallback((key: string) => merged?.inputs.find((i) => i.key === key)?.name ?? key, [merged]);
@@ -117,7 +125,7 @@ export function MachinesView({
     <div className="mx-machines-diff">
       <nav className="mx-rail" aria-label="Machines">
         {machines.map((x) => (
-          <button key={x.id} type="button" className={x.id === picked ? "is-active" : ""} onClick={() => setPicked(x.id)}>
+          <button key={x.id} type="button" className={x.id === picked ? "is-active" : ""} onClick={() => setChosen(x.id)}>
             <span>{x.name}</span>
             {x.kind !== "same" ? (
               <Badge tone={x.controls ? "bad" : TONE[x.kind]}>{x.controls ? "controls" : x.kind}</Badge>

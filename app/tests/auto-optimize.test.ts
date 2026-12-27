@@ -75,6 +75,50 @@ describe("auto optimizer", () => {
     expect(optimizeAuto(res.project, { routine: "sloppy" }).ops).toEqual([]);
   });
 
+  it("gives new route points ids of their own when an earlier run's points are still there", () => {
+    const first = optimizeAuto(sloppy(), { routine: "sloppy" }).project;
+    const added = first.routines.find((r) => r.id === "sloppy")!.nodes.filter((n) => n.id.startsWith("opt-"));
+    expect(added.length).toBeGreaterThan(0);
+    // The route is dragged back through the hub; the point the earlier run added is part of it.
+    const dragged = structuredClone(first);
+    const point = dragged.routines.find((r) => r.id === "sloppy")!.nodes.find((n) => n.id === added[0].id)!;
+    point.goal!.x = 4.6;
+    point.goal!.y = 4.0;
+    const res = optimizeAuto(dragged, { routine: "sloppy", phases: ["route"] });
+    expect(res.after.clearance.cost).toBeLessThan(res.before.clearance.cost / 10);
+    const replay = editAuto(dragged, res.ops, "sloppy").project;
+    expect(scoreRoutine(replay, replay.routines.find((r) => r.id === "sloppy")!).time).toBe(res.after.time);
+    // Locked, the old point stays; a detour around it still needs a free id.
+    const kept = optimizeAuto(dragged, { routine: "sloppy", phases: ["route"], lock: [point.id] });
+    const ids = kept.project.routines.find((r) => r.id === "sloppy")!.nodes.map((n) => n.id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it("replays its ops when a point it added, then dropped, had another added next to it", () => {
+    const p = parseProject(JSON.stringify(editAuto(base(), [{ create: { id: "r", start: { x: 1.5, y: 2, heading: 0 }, steps: [
+      { id: "w1", x: 2.13, y: 2.74, heading: -0.84, goal: { handoffRadius: 0.23 }, constraints: { maxVelocity: 2.7 } },
+      { id: "w2", x: 2.97, y: 2.27, heading: 0.07 }, { id: "w3", x: 3.96, y: 3.09, heading: -0.12 }, { id: "w4", x: 4.58, y: 3.33, heading: -0.74 },
+      { id: "w5", x: 6.04, y: 3.6, heading: 0.01, goal: { handoffRadius: 0.57 }, constraints: { maxVelocity: 1.7 } },
+      { id: "w6", x: 7.18, y: 4.87, heading: 0.54 }, { id: "end", x: 7.6, y: 4.6, heading: 0 },
+    ] } }]).project));
+    const res = optimizeAuto(p, { routine: "r" }); // threw "Routine r has no step opt-1"
+    expect(res.timeSaved).toBeGreaterThan(0);
+    const replay = editAuto(p, res.ops, "r").project;
+    expect(scoreRoutine(replay, replay.routines.find((r) => r.id === "r")!).time).toBe(res.after.time);
+  });
+
+  it("optimizes steps whose ids contain dots (a detached step group)", () => {
+    const p = parseProject(JSON.stringify(editAuto(base(), [{ create: { id: "r", start: { x: 1.5, y: 2, heading: 0 }, steps: [
+      { id: "c1.w1", x: 2.45, y: 1.72, heading: -0.26, constraints: { maxVelocity: 2.6 } }, { id: "c1.w2", x: 2.88, y: 3.09, heading: 0.59 },
+      { id: "c1.w3", x: 3.36, y: 2.48, heading: 0.19, constraints: { maxVelocity: 2.3 } }, { id: "c1.w4", x: 4.66, y: 2.93, heading: 0.97 },
+      { id: "c1.w5", x: 4.74, y: 3.93, heading: 0.73, goal: { handoffRadius: 0.23 } }, { id: "c1.w6", x: 6.41, y: 3.24, heading: -0.33 },
+      { id: "c1.w7", x: 7.01, y: 4.15, heading: -0.63 }, { id: "end", x: 7.6, y: 4.6, heading: 0 },
+    ] } }]).project));
+    const res = optimizeAuto(p, { routine: "r" }); // threw: a kept op set the handoff of a removed step
+    const replay = editAuto(p, res.ops, "r").project;
+    expect(scoreRoutine(replay, replay.routines.find((r) => r.id === "r")!).time).toBe(res.after.time);
+  });
+
   it("never moves locked steps, event-marker segments or stops", () => {
     const p = sloppy();
     const r = p.routines.find((r) => r.id === "sloppy")!;

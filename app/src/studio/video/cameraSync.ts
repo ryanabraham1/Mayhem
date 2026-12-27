@@ -14,7 +14,7 @@ import type { LogData } from "../core/source.ts";
 import { SYSTEM_TIME_KEYS } from "./tba.ts";
 import type { CameraFile, CameraRecording } from "./cameraHost.ts";
 
-/** What lining cameras up needs from a log. Times are log seconds (the robot clock). */
+/** What lining cameras up needs from a log. Times are seconds of the robot clock. */
 export interface LogClock {
   start: number;
   end: number;
@@ -45,7 +45,17 @@ const median = (xs: number[]) => {
   return s.length % 2 ? s[s.length >> 1] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2;
 };
 
+/** Seconds a log opened with others was moved from its own clock to line them up: the one Orion's values are in, else
+ * the first. */
+function movedBy(log: LogData): number {
+  if (!log.merge) return 0;
+  const orion = log.entries.find((e) => ORION_TOPIC.test(e.key));
+  const from = orion && log.merge.sources.find((s) => s.prefix && orion.key.startsWith(`${s.prefix}/`));
+  return log.merge.shift + (from?.offset ?? 0);
+}
+
 export function logClock(log: LogData): LogClock {
+  const moved = movedBy(log);
   const files: LogClock["files"] = [];
   const frameIndex: LogClock["frameIndex"] = new Map();
   const seenFiles = new Set<string>();
@@ -59,10 +69,10 @@ export function logClock(log: LogData): LogClock {
       const s = log.texts(e.key);
       if (!s) continue;
       seenFiles.add(camera);
-      for (let i = 0; i < s.v.length; i++) files.push({ camera, t: s.t[i], file: s.v[i] });
+      for (let i = 0; i < s.v.length; i++) files.push({ camera, t: s.t[i] - moved, file: s.v[i] });
     } else if (!frameIndex.has(camera)) {
       const s = log.numbers(e.key);
-      if (s) frameIndex.set(camera, s);
+      if (s) frameIndex.set(camera, moved ? { t: Array.from(s.t, (t) => t - moved), v: s.v } : s);
     }
   }
   files.sort((a, b) => a.t - b.t);
@@ -73,11 +83,11 @@ export function logClock(log: LogData): LogClock {
     const offsets: number[] = [];
     for (let i = 0; i < clock.v.length && offsets.length < 64; i++) {
       const ms = epochMs(clock.v[i]);
-      if (ms !== null) offsets.push(ms - clock.t[i] * 1000);
+      if (ms !== null) offsets.push(ms - (clock.t[i] - moved) * 1000);
     }
     wallMs = median(offsets);
   }
-  return { start: log.start, end: log.end, wallMs, files, frameIndex };
+  return { start: log.start - moved, end: log.end - moved, wallMs, files, frameIndex };
 }
 
 export interface CameraPairing {

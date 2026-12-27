@@ -1,5 +1,6 @@
 #pragma once
 #include "mayhem/signals.hpp"
+#include <functional>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -53,9 +54,54 @@ template <class O> void Describe(O& observer, std::string_view manifest) {
   if constexpr (HasDescribe<O>::value) { if (!manifest.empty()) observer.Describe(manifest); }
   else { (void)observer; (void)manifest; }
 }
-template <class O> void RegisterGuard(O& observer, std::string transition) {
-  if constexpr (HasRegisterGuard<O>::value) observer.RegisterGuard(std::move(transition), std::string{kGuardInput});
-  else { (void)observer; (void)transition; }
+template <class O> void RegisterGuard(O& observer, std::string transition, std::string input = std::string{kGuardInput}) {
+  if constexpr (HasRegisterGuard<O>::value) observer.RegisterGuard(std::move(transition), std::move(input));
+  else { (void)observer; (void)transition; (void)input; }
 }
 }  // namespace detail
+// Forwards everything to two observers (a log and NetworkTables), the manifest and guards of
+// Attach included. Pass the sinks by their own types: Describe and RegisterGuard are not virtual.
+class CombinedObserver final : public StateObserver {
+ public:
+  template <class First, class Second>
+  CombinedObserver(First& first, Second& second)
+      : first_(first), second_(second),
+        describe_([&first, &second](std::string_view manifest) {
+          detail::Describe(first, manifest);
+          detail::Describe(second, manifest);
+        }),
+        registerGuard_([&first, &second](const std::string& transition, const std::string& input) {
+          detail::RegisterGuard(first, transition, input);
+          detail::RegisterGuard(second, transition, input);
+        }) {}
+  void Describe(std::string_view manifest) { describe_(manifest); }
+  void RegisterGuard(std::string transition, std::string input) { registerGuard_(transition, input); }
+  void Enter(std::string_view machine, std::string_view state, double timestamp) override {
+    first_.Enter(machine, state, timestamp); second_.Enter(machine, state, timestamp);
+  }
+  void Guard(std::string_view machine, std::string_view transition, std::string_view input, bool result,
+             double timestamp) override {
+    first_.Guard(machine, transition, input, result, timestamp); second_.Guard(machine, transition, input, result, timestamp);
+  }
+  void Transition(std::string_view machine, std::string_view transition, std::string_view from, std::string_view to,
+                  double timestamp) override {
+    first_.Transition(machine, transition, from, to, timestamp); second_.Transition(machine, transition, from, to, timestamp);
+  }
+  void GoalProgress(std::string_view goal, double translationError, double rotationError, bool reached,
+                    double timestamp) override {
+    first_.GoalProgress(goal, translationError, rotationError, reached, timestamp);
+    second_.GoalProgress(goal, translationError, rotationError, reached, timestamp);
+  }
+  void RegisterInput(std::string_view machine, const MachineInput& input) override {
+    first_.RegisterInput(machine, input); second_.RegisterInput(machine, input);
+  }
+  void Input(std::string_view machine, std::string_view key, const SignalValue& value, double timestamp) override {
+    first_.Input(machine, key, value, timestamp); second_.Input(machine, key, value, timestamp);
+  }
+
+ private:
+  StateObserver& first_; StateObserver& second_;
+  std::function<void(std::string_view)> describe_;
+  std::function<void(const std::string&, const std::string&)> registerGuard_;
+};
 }  // namespace mayhem

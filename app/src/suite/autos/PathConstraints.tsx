@@ -164,10 +164,25 @@ export function PathConstraints({
   const workerRef = useRef<Worker | null>(null);
   const latest = useRef(s);
   latest.current = s;
-  useEffect(() => () => workerRef.current?.terminate(), []);
+  // Also when the page is only paused: its state is kept, so nothing may still look busy.
+  useEffect(
+    () => () => {
+      workerRef.current?.terminate();
+      setBusy(false);
+    },
+    [],
+  );
   const [from, setFrom] = useState(0);
   const poses = s.routine.nodes.filter((n) => n.kind === "pose");
   const [through, setThrough] = useState(Math.max(0, poses.length - 1));
+  // The range as its boxes show it, also after steps were deleted.
+  const last = poses.length - 1;
+  const inRange = () =>
+    new Set(
+      poses
+        .slice(Math.min(from, last), Math.min(through, last) + 1)
+        .map((n) => n.id),
+    );
   const [draft, setDraft] = useState<Partial<Constraints>>({});
   const robot = resolveConstraints(s.project.robot.constraints);
   const path = resolveConstraints(
@@ -256,7 +271,7 @@ export function PathConstraints({
         return;
       }
       const result = event.data.result;
-      state.commit((project) => {
+      const applied = state.commit((project) => {
         const routine = project.routines.find((r) => r.id === id)!;
         routine.constraintGeneration = {
           signature: result.signature,
@@ -271,6 +286,7 @@ export function PathConstraints({
             }
           }
       });
+      if (!applied) return; // it said why
       state.notify(
         result.status === "valid"
           ? "Generated speed limits and handoff radii."
@@ -574,14 +590,13 @@ export function PathConstraints({
             variant="primary"
             disabled={!Object.keys(draft).length}
             onClick={() => {
-              const ids = new Set(
-                poses.slice(from, through + 1).map((n) => n.id),
-              );
-              s.editRoutine((r) => {
+              const ids = inRange();
+              const applied = s.editRoutine((r) => {
                 for (const n of r.nodes)
                   if (ids.has(n.id))
                     n.constraints = { ...n.constraints, ...draft };
               });
+              if (!applied) return; // it said why
               s.notify(
                 `Updated limits for ${ids.size} ${ids.size === 1 ? "segment" : "segments"}.`,
               );
@@ -593,9 +608,7 @@ export function PathConstraints({
             size="sm"
             variant="ghost"
             onClick={() => {
-              const ids = new Set(
-                poses.slice(from, through + 1).map((n) => n.id),
-              );
+              const ids = inRange();
               s.editRoutine((r) => {
                 for (const n of r.nodes)
                   if (ids.has(n.id))

@@ -3,7 +3,8 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { addPane, duplicateDashboard, editDashboard, emptyDashboard, paneOrder, type Dashboard, type Workspace } from "../src/studio/core/layout.ts";
 import { LOCKED_NOTICE, useStudio } from "../src/studio/store.ts";
-import { refusalsThrow } from "../src/studio/commands.ts";
+import { refusalsThrow, studioCommands, type StudioHost } from "../src/studio/commands.ts";
+import { addLibraryLog } from "../src/studio/LogTools.tsx";
 import { robotSizeFor } from "../src/studio/views/robotSize.ts";
 import { moduleStates } from "../src/studio/core/geometry.ts";
 import { consoleLines } from "../src/studio/views/ConsoleView.tsx";
@@ -77,6 +78,28 @@ describe("locked dashboards", () => {
     expect(() => remove.run({})).toThrow(/locked.*studio\.dashboard action unlock/);
     const hide = refusalsThrow({ name: "hide", description: "", run: () => useStudio.getState().updatePane(graph, (p) => ({ ...p, signals: p.signals.map((s) => ({ ...s, hidden: true })) })) });
     expect(() => hide.run({})).not.toThrow();
+  });
+});
+
+describe("agent commands", () => {
+  it("say when a pane isn't there", () => {
+    const { w, graph } = lockedWorkspace();
+    useStudio.setState({ workspace: { ...w, dashboards: [{ ...w.dashboards[0], locked: false }] } });
+    const run = (name: string, args: object) => studioCommands({} as StudioHost).find((c) => c.name === name)!.run(args as Record<string, unknown>);
+    expect(() => run("studio.remove_pane", { pane: "nope" })).toThrow("No pane nope");
+    expect(() => run("studio.configure_pane", { pane: "nope", title: "x" })).toThrow("No pane nope");
+    run("studio.remove_pane", { pane: graph });
+    expect(useStudio.getState().workspace.dashboards[0].panes[graph]).toBeUndefined();
+  });
+});
+
+describe("adding a library log", () => {
+  it("shows why a log that can't be read wasn't added", async () => {
+    useStudio.setState({ error: undefined });
+    const host = { readLibraryLog: () => Promise.reject(new Error("The file is gone.")) } as unknown as StudioHost;
+    await expect(addLibraryLog(host, "x")).rejects.toThrow("The file is gone.");
+    expect(useStudio.getState().error).toBe("The file is gone.");
+    useStudio.setState({ error: undefined });
   });
 });
 

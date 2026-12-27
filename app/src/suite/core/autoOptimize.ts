@@ -336,7 +336,8 @@ export function optimizeAuto(project: SuiteProject, options: OptimizeOptions = {
   };
   const origin = new Map(first.nodes.filter((n) => n.goal).map((n) => [n.id, { x: n.goal!.x, y: n.goal!.y }]));
   const nodes = () => routineOf(cur.project).nodes;
-  let inserted = 0;
+  // Route points of an earlier, applied run are ordinary steps now: new ones are numbered past them.
+  let inserted = Math.max(0, ...first.nodes.map((n) => Number(/^opt-(\d+)$/.exec(n.id)?.[1] ?? 0)));
 
   // 1. The fixes motion findings size from the run (overshoot, creeping in), one finding at a time.
   const findings = () => {
@@ -628,7 +629,7 @@ export function optimizeAuto(project: SuiteProject, options: OptimizeOptions = {
       suggestions.push({ ops, why: `${n.name} is capped at ${cap} m/s (robot ${limit} m/s). If nothing needs it slow, remove the cap.`, timeChange: r3(tried.score.time - cur.score.time) });
   }
 
-  const ops = compactOps(changes.flatMap((c) => c.ops));
+  const ops = compactOps(changes.flatMap((c) => c.ops), first.nodes.map((n) => n.id));
   // The ops alone must reproduce the result.
   const replay = ops.length ? editAuto(project, ops, routineId).project : project;
   const after = scoreRoutine(replay, routineOf(replay), scoreOpts);
@@ -646,20 +647,25 @@ export function optimizeAuto(project: SuiteProject, options: OptimizeOptions = {
  * The ops in order, with every move and handoff of a step folded into its last value (at the
  * end, after the steps exist) and an inserted-then-removed point dropped.
  */
-function compactOps(all: AutoEditOp[]): AutoEditOp[] {
+function compactOps(all: AutoEditOp[], steps: string[]): AutoEditOp[] {
   const removed = new Set(all.flatMap((o) => ("remove" in o ? [o.remove] : [])));
   const insertedIds = new Set(all.flatMap((o) => ("insert" in o ? [o.insert.id] : [])));
   const gone = (id: string) => removed.has(id);
+  // Added and dropped again: left out, unless another added step was placed next to it.
+  const anchors = new Set(all.flatMap((o) => ("insert" in o ? [o.before ?? o.after] : [])));
+  const fleeting = (id: string) => gone(id) && insertedIds.has(id) && !anchors.has(id);
+  // Step ids may contain dots: the longest one that starts the path is the step meant.
+  const stepOf = (path: string) => [...steps, ...insertedIds].filter((id) => path.startsWith(`${id}.`)).sort((a, b) => b.length - a.length)[0];
   const structural: AutoEditOp[] = [];
   const moves = new Map<string, { x: number; y: number }>();
   const sets = new Map<string, unknown>();
   for (const o of all) {
-    if ("insert" in o) { if (!gone(o.insert.id)) structural.push(o); continue; }
-    if ("remove" in o) { if (!insertedIds.has(o.remove)) structural.push(o); continue; }
+    if ("insert" in o) { if (!fleeting(o.insert.id)) structural.push(o); continue; }
+    if ("remove" in o) { if (!fleeting(o.remove)) structural.push(o); continue; }
     if ("move" in o) { moves.set(o.move, { x: o.x!, y: o.y! }); continue; }
     if ("set" in o) {
-      const step = o.set.split(".")[0];
-      if (/\.(goal|constraints)\.handoffRadius$/.test(o.set)) { if (!gone(step)) { sets.delete(o.set); sets.set(o.set, o.value); } continue; }
+      if (gone(stepOf(o.set))) continue;
+      if (/\.(goal|constraints)\.handoffRadius$/.test(o.set)) { sets.delete(o.set); sets.set(o.set, o.value); continue; }
       structural.push(o);
     }
   }

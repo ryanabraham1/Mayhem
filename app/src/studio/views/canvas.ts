@@ -138,7 +138,8 @@ export function formatTick(v: number, span: number) {
 export function formatTime(t: number, digits = 2) {
   if (!Number.isFinite(t)) return "–";
   const sign = t < 0 ? "-" : "";
-  t = Math.abs(t);
+  // Rounded first, so 59.999 s reads 1:00.00 and not 60.00s.
+  t = Number(Math.abs(t).toFixed(digits));
   const m = Math.floor(t / 60);
   const s = t - m * 60;
   return m ? `${sign}${m}:${s.toFixed(digits).padStart(digits ? digits + 3 : 2, "0")}` : `${sign}${s.toFixed(digits)}s`;

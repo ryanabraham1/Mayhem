@@ -283,6 +283,28 @@ std::vector<double> Trace() {
   return out;
 }
 
+// The perimeter only stops what reaches it: a ball thrown over a wall lands outside and stays there.
+void OverTheWall() {
+  Obstacles obstacles;
+  obstacles.SetPerimeter(0, 0, 5, 5);
+  GamePieces pieces;
+  const int out = pieces.Launch({4.5, 2.5, 1.2}, {4, 0, 1});
+  const int in = pieces.Launch({4.5, 1.0, 0.3}, {4, 0, 0});
+  for (int k = 0; k < 2000; ++k) pieces.Step(kDt, nullptr, &obstacles);
+  SIM_CHECK(pieces.Get(out).position[0] > 6, "over the wall and out: x = %.3f", pieces.Get(out).position[0]);
+  SIM_CHECK(pieces.Get(in).position[0] < 5, "below its top it bounces back: x = %.3f", pieces.Get(in).position[0]);
+}
+
+// A cleared field keeps nothing of the old one: a gate that was open is not a hole in the new one.
+void RebuiltObstacles() {
+  Obstacles obstacles;
+  obstacles.SetEnabled(obstacles.AddBox("gate", 0, 0, 0, 1, 1), false);
+  obstacles.Clear();
+  const int box = obstacles.AddBox("box", 0, 0, 0, 1, 1);
+  SIM_CHECK(obstacles.Enabled(static_cast<std::size_t>(box)), "a new prism is enabled");
+  SIM_CHECK(obstacles.SphereVsPrism(0.5, 0, 0.1, 0.075, static_cast<std::size_t>(box)).depth > 0, "and solid");
+}
+
 void Determinism() {
   const auto a = Trace(), b = Trace();
   SIM_CHECK(a.size() == b.size() && std::memcmp(a.data(), b.data(), a.size() * sizeof(double)) == 0,
@@ -302,6 +324,8 @@ int main() {
   IntakeAndGoal();
   SpawnOverBalls();
   Sleep();
+  OverTheWall();
+  RebuiltObstacles();
   Determinism();
   return SimResult("sim_pieces");
 }

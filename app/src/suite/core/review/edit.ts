@@ -3,7 +3,7 @@
  * file, its comments and formatting are untouched). Values computed from other values are not
  * editable here; the person edits the input instead.
  */
-import { splitTop } from "./cpp.ts";
+import { nextDeclarator, skip, splitTop } from "./cpp.ts";
 import type { Setting } from "./settings.ts";
 
 export interface EditInfo {
@@ -55,7 +55,7 @@ export function editInfo(setting: Setting, index?: number): EditInfo | { reason:
     const refs = setting.refs.map((r) => r.split("::").pop()).join(", ");
     return { reason: refs ? `Computed from ${refs}. Edit that instead.` : "Not a plain value (it's computed in code)." };
   }
-  const integer = setting.category === "can-id";
+  const integer = setting.category === "can-id" || setting.integer;
   return {
     kind: integer ? "integer" : "number",
     literal,
@@ -86,24 +86,6 @@ function newLiteral(info: EditInfo, value: string) {
   return `${String(Number(value.trim()))}${suffix}`;
 }
 
-/** Index just past the comment or string starting at `k`, or `k` when there is none. */
-function skip(text: string, k: number): number {
-  if (text.startsWith("//", k)) {
-    const end = text.indexOf("\n", k);
-    return end < 0 ? text.length : end;
-  }
-  if (text.startsWith("/*", k)) {
-    const end = text.indexOf("*/", k + 2);
-    return end < 0 ? text.length : end + 2;
-  }
-  if (text[k] === '"' || text[k] === "'") {
-    let j = k + 1;
-    while (j < text.length && text[j] !== text[k]) j += text[j] === "\\" ? 2 : 1;
-    return j + 1;
-  }
-  return k;
-}
-
 /** The balanced span after an opening bracket at `open` (exclusive of both brackets). */
 function balanced(text: string, open: number): [number, number] {
   const pairs: Record<string, string> = { "(": ")", "{": "}", "[": "]" };
@@ -128,8 +110,7 @@ const lineStart = (text: string, line: number) => {
 };
 
 /** The declaration or function starting on `line`: [start, end) up to its `;` or closing `}`. */
-function statementSpan(text: string, line: number): [number, number] {
-  const start = lineStart(text, line);
+function statementSpan(text: string, line: number, start = lineStart(text, line)): [number, number] {
   let depth = 0;
   for (let k = start; k < text.length; k++) {
     const j = skip(text, k);
@@ -189,44 +170,69 @@ function elementSpans(text: string, from: number, to: number): [number, number][
   return spans;
 }
 
+/** `text` with comments and string contents blanked out, every other character where it was. */
+function codeOnly(text: string): string {
+  let out = "";
+  for (let k = 0; k < text.length; ) {
+    const j = Math.min(skip(text, k), text.length);
+    if (j === k) out += text[k++];
+    else {
+      out += text.slice(k, j).replace(/[^\n]/g, " ");
+      k = j;
+    }
+  }
+  return out;
+}
+
+/**
+ * The argument of the `.With…` call that sets `path` (`CurrentLimits.StatorCurrentLimit`) in
+ * [from, to). Walks the calls as `chainSettings` does, so it finds the write the reader showed.
+ */
+function callArgument(code: string, from: number, to: number, path: string, prefix = ""): [number, number] | undefined {
+  let found: [number, number] | undefined;
+  const call = /\.With(\w+)\s*\(/g;
+  call.lastIndex = from;
+  for (let m; (m = call.exec(code)) && m.index < to; ) {
+    const [a, b] = balanced(code, call.lastIndex - 1);
+    const key = prefix + m[1];
+    if (code.slice(a, b).includes(".With")) found = callArgument(code, a, b, path, `${key}.`) ?? found;
+    else if (key === path) found = [a, b];
+    call.lastIndex = b + 1;
+  }
+  return found;
+}
+
 /** Where the setting's literal is in `text`: [start, end). */
 export function locate(text: string, setting: Setting, index?: number): [number, number] {
   const { origin } = setting;
-  const [start, end] = statementSpan(text, origin.line);
+  const code = codeOnly(text);
+  const trimmed = (from: number, to: number): [number, number] => {
+    const body = code.slice(from, to);
+    return [from + body.length - body.trimStart().length, from + body.trimEnd().length];
+  };
+  let [start, end] = statementSpan(text, origin.line);
   if (origin.path) {
-    let range: [number, number] = [start, end];
-    const segments = origin.path.split(".");
-    for (const [i, segment] of segments.entries()) {
-      const pattern = new RegExp(`\\.With${segment}\\s*\\(`, "g");
-      pattern.lastIndex = range[0];
-      let hit: RegExpExecArray | null,
-        last: RegExpExecArray | undefined;
-      const body = text.slice(0, range[1]);
-      while ((hit = pattern.exec(body))) {
-        last = hit;
-        if (i < segments.length - 1) break; // groups: the first; values: the last write wins
-      }
-      if (!last) {
-        if (i < segments.length - 1) continue; // written without its group (`c.WithKP(…)`)
-        throw new Error(`Could not find .With${segment}(…) in ${origin.file}:${origin.line}.`);
-      }
-      range = balanced(text, last.index + last[0].length - 1);
-    }
-    const raw = text.slice(range[0], range[1]);
-    const lead = raw.length - raw.trimStart().length;
-    return [range[0] + lead, range[0] + raw.trimEnd().length];
+    const range = callArgument(code, start, end, origin.path);
+    if (!range) throw new Error(`Could not find .With${origin.path.split(".").pop()}(…) in ${origin.file}:${origin.line}.`);
+    return trimmed(...range);
   }
   const declaration = new RegExp(`\\b${origin.name}\\s*(=|\\{)`, "g");
-  declaration.lastIndex = start;
-  const found = declaration.exec(text.slice(0, end));
+  let found: RegExpExecArray | null;
+  for (;;) {
+    declaration.lastIndex = start;
+    found = declaration.exec(code.slice(0, end));
+    // Several declarations may share the line.
+    if (found || end >= text.length || text.slice(lineStart(text, origin.line), end).includes("\n")) break;
+    [start, end] = statementSpan(text, origin.line, end);
+  }
   if (!found) throw new Error(`Could not find ${origin.name} in ${origin.file}:${origin.line}.`);
   let from = found.index + found[0].length;
   let to = end - 1; // the `;`
   if (found[1] === "{") {
     [from, to] = balanced(text, found.index + found[0].length - 1);
   } else {
-    while (/\s/.test(text[from])) from++;
-    while (to > from && /\s/.test(text[to - 1])) to--;
+    const comma = nextDeclarator(code, from, to);
+    [from, to] = trimmed(from, comma < 0 ? to : comma);
   }
   if (setting.list) {
     if (text[from] === "{") [from, to] = balanced(text, from);
@@ -235,9 +241,7 @@ export function locate(text: string, setting: Setting, index?: number): [number,
     return spans[index];
   }
   if (text[from] === "{" && text[to - 1] === "}") [from, to] = balanced(text, from);
-  const raw = text.slice(from, to);
-  const lead = raw.length - raw.trimStart().length;
-  return [from + lead, from + raw.trimEnd().length];
+  return trimmed(from, to);
 }
 
 /** The file with the setting changed to `value`; throws when the source does not match. */

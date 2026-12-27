@@ -89,11 +89,23 @@ export function useReview() {
     setImported(undefined);
     setError(undefined);
   }
+  // The page stays mounted while another is open, so versions asked for there are taken each time it shows.
+  useEffect(() => {
+    const asked = takeCompareRequest();
+    if (!asked) return;
+    setBefore(asked.before);
+    setAfter(asked.after);
+    setImported(undefined);
+  }, []);
   const repoRef = useRef(repo);
   repoRef.current = repo;
+  /** The latest load; one that answers after it (other versions, picked before) is dropped. */
+  const latest = useRef(0);
 
   const load = useCallback(async () => {
     if (!desktop || !repo) return;
+    const run = ++latest.current;
+    const stale = () => run !== latest.current || repoRef.current !== repo;
     setLoading(true);
     setError(undefined);
     try {
@@ -102,17 +114,21 @@ export function useReview() {
         invoke<Snapshot>("review_snapshot", { repo, rev: before }),
         invoke<Snapshot>("review_snapshot", { repo, rev: after }),
       ]);
-      if (repoRef.current !== repo) return;
+      if (stale()) return;
       setInfo(repoInfo);
       setSnapshots({ before: b, after: a });
     } catch (e) {
-      if (repoRef.current !== repo) return;
+      if (stale()) return;
       setError(String(e));
       setSnapshots(undefined);
     } finally {
-      setLoading(false);
+      if (run === latest.current) setLoading(false);
     }
   }, [repo, before, after]);
+  // For callers that waited (an edit, a pull): the versions picked by then, not when they started.
+  const loadRef = useRef(load);
+  loadRef.current = load;
+  const reload = useCallback(() => loadRef.current(), []);
 
   useEffect(() => {
     void load();
@@ -140,7 +156,7 @@ export function useReview() {
     const expected = snapshots.after.files[file];
     const text = applyEdit(expected, setting, value, index);
     await invoke("review_write_file", { repo, path: file, expected, text });
-    await load();
+    await reload();
   };
 
   /** Builds both versions with the probe and runs every scenario (desktop only). */
@@ -163,7 +179,7 @@ export function useReview() {
     settingsAfter,
     loading,
     error,
-    reload: load,
+    reload,
     imported,
     setImported,
     editable,

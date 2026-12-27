@@ -256,3 +256,27 @@ test("theme picker: preview cards, preset and custom colors tint the app and per
   // Leaving Custom drops its derived text colors, so the preset's own ones show again.
   await expect.poll(() => css("--mx-ink")).toBe("#191d26");
 });
+
+test("types a negative decimal into a branch's condition, key by key", async ({ page }) => {
+  await page.getByRole("button", { name: "Robot", exact: true }).click();
+  await page.getByRole("button", { name: "Specs & limits", exact: true }).click();
+  await page.getByLabel("New signal key").fill("arm.angle");
+  await page.getByLabel("New signal type").selectOption("number");
+  await page.getByRole("button", { name: "Add input", exact: true }).click();
+  await page.getByRole("button", { name: "Autonomous", exact: true }).click();
+  await page.getByRole("button", { name: "2 Confirm possession", exact: true }).click();
+  await page.getByLabel("Inspector", { exact: true }).getByText("pieceDetected").click();
+  await page.getByLabel("Condition signal").selectOption("arm.angle");
+  const value = page.getByLabel("Comparison value");
+  await value.click();
+  await value.press("ControlOrMeta+a");
+  await value.pressSequentially("-2.5");
+  await expect(value).toHaveValue("-2.5");
+  const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem("mayhem.suite.project.v1")!).routines[0].transitions[1].condition.value);
+  expect(await saved()).toBe(-2.5);
+  // An emptied box keeps the last number, and shows it again when left.
+  await value.fill("");
+  await value.blur();
+  await expect(value).toHaveValue("-2.5");
+  expect(await saved()).toBe(-2.5);
+});

@@ -7,7 +7,7 @@
  * generated ones (struct fields, array elements). Studio adds a time range (the whole log, what the graphs show, or the selection).
  * Values are written the way AdvantageScope writes them, so its exports and Studio's open in either app. */
 import { indexWPILog, readHeader, type EntryInfo } from "./wpilog.ts";
-import { kindOf, LogData, splitId, type Kind } from "./source.ts";
+import { kindOf, LogData, SCHEMA_RE, splitId, type Kind } from "./source.ts";
 import { WPILogWriter } from "./logwriter.ts";
 import { encodeValue } from "./live.ts";
 
@@ -194,10 +194,24 @@ function wpilog(log: LogData, fields: Field[], at: Float64Array | undefined, ran
     const text = log.schemas[name];
     if (text === undefined) return;
     // Nested structs need their schemas too.
-    for (const m of text.matchAll(/(?:^|;)\s*(?:enum\s*\{[^}]*\}\s*)?(\w+)\s+\w+/g)) if (log.schemas[m[1]] !== undefined) addSchema(m[1]);
+    for (const m of text.matchAll(/(?:^|;)\s*(?:(?:enum\s*)?\{[^}]*\}\s*)?(\w+)\s+\w+/g)) if (log.schemas[m[1]] !== undefined) addSchema(m[1]);
     w.string(w.entry(`/.schema/struct:${name}`, "structschema"), Math.max(0, range[0]) * 1e6, text, false);
   };
   used.forEach(addSchema);
+  // So do the protobuf descriptors and photonstruct schemas, when any value needs them.
+  for (const kind of ["proto:", "photonstruct:"]) {
+    if (!fields.some((f) => !f.generated && f.entry.type.startsWith(kind))) continue;
+    for (const e of log.index.entries) {
+      const schema = SCHEMA_RE.exec(e.name)?.[1];
+      if (!schema?.startsWith(kind) || schemaNames.has(schema)) continue;
+      schemaNames.add(schema);
+      const out = w.entry(`/.schema/${schema}`, e.type);
+      for (let i = 0; i < e.count; i++) {
+        const h = readHeader(log.bytes, e.records[i]);
+        w.bytes(out, Math.max(0, range[0]) * 1e6, log.bytes.subarray(h.payload, h.payload + h.size), false);
+      }
+    }
+  }
   for (const f of fields) {
     if (f.generated) {
       const type = f.kind === "boolean" ? "boolean" : f.kind === "number" ? "double" : "string";

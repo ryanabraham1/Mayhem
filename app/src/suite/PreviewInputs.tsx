@@ -2,6 +2,7 @@ import type { AutoRoutine, SignalDefinition, Signals } from "./core/model";
 import { evaluate } from "./core/model";
 import { compactCondition } from "./core/edgeLabels";
 import type { ActionStatus } from "./core/runtime";
+import { NumberInput } from "./ui";
 
 export function PreviewInputs({
   routine,
@@ -64,18 +65,16 @@ export function PreviewInputs({
                 setSignals({ ...signals, [signal.key]: event.target.checked })
               }
             />
+          ) : signal.type === "number" ? (
+            <NumberInput
+              value={Number(signals[signal.key] ?? signal.initial)}
+              change={(value) => setSignals({ ...signals, [signal.key]: value })}
+            />
           ) : (
             <input
-              type={signal.type === "number" ? "number" : "text"}
+              type="text"
               value={String(signals[signal.key] ?? signal.initial)}
-              onChange={(event) => {
-                const value =
-                  signal.type === "number"
-                    ? Number(event.target.value)
-                    : event.target.value;
-                if (typeof value !== "number" || Number.isFinite(value))
-                  setSignals({ ...signals, [signal.key]: value });
-              }}
+              onChange={(event) => setSignals({ ...signals, [signal.key]: event.target.value })}
             />
           )}
         </label>

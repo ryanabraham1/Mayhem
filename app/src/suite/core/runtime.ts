@@ -310,7 +310,14 @@ export function follow(
     Math.abs(measured.omega) <= T.velocityTolerance;
   const settled = inPose && (T.settleTime <= 0 || slow) ? prior.settled + dt : 0;
   const done = inPose && (T.settleTime <= 0 || settled >= T.settleTime);
-  if (done)
+  if (done) {
+    // The step is reached a tolerance short of its end: the event triggers left before it fire now.
+    markers.forEach((m, i) => {
+      if (m.kind !== "event" || (m.distance === undefined ? i < events : i >= 64 || distanceFired.includes(i))) return;
+      if (m.distance !== undefined) distanceFired.push(i);
+      fired.push(m.key);
+    });
+    events = markers.length;
     return {
       command: { vx: 0, vy: 0, omega: 0 },
       state: { ...prior, vx: 0, vy: 0, omega: 0, settled, events, distanceFired },
@@ -322,6 +329,7 @@ export function follow(
       remaining,
       targetHeading: desiredHeading,
     };
+  }
   // Translation (BLine FollowPath phase 4): P on remaining polyline distance,
   // clamped to max velocity, with an optional speed floor, pointed at the
   // active target, plus cross-track correction along the segment normal.

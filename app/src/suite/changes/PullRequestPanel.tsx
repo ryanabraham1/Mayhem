@@ -33,17 +33,20 @@ function usePullRequest(repo: string, branch: BranchReview) {
   const [lookup, setLookup] = useState<{ key: string; value: PrLookup }>();
   const [loading, setLoading] = useState(false);
   const key = `${repo}\n${branch.name}\n${branch.sha}`;
+  const keyRef = useRef(key);
+  keyRef.current = key;
   const load = useCallback(async () => {
     setLoading(true);
     try {
       const value = await invoke<PrLookup | null>("review_pr", { repo, branch: branch.name });
+      if (keyRef.current !== key) return; // another branch is open now, with its own lookup
       // Anything else is a shell that doesn't know the command: say so instead of failing the page.
       const known = value && (value.kind === "error" || (value.kind === "found" && Array.isArray(value.prs) && value.repo));
       setLookup({ key, value: known ? value : { kind: "error", missing: false, message: "this version of the desktop shell can't look up pull requests" } });
     } catch (e) {
-      setLookup({ key, value: { kind: "error", missing: false, message: String(e) } });
+      if (keyRef.current === key) setLookup({ key, value: { kind: "error", missing: false, message: String(e) } });
     } finally {
-      setLoading(false);
+      if (keyRef.current === key) setLoading(false);
     }
   }, [repo, branch.name, key]);
   useEffect(() => {

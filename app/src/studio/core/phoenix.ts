@@ -239,6 +239,14 @@ export class PhoenixRecorder {
   private record(name: string, d: Device, signals: PhoenixSignal[], points: PhoenixPoint[]) {
     if (!points.length) return;
     if (this.startServer === null && this.startReal !== null) this.startServer = points[points.length - 1].Timestamp - (performance.now() - this.startReal) / 1000;
+    // The device's newest point is well before one already recorded: the robot rebooted and its clock began again.
+    const newest = points[points.length - 1].Timestamp;
+    if (newest < d.last - 1 && this.startReal !== null) {
+      const start = newest - (performance.now() - this.startReal) / 1000;
+      // Another device may have found the new clock already: one timeline for all of them.
+      if (Math.abs(start - (this.startServer ?? 0)) > 1) this.startServer = start;
+      d.last = -Infinity;
+    }
     const zero = this.startServer ?? 0;
     const byId = new Map(signals.map((s) => [s.Id, s]));
     const log = this.options.log;

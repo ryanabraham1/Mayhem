@@ -39,7 +39,13 @@ fn valid_remote(path: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b))
 }
-pub(crate) fn batch(host: &str, commands: &str) -> Result<String, String> {
+/// How long one SFTP session may take: 45 s, plus a second for each MB it moves, so a log up to
+/// `MAX_LOG` arrives over any link of 1 MB/s or more.
+fn transfer_limit(bytes: u64) -> Duration {
+    Duration::from_secs(45 + bytes / 1_000_000)
+}
+/// Runs SFTP commands that move about `bytes` of files.
+pub(crate) fn batch(host: &str, commands: &str, bytes: u64) -> Result<String, String> {
     if !valid_host(host) {
         return Err("Use a robot hostname or IPv4 address.".into());
     }
@@ -47,6 +53,9 @@ pub(crate) fn batch(host: &str, commands: &str) -> Result<String, String> {
         .args([
             "-oBatchMode=yes",
             "-oConnectTimeout=5",
+            // An unplugged robot ends the session in 15 s, however long the transfer may take.
+            "-oServerAliveInterval=5",
+            "-oServerAliveCountMax=3",
             "-oStrictHostKeyChecking=accept-new",
             "-b",
             "-",
@@ -78,7 +87,7 @@ pub(crate) fn batch(host: &str, commands: &str) -> Result<String, String> {
             return Err(e.to_string());
         }
     }
-    let deadline = Instant::now() + Duration::from_secs(45);
+    let deadline = Instant::now() + transfer_limit(bytes);
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
@@ -103,7 +112,7 @@ fn listing(host: &str, directory: &str) -> Result<Vec<RemoteLog>, String> {
     if !valid_remote(directory) {
         return Err("Use an absolute robot directory containing letters, digits, slashes, dots, underscores, or hyphens.".into());
     }
-    let output = batch(host, &format!("-ls -ln {directory}/*.wpilog\n"))?;
+    let output = batch(host, &format!("-ls -ln {directory}/*.wpilog\n"), 0)?;
     let mut logs = Vec::new();
     for line in output
         .lines()
@@ -340,7 +349,7 @@ pub async fn download_robot_log(
         let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos();
         let target = dir.join(format!("{stamp}-{name}")); let partial = target.with_extension("partial");
         let escaped = partial.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"");
-        let result = batch(&host, &format!("get {remote} \"{escaped}\"\n"));
+        let result = batch(&host, &format!("get {remote} \"{escaped}\"\n"), expected_size);
         if let Err(e) = result { let _ = fs::remove_file(&partial); return Err(e); }
         let size = fs::metadata(&partial).map_err(|e| e.to_string())?.len();
         let parent = Path::new(&remote).parent().ok_or("Missing directory")?.to_string_lossy();
@@ -1212,5 +1221,10 @@ mod tests {
         assert!(valid_remote("/home/lvuser/logs/WPILib_a.wpilog"));
         assert!(!valid_remote("/logs/a\nrm /x"));
         assert!(!valid_remote("/logs/../other"));
+    }
+    #[test]
+    fn the_largest_log_has_time_to_arrive() {
+        assert!(transfer_limit(MAX_LOG) > Duration::from_secs(MAX_LOG / 1_000_000));
+        assert_eq!(transfer_limit(0), Duration::from_secs(45));
     }
 }

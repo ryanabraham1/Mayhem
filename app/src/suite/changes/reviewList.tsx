@@ -77,12 +77,18 @@ function useReviewList() {
   /** Bumped whenever proofs may have changed, so pages reading other commits' proofs look again. */
   const [version, setVersion] = useState(0);
 
+  const repoRef = useRef(repo);
+  repoRef.current = repo;
   const load = useCallback(async () => {
-    if (!desktop || !repo) return setListed({ repo: "", branches: [] });
+    if (!desktop || !repo) {
+      setLoading(false);
+      return setListed({ repo: "", branches: [] });
+    }
     setLoading(true);
     try {
       const found = await invoke<{ main: { rev: string; sha: string } | null; branches: Branch[] }>("review_branches", { repo });
       const texts = await invoke<(string | null)[]>("review_proofs", { repo, commits: found.branches.map((b) => b.sha) });
+      if (repoRef.current !== repo) return;
       setNotes(new Map(found.branches.map((b, i) => [b.sha, parseProofNote(texts[i])])));
       // Looked at again every minute: keep the same list when nothing moved, so pages don't redraw.
       setListed((previous) => {
@@ -92,9 +98,9 @@ function useReviewList() {
       setVersion((n) => n + 1);
       setError(undefined);
     } catch (e) {
-      setError(String(e));
+      if (repoRef.current === repo) setError(String(e));
     } finally {
-      setLoading(false);
+      if (repoRef.current === repo) setLoading(false);
     }
   }, [repo]);
   // Agents commit, record proofs and get merged outside the app: look when the window comes back

@@ -3,6 +3,10 @@
  * Values are decoded later, one entry at a time, when a view asks for them (see LogData in source.ts).
  * Spec: allwpilib wpiutil/doc/datalog.adoc. */
 
+/** A struct schema's entry, wherever the log put it: `/.schema/struct:Pose2d`, or below `NT:` or `/AdvantageKit`
+ * when it was captured from NetworkTables. */
+export const STRUCT_SCHEMA_RE = /(?:^|\/)\.schema\/struct:(.+)$/;
+
 export interface EntryInfo {
   /** Unique key: the entry name, or `name␀type` when one name was logged with two types. */
   key: string;
@@ -149,7 +153,7 @@ export function indexWPILog(buffer: ArrayBuffer): LogIndex {
           if (!building) {
             building = { info: { key, name, type, metadata }, records: new Growable() };
             byKey.set(key, building);
-            if (type === "structschema" && name.startsWith("/.schema/struct:")) schemaEntries.add(building);
+            if (type === "structschema" && STRUCT_SCHEMA_RE.test(name)) schemaEntries.add(building);
           } else if (metadata) building.info.metadata = metadata;
           active[entry] = building;
         } else if (control === 1) {
@@ -170,7 +174,7 @@ export function indexWPILog(buffer: ArrayBuffer): LogIndex {
     if (seconds < start) start = seconds;
     if (seconds > end) end = seconds;
     building.records.push(recordStart);
-    if (schemaEntries.has(building)) schemas[building.info.name.slice("/.schema/struct:".length)] = DECODER.decode(bytes.subarray(p, payloadEnd));
+    if (schemaEntries.has(building)) schemas[STRUCT_SCHEMA_RE.exec(building.info.name)![1]] = DECODER.decode(bytes.subarray(p, payloadEnd));
   }
   if (start === Infinity) start = end = 0;
   const entries: EntryInfo[] = [];

@@ -12,26 +12,27 @@ use std::{
 /// Desktop apps on macOS start without the shell's PATH, where Homebrew puts gh and git.
 const EXTRA_PATH: &[&str] = &["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"];
 
-fn search_path() -> String {
-    let mut parts: Vec<String> = std::env::var("PATH")
-        .map(|p| p.split(':').map(String::from).collect())
-        .unwrap_or_default();
+/// The folders of a PATH value (split at `:`, or at `;` on Windows, where folders contain `:`).
+fn search_dirs(path: &str) -> Vec<String> {
+    let separator = if cfg!(windows) { ';' } else { ':' };
+    let mut dirs: Vec<String> = path.split(separator).map(String::from).collect();
     if cfg!(not(windows)) {
         for extra in EXTRA_PATH {
-            if !parts.iter().any(|p| p == extra) {
-                parts.push(extra.to_string());
+            if !dirs.iter().any(|p| p == extra) {
+                dirs.push(extra.to_string());
             }
         }
     }
-    parts.join(if cfg!(windows) { ";" } else { ":" })
+    dirs
+}
+
+fn search_path() -> String {
+    search_dirs(&std::env::var("PATH").unwrap_or_default()).join(if cfg!(windows) { ";" } else { ":" })
 }
 
 fn gh_path() -> Option<String> {
     let name = if cfg!(windows) { "gh.exe" } else { "gh" };
-    let mut dirs: Vec<String> = search_path()
-        .split(if cfg!(windows) { ';' } else { ':' })
-        .map(String::from)
-        .collect();
+    let mut dirs = search_dirs(&std::env::var("PATH").unwrap_or_default());
     if cfg!(windows) {
         dirs.push(r"C:\Program Files\GitHub CLI".into());
     }
@@ -67,7 +68,8 @@ fn text(out: &Output) -> String {
 pub(crate) fn git(repo: &str, args: &[&str]) -> Result<String, String> {
     let out = run("git", repo, args)?;
     if out.status.success() {
-        Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+        // Only the end: `git status --porcelain` starts a line with a space for an unstaged edit.
+        Ok(String::from_utf8_lossy(&out.stdout).trim_end().to_string())
     } else {
         Err(text(&out))
     }
@@ -189,10 +191,20 @@ fn lines(s: &str) -> Vec<String> {
 const MAIN: &str = "main";
 const STASH_MESSAGE: &str = "Mayhem: edits kept while updating main";
 
-/// Files a stash changed, including the untracked files it holds.
+/// Files a stash changed, including the untracked files it holds. A rename counts as both files.
 fn stash_files(root: &str, stash: &str) -> Vec<String> {
     let mut files = lines(
-        &git(root, &["diff", "--name-only", &format!("{stash}^1"), stash]).unwrap_or_default(),
+        &git(
+            root,
+            &[
+                "diff",
+                "--name-only",
+                "--no-renames",
+                &format!("{stash}^1"),
+                stash,
+            ],
+        )
+        .unwrap_or_default(),
     );
     if let Ok(untracked) = git(
         root,
@@ -233,10 +245,10 @@ fn update_main(repo: &str, keep_edits: bool) -> Result<MainUpdate, String> {
         }
         git(&root, &["pull", "--ff-only", "--quiet", "origin", MAIN]).map(|_| ())
     };
-    if edits.is_empty() || !keep_edits {
+    let around_edits = || {
         // Git itself refuses to switch or pull over uncommitted edits it would overwrite, and
         // changes nothing when it does.
-        return match switch_and_pull() {
+        match switch_and_pull() {
             Ok(()) => update(
                 "updated",
                 if edits.is_empty() {
@@ -244,7 +256,7 @@ fn update_main(repo: &str, keep_edits: bool) -> Result<MainUpdate, String> {
                 } else {
                     format!("On {MAIN} and up to date. Your uncommitted edits are still there.")
                 },
-                edits,
+                edits.clone(),
             ),
             Err(e) => {
                 let on = git(&root, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_default();
@@ -253,12 +265,17 @@ fn update_main(repo: &str, keep_edits: bool) -> Result<MainUpdate, String> {
                 } else {
                     format!("Switched to {MAIN}, but did not pull")
                 };
-                update("blocked", format!("{moved}: {e}"), edits)
+                update("blocked", format!("{moved}: {e}"), edits.clone())
             }
-        };
+        }
+    };
+    if edits.is_empty() || !keep_edits {
+        return around_edits();
     }
     // Set the edits aside, update, then put them back where main didn't change the same files.
     let before = git(&root, &["rev-parse", "HEAD"])?;
+    let newest_stash = || git(&root, &["rev-parse", "--verify", "--quiet", "stash@{0}"]).ok();
+    let older = newest_stash();
     git(
         &root,
         &[
@@ -270,9 +287,18 @@ fn update_main(repo: &str, keep_edits: bool) -> Result<MainUpdate, String> {
             STASH_MESSAGE,
         ],
     )?;
-    let stash = git(&root, &["rev-parse", "stash@{0}"])?;
+    // Git saves nothing (and says so without failing) when every edit is inside a submodule. The
+    // newest stash is then someone else's, or there is none.
+    let stash = match newest_stash() {
+        Some(stash) if older.as_ref() != Some(&stash) => stash,
+        _ => return around_edits(),
+    };
     if let Err(e) = switch_and_pull() {
-        let _ = git(&root, &["switch", &branch]);
+        let _ = if branch == "HEAD" {
+            git(&root, &["switch", "--detach", &before])
+        } else {
+            git(&root, &["switch", &branch])
+        };
         let restored = stash_ref(&root, &stash)
             .map(|r| git(&root, &["stash", "pop", "--index", "--quiet", &r]).is_ok())
             .unwrap_or(false);
@@ -287,7 +313,7 @@ fn update_main(repo: &str, keep_edits: bool) -> Result<MainUpdate, String> {
         );
     }
     let after = git(&root, &["rev-parse", "HEAD"])?;
-    let changed = lines(&git(&root, &["diff", "--name-only", &before, &after])?);
+    let changed = lines(&git(&root, &["diff", "--name-only", "--no-renames", &before, &after])?);
     let mut overlap: Vec<String> = stash_files(&root, &stash)
         .into_iter()
         .filter(|f| changed.contains(f))
@@ -442,5 +468,86 @@ mod tests {
         );
         assert_eq!(git(&me, &["stash", "list"]).unwrap(), "");
         fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn edits_are_reported_by_their_full_path() {
+        let (base, me) = setup("paths", "other.txt");
+        let done = update_main(&me, false).unwrap();
+        assert_eq!(done.edits, ["robot.mayhem.json"]);
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn an_older_stash_is_not_touched_when_there_is_nothing_to_set_aside() {
+        let (base, me) = setup("submodule", "other.txt");
+        let dir = Path::new(&me);
+        // Someone's own stash, from before.
+        sh(dir, &["stash", "push", "-q", "-m", "mine"]);
+        // The only edit is inside a submodule, which git stash does not save.
+        let sub = dir.join("sub");
+        fs::create_dir_all(&sub).unwrap();
+        sh(&sub, &["init", "-q"]);
+        sh(&sub, &["config", "user.email", "t@example.com"]);
+        sh(&sub, &["config", "user.name", "T"]);
+        fs::write(sub.join("a.txt"), "1\n").unwrap();
+        sh(&sub, &["add", "."]);
+        sh(&sub, &["commit", "-q", "-m", "sub"]);
+        sh(dir, &["pull", "-q", "origin", "main"]);
+        sh(dir, &["-c", "advice.addEmbeddedRepo=false", "add", "sub"]);
+        sh(dir, &["commit", "-q", "-m", "submodule"]);
+        sh(dir, &["push", "-q", "origin", "main"]);
+        fs::write(sub.join("a.txt"), "edited\n").unwrap();
+        let done = update_main(&me, true).unwrap();
+        assert_eq!(done.status, "updated", "{done:?}");
+        assert_eq!(git(&me, &["stash", "list", "--format=%gs"]).unwrap(), "On main: mine");
+        assert_eq!(fs::read_to_string(dir.join("robot.mayhem.json")).unwrap(), "1\n");
+        assert_eq!(fs::read_to_string(sub.join("a.txt")).unwrap(), "edited\n");
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn a_failed_update_returns_to_a_detached_commit() {
+        let (base, me) = setup("detached", "other.txt");
+        let dir = Path::new(&me);
+        sh(dir, &["switch", "-q", "--detach"]);
+        sh(dir, &["remote", "set-url", "origin", "nowhere.git"]);
+        let done = update_main(&me, true).unwrap();
+        assert_eq!(done.status, "blocked", "{done:?}");
+        assert!(done.message.starts_with("Nothing was changed"), "{done:?}");
+        assert_eq!(git(&me, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap(), "HEAD");
+        assert_eq!(fs::read_to_string(dir.join("robot.mayhem.json")).unwrap(), "my edit\n");
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn edits_to_a_file_main_renamed_stay_in_the_stash() {
+        let (base, me) = setup("renamed", "other.txt");
+        let them = base.join("them");
+        // Long enough for git to see a rename rather than a new file.
+        let body: String = (0..40).map(|i| format!("line {i}\n")).collect();
+        fs::write(them.join("long.txt"), &body).unwrap();
+        sh(&them, &["add", "."]);
+        sh(&them, &["commit", "-q", "-m", "long"]);
+        sh(&them, &["push", "-q", "origin", "HEAD:main"]);
+        sh(Path::new(&me), &["pull", "-q", "origin", "main"]);
+        fs::rename(them.join("long.txt"), them.join("moved.txt")).unwrap();
+        fs::write(them.join("moved.txt"), body.replace("line 5\n", "theirs\n")).unwrap();
+        sh(&them, &["add", "-A"]);
+        sh(&them, &["commit", "-q", "-m", "moved"]);
+        sh(&them, &["push", "-q", "origin", "HEAD:main"]);
+        fs::write(Path::new(&me).join("long.txt"), body.replace("line 5\n", "mine\n")).unwrap();
+        let done = update_main(&me, true).unwrap();
+        assert_eq!(done.status, "kept", "{done:?}");
+        // Main as it is, without conflict markers or half-applied edits.
+        assert_eq!(git(&me, &["status", "--porcelain"]).unwrap(), "");
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn a_windows_path_keeps_its_drive_letters() {
+        let path = if cfg!(windows) { r"C:\Git\cmd;C:\gh" } else { "/a/bin:/b/bin" };
+        let first = if cfg!(windows) { [r"C:\Git\cmd", r"C:\gh"] } else { ["/a/bin", "/b/bin"] };
+        assert_eq!(search_dirs(path)[..2], first);
     }
 }

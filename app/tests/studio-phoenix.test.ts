@@ -59,4 +59,31 @@ describe("Phoenix Diagnostics", () => {
       await server.close();
     }
   }, 20000);
+
+  it("goes on recording, in order, after the robot reboots and its clock starts over", async () => {
+    let clock = 500;
+    let value = 1;
+    const ok = { GeneralReturn: { Error: 0, ErrorMessage: "" } };
+    const transport = async (_address: string, query: string) => {
+      const action = new URLSearchParams(query).get("action");
+      if (action === "getdevices") return { ...ok, DeviceArray: [{ Model: "Talon FX", Name: "Talon FX (Device ID 3)", ID: 3, CANbus: "rio", CANivoreDevName: "", IsPROApplication: true }] };
+      if (action === "getsignals") return { ...ok, Signals: [{ Id: 1, Name: "Velocity", Summary: "", Units: "rps" }] };
+      clock += 0.05;
+      return { ...ok, Points: [{ Ordinal: 0, Timestamp: clock, Signals: { 1: value } }] };
+    };
+    const log = new LiveLog("Live");
+    const rec = new PhoenixRecorder({ address: "sim", log, onState: () => {}, transport: transport as never, mode: "logging" });
+    const series = () => log.snapshot().numbers("Phoenix6/TalonFX-3/Velocity");
+    try {
+      await until(() => (series()?.v.length ?? 0) > 3);
+      clock = 2;
+      value = 2;
+      await until(() => series()!.v.filter((v) => v === 2).length > 3);
+      const { t } = series()!;
+      for (let i = 1; i < t.length; i++) expect(t[i]).toBeGreaterThan(t[i - 1]);
+      expect(Math.abs(t[t.length - 1] - rec.serverNow()!)).toBeLessThan(1);
+    } finally {
+      rec.close();
+    }
+  }, 20000);
 });

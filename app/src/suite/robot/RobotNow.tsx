@@ -59,12 +59,16 @@ export function RobotNow({ openChanges }: { openChanges: () => void }) {
 
   useEffect(() => {
     if (!desktop || !repo) return setMain(undefined);
+    let current = true;
     invoke<{ revisions: { rev: string; sha: string; kind: string }[] }>("review_repo", { repo })
       .then((info) => {
         const ref = info.revisions.find((r) => r.kind === "remote" && r.rev === "origin/main") ?? info.revisions.find((r) => r.kind === "branch" && r.rev === "main");
-        setMain(ref && { rev: ref.rev, sha: ref.sha });
+        if (current) setMain(ref && { rev: ref.rev, sha: ref.sha });
       })
-      .catch(() => setMain(undefined));
+      .catch(() => current && setMain(undefined));
+    return () => {
+      current = false;
+    };
   }, [repo, stamp]);
 
   useEffect(() => {
@@ -73,8 +77,14 @@ export function RobotNow({ openChanges }: { openChanges: () => void }) {
       setBehind([]);
       return;
     }
-    invoke<Commit[]>("review_commits", { repo, before: main.sha, after: stamp.sha }).then(setAhead).catch(() => setAhead([]));
-    invoke<Commit[]>("review_commits", { repo, before: stamp.sha, after: main.sha }).then(setBehind).catch(() => setBehind([]));
+    let current = true;
+    const list = (before: string, after: string, show: (commits: Commit[]) => void) =>
+      invoke<Commit[]>("review_commits", { repo, before, after }).catch(() => []).then((commits) => current && show(commits));
+    void list(main.sha, stamp.sha, setAhead);
+    void list(stamp.sha, main.sha, setBehind);
+    return () => {
+      current = false;
+    };
   }, [repo, stamp?.sha, main]);
 
   const deployMain = async () => {
@@ -123,6 +133,7 @@ export function RobotNow({ openChanges }: { openChanges: () => void }) {
     >
       {stamp ? (
         <div className="mx-now-grid">
+          {problem && <p className="mx-help is-bad">Couldn't check the robot, so this is what it ran at the last check. {problem}</p>}
           <div className="mx-now-version">
             <span className="mx-help">Running</span>
             <strong>

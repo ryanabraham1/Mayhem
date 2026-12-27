@@ -57,6 +57,13 @@ describe("live recording", () => {
     expect(data.signal("/Late")).toBeUndefined();
   });
 
+  it("skips an integer value it can't write instead of throwing (the rest of the robot's message would be lost)", () => {
+    // decodeNT4 gives undefined for an integer beyond 2^53.
+    expect(encodeValue("int64[]", [1, undefined])).toBeNull();
+    expect(encodeValue("int64", NaN)).toBeNull();
+    expect(encodeValue("int64[]", [1, 2])?.length).toBe(16);
+  });
+
   it("names robots the way people type them", () => {
     expect(robotAddress("3256")).toEqual({ host: "10.32.56.2", port: 5810 });
     expect(robotAddress("sim")).toEqual({ host: "127.0.0.1", port: 5810 });

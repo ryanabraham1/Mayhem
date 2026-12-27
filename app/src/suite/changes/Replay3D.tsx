@@ -678,7 +678,13 @@ export function Replay3D({
     let cancelled = false;
     let frame = 0;
     const el = host.current!;
-    const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+    } catch {
+      setStatus("This computer can't draw 3D (no WebGL). Switch to Field.");
+      return;
+    }
     renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
     renderer.setScissorTest(true);
     el.appendChild(renderer.domElement);
@@ -770,7 +776,7 @@ export function Replay3D({
         refresh();
         setStatus("");
       } catch (e) {
-        setStatus(String(e instanceof Error ? e.message : e));
+        if (!cancelled) setStatus(String(e instanceof Error ? e.message : e));
       }
     })();
 

@@ -266,6 +266,9 @@ export interface StudioState {
 
 let worker: Worker | null = null;
 let sequence = 0;
+/** Counts what the person asked to show (a log opened, added or closed, a robot connected): a log that took longer
+ * to read than the next request doesn't replace it. */
+let shown = 0;
 const pending = new Map<number, { resolve: (v: { index: LogIndex; buffer: ArrayBuffer; ms: number } & Partial<MergeReply>) => void; reject: (e: Error) => void }>();
 
 function indexer(): Worker {
@@ -366,6 +369,15 @@ function stopLive() {
   live = null;
 }
 
+/** The workspace with its videos where they were on the log, now that the log starts `later` seconds later. */
+const moveVideos = (w: Workspace, later: number): Workspace => ({
+  ...w,
+  dashboards: w.dashboards.map((d) => ({
+    ...d,
+    panes: Object.fromEntries(Object.entries(d.panes).map(([id, p]) => [id, p.kind === "video" && typeof p.options?.offset === "number" ? { ...p, options: { ...p.options, offset: p.options.offset + later } } : p])),
+  })),
+});
+
 export const useStudio = create<StudioState>((set, get) => {
   const commitWorkspace = (w: Workspace, record = true) => {
     const prev = get().workspace;
@@ -450,6 +462,7 @@ export const useStudio = create<StudioState>((set, get) => {
     async openBuffer(name, buffer, extra) {
       get().setPlaying(false);
       if (live) get().disconnectLive();
+      const request = ++shown;
       set({ status: "loading", error: undefined });
       try {
         if (buffer.byteLength > MAX_STUDIO_BYTES) throw new Error(`This log is ${(buffer.byteLength / 1e9).toFixed(1)} GB; Studio opens logs up to 1 GB.`);
@@ -462,6 +475,7 @@ export const useStudio = create<StudioState>((set, get) => {
         const log = new LogData(name, result.buffer, result.index);
         logIndexes.set(log, result.index);
         const ms = performance.now() - started;
+        if (request !== shown) return log;
         fitToLog(log);
         // Embedded logs that couldn't be opened are reported in the banner; the rest of the log is open.
         const notes = result.notes?.length ? { error: result.notes.join(" ") } : {};
@@ -469,11 +483,12 @@ export const useStudio = create<StudioState>((set, get) => {
         return log;
       } catch (e) {
         const message = e instanceof Error ? e.message : String(e);
-        set({ status: get().log ? "ready" : "error", error: message });
+        if (request === shown) set({ status: get().log ? "ready" : "error", error: message });
         throw e;
       }
     },
     connectLive(address, opts) {
+      shown++;
       stopLive();
       get().setPlaying(false);
       const at = robotAddress(address);
@@ -545,6 +560,7 @@ export const useStudio = create<StudioState>((set, get) => {
       const total = (base?.sizeBytes ?? 0) * 2 + logs.flat().reduce((n, f) => n + f.buffer.byteLength, 0);
       if (total > MAX_STUDIO_BYTES * 1.5) throw new Error("Together these logs are too large for Studio (it opens up to 1 GB).");
       s.setPlaying(false);
+      const request = ++shown;
       set({ status: "loading", error: undefined });
       try {
         const started = performance.now();
@@ -556,10 +572,14 @@ export const useStudio = create<StudioState>((set, get) => {
         const log = new LogData(name, result.buffer, result.index);
         logIndexes.set(log, result.index);
         log.merge = { sources: result.sources, shift: result.shift };
+        if (request !== shown) return log;
         fitToLog(log);
         // Keep the cursor and view on the same moment when the open log moved later to fit the new one.
         const moved = result.shift - (base?.merge?.shift ?? 0);
         const t = base ? s.time + moved : log.start;
+        // Videos too: their offsets count from the log's start, which the new log can move.
+        const later = base ? log.start - moved - base.start : 0;
+        if (later) commitWorkspace(moveVideos(get().workspace, later), false);
         set({
           log,
           status: "ready",
@@ -571,11 +591,12 @@ export const useStudio = create<StudioState>((set, get) => {
         });
         return log;
       } catch (e) {
-        set({ status: get().log ? "ready" : "error", error: e instanceof Error ? e.message : String(e) });
+        if (request === shown) set({ status: get().log ? "ready" : "error", error: e instanceof Error ? e.message : String(e) });
         throw e;
       }
     },
     closeLog() {
+      shown++;
       stopLive();
       set({ live: null });
       get().setPlaying(false);
@@ -807,7 +828,7 @@ export const useStudio = create<StudioState>((set, get) => {
     },
     addBookmark(t, label) {
       const marks = get().bookmarks;
-      set({ bookmarks: [...marks, { id: `mark-${marks.length + 1}-${Math.round(t * 1000)}`, t, label: label ?? `Mark ${marks.length + 1}` }].sort((a, b) => a.t - b.t) });
+      set({ bookmarks: [...marks, { id: newId("mark"), t, label: label ?? `Mark ${marks.length + 1}` }].sort((a, b) => a.t - b.t) });
     },
     removeBookmark(id) {
       set({ bookmarks: get().bookmarks.filter((b) => b.id !== id) });

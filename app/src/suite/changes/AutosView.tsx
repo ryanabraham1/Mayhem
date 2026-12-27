@@ -60,9 +60,11 @@ const stat = (b?: number, a?: number, unit = "") =>
 export function AutosView({ report }: { report: ReviewReport }) {
   const field = seasonOf(report.field).field;
   const routines = [...report.routines].sort((a, b) => Number(a.kind === "same") - Number(b.kind === "same"));
-  const [picked, setPicked] = useState(routines[0]?.id);
+  const [chosen, setChosen] = useState<string>();
   const [show, setShow] = useState<Show>("both");
-  const r = routines.find((x) => x.id === picked);
+  // The chosen routine, unless the versions compared now don't have it.
+  const r = routines.find((x) => x.id === chosen) ?? routines[0];
+  const picked = r?.id;
   if (!routines.length)
     return (
       <EmptyState icon={Navigation} title="No autonomous routines">
@@ -73,7 +75,7 @@ export function AutosView({ report }: { report: ReviewReport }) {
     <div className="mx-autos-diff">
       <nav className="mx-rail" aria-label="Routines">
         {routines.map((x) => (
-          <button key={x.id} type="button" className={x.id === picked ? "is-active" : ""} onClick={() => setPicked(x.id)}>
+          <button key={x.id} type="button" className={x.id === picked ? "is-active" : ""} onClick={() => setChosen(x.id)}>
             <span>{x.name}</span>
             {x.kind !== "same" && <Badge tone={TONE[x.kind]}>{x.kind}</Badge>}
           </button>

@@ -15,6 +15,7 @@ import { categoryLookup, type InputSource } from "../core/inputCategories.ts";
 import { ConditionText, glyphText } from "./ConditionText";
 import { chainOrder, collapsePaths, type PathRun } from "./autoPaths";
 import { useTrackpadZoom } from "../trackpad";
+import { useOnChange } from "../useOnChange";
 import { PlainCondition, type InputInfo } from "./PlainCondition";
 
 /** State card size; machine cards are compact (the source path is in the inspector). */
@@ -196,7 +197,7 @@ export function StateGraph({
   const [box, setBox] = useState({ w: 0, h: 0 });
   // Autonomous routines: runs of pass-through poses show as one "Drive path" card (view only).
   const [expanded, setExpanded] = useState(new Set<string>());
-  useEffect(() => setExpanded(new Set()), [source.id]);
+  useOnChange(source.id, () => setExpanded(new Set()));
   const paths = useMemo(() => (machine ? undefined : collapsePaths(source, expanded)), [machine, source, expanded]);
   const graph = paths?.graph ?? source;
   const runOf = (id: string) => paths?.runOf.get(id);
@@ -220,8 +221,8 @@ export function StateGraph({
   };
   // Zoom: "fit" frames the whole graph (the default after loading a machine), or a fixed scale.
   const [zoom, setZoom] = useState<"fit" | number>("fit");
-  useEffect(() => setZoom("fit"), [graph.id]);
-  useEffect(() => setAllWires(false), [graph.id]);
+  useOnChange(graph.id, () => setZoom("fit"));
+  useOnChange(graph.id, () => setAllWires(false));
   // Transitions that leave (almost) every state for the same target on the same condition
   // (or are declared `from: "*"`) form one "from any state" group: a chip on the target and a
   // row in the priority list instead of a wire from each state.

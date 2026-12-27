@@ -176,8 +176,12 @@ export function scenarioSet(project: SuiteProject | undefined, scenariosJson: st
           compileSteps(s.steps);
           const expect = Array.isArray(s.expect) ? s.expect.filter((x): x is string => typeof x === "string") : [];
           expect.forEach((e) => parseExpectation(e));
+          // Runs and their logs are kept by id: names that differ only in punctuation get their own.
+          const slug = `custom-${s.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+          let id = slug;
+          for (let n = 2; scenarios.some((x) => x.id === id); n++) id = `${slug}-${n}`;
           scenarios.push({
-            id: `custom-${s.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
+            id,
             name: s.name,
             group: "custom",
             alliance: s.alliance === "red" ? "red" : "blue",

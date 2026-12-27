@@ -1,4 +1,5 @@
 import { Plus, X } from "lucide-react";
+import { NumberInput } from "./ui";
 import type { Condition, SignalDefinition } from "./core/model.ts";
 const defaultCondition = (signals: SignalDefinition[]): Condition =>
   signals.length
@@ -99,19 +100,18 @@ export function ConditionEditor({
                 <option value="true">true</option>
                 <option value="false">false</option>
               </select>
+            ) : typeof condition.value === "number" ? (
+              <NumberInput
+                aria-label="Comparison value"
+                value={condition.value}
+                change={(value) => change({ ...condition, value })}
+              />
             ) : (
               <input
                 aria-label="Comparison value"
-                type={typeof condition.value === "number" ? "number" : "text"}
-                value={String(condition.value)}
-                onChange={(e) => {
-                  const value =
-                    typeof condition.value === "number"
-                      ? Number(e.target.value)
-                      : e.target.value;
-                  if (typeof value !== "number" || Number.isFinite(value))
-                    change({ ...condition, value });
-                }}
+                type="text"
+                value={condition.value}
+                onChange={(e) => change({ ...condition, value: e.target.value })}
               />
             )}
           </div>

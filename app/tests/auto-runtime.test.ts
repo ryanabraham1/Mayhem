@@ -172,6 +172,18 @@ describe("event markers by distance, and hold", () => {
     expect(Math.hypot(before(before(up)).pose.x - 7, before(before(up)).pose.y - 2)).toBeGreaterThan(0.6);
     expect(up.events.at(-1)!.message).toBe("Event trigger arm.up (held until done)");
   });
+  it("fires a marker at the end of a stopping step, which is reached a tolerance short of it", () => {
+    const { p } = project();
+    const routine: AutoRoutine = {
+      id: "stop", name: "Stop", initial: "end",
+      nodes: [pose("end", 3, 1, { markers: [{ kind: "event", t: 1, key: "score" }, { kind: "event", t: 1, key: "far", distance: 0.1, at: { x: 9, y: 9 } }] }), { id: "done", name: "Done", kind: "finish", timeout: 1 }],
+      transitions: [{ id: "t", from: "end", to: "done", condition: always }],
+    };
+    p.routines = [routine];
+    const { frame } = run(p, routine, -1);
+    expect(frame.status).toBe("completed");
+    expect(frame.events.filter((e) => e.kind === "event").map((e) => e.message)).toEqual(["Event trigger score", "Event trigger far"]);
+  });
   it("validates the distance, the field point and hold", () => {
     const { p } = project();
     const markers = p.routines[0].nodes[2].goal!.markers as any[];

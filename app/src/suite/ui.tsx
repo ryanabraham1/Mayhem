@@ -3,6 +3,7 @@ import {
   useState,
   type ButtonHTMLAttributes,
   type ComponentType,
+  type InputHTMLAttributes,
   type ReactNode,
 } from "react";
 
@@ -125,7 +126,8 @@ export function NumberField({
             if (draft === shown) return;
             if (draft.trim() && Number.isFinite(number) && number >= min)
               change(number);
-            else setDraft(shown);
+            // The saved value until the change comes back as one; a rejected change never does.
+            setDraft(shown);
           }}
           onKeyDown={(e) => {
             if (e.key === "Enter") e.currentTarget.blur();
@@ -134,6 +136,32 @@ export function NumberField({
         {unit && <small>{unit}</small>}
       </span>
     </label>
+  );
+}
+
+/**
+ * A bare number box that changes its value with every key. Text that isn't a number yet ("-", or
+ * nothing) stays as typed, so a negative number can be; leaving the box shows the value again.
+ */
+export function NumberInput({
+  value,
+  change,
+  ...rest
+}: { value: number; change: (v: number) => void } & Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "onChange" | "onBlur" | "type">) {
+  const [draft, setDraft] = useState<string>();
+  const typing = draft !== undefined && (!draft || Number(draft) === value);
+  return (
+    <input
+      {...rest}
+      type="number"
+      value={typing ? draft : String(value)}
+      onChange={(e) => {
+        const text = e.target.value;
+        setDraft(text);
+        if (text && Number.isFinite(Number(text))) change(Number(text));
+      }}
+      onBlur={() => setDraft(undefined)}
+    />
   );
 }
 

@@ -6,6 +6,8 @@ import { applyPrefix, groupLogFiles, mergeOffset, removeMergePrefix } from "../s
 import { mergeLogs } from "../src/studio/core/mergeJob.ts";
 import { exportLog, matchesPrefixes, DEFAULT_EXPORT } from "../src/studio/core/export.ts";
 import { convertCSV } from "../src/studio/core/csvlog.ts";
+import { matchPeriods } from "../src/studio/core/match.ts";
+import { photonLog, protobufLog } from "./decoderFixtures.ts";
 
 const us = (s: number) => Math.round(s * 1e6);
 
@@ -93,6 +95,21 @@ describe("adding logs (AdvantageScope's Add New Log)", () => {
     expect(log.entry("DS:enabled")?.key).toBe("/Log0/DS:enabled");
   });
 
+  it("still knows when the robot was enabled once logs are under /Log0, /Log1, and lines a third log up by it", () => {
+    const two = mergeLogs({
+      logs: [
+        [{ name: "a.wpilog", bytes: new Uint8Array(matchLog(100, 12)) }],
+        [{ name: "b.wpilog", bytes: new Uint8Array(matchLog(0, 7.5)) }],
+      ],
+    });
+    const log = new LogData("m", two.buffer, two.index);
+    expect(matchPeriods(log).map((p) => [p.mode, p.start, p.end])).toEqual([
+      ["auto", 112, 127],
+      ["teleop", 127, 142],
+    ]);
+    expect(mergeOffset(log, logOf(matchLog(0, 20)))).toBeCloseTo(92, 3);
+  });
+
   it("moves every log later rather than writing negative timestamps", () => {
     // The added log's enable is later in its own clock than the base's: it would start before zero.
     const result = mergeLogs({
@@ -144,6 +161,16 @@ describe("export (AdvantageScope's Export Data)", () => {
     expect(back.valueAt("/Drive/Position#x", 110.05)).toBeCloseTo(10, 6);
     expect(back.valueAt("/Drive/Position#y", 111)).toBeCloseTo(-11, 6);
     expect(JSON.parse(back.entry("/Drive/Position")!.metadata).exporter).toBe("Mayhem Studio");
+  });
+
+  it("writes a WPILOG whose protobuf and PhotonVision values can still be read", () => {
+    const wpilog = { ...DEFAULT_EXPORT, format: "wpilog", includeGenerated: false } as const;
+    const proto = logOf((exportLog(logOf(protobufLog()), { ...wpilog, prefixes: "Robot/Pose" }) as Uint8Array).slice().buffer as ArrayBuffer);
+    expect(proto.entries.map((e) => e.name)).toEqual(["/Robot/Pose"]);
+    expect(proto.valueAt("/Robot/Pose", 2)).toEqual({ translation: { x: 3, y: 4 }, rotation: { value: -1 } });
+    const photon = logOf((exportLog(logOf(photonLog()), { ...wpilog, prefixes: "photonvision" }) as Uint8Array).slice().buffer as ArrayBuffer);
+    expect(photon.typeWarning("/photonvision/cam/rawBytes")).toBeNull();
+    expect(photon.valueAt("/photonvision/cam/rawBytes", 1)).toEqual(logOf(photonLog()).valueAt("/photonvision/cam/rawBytes", 1));
   });
 
   it("writes an MCAP file with JSON channels in time order", () => {

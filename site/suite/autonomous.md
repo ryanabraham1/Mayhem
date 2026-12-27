@@ -4,7 +4,7 @@ Build an auto by placing goals on the field, attach actions and conditions, then
 
 ![The Autonomous workspace](/img/suite/autonomous.jpg)
 
-The header shows the step count and how much of the 15 s auto period the routine uses; the badge above the field says **Fits in auto**, how far over it is, **Doesn't finish**, or how many errors to fix.
+The header shows the step count and how much of the auto period (20 s in 2026, 15 s in 2025) the routine uses; the badge above the field says **Fits in auto**, how far over it is, **Doesn't finish**, or how many errors to fix.
 
 Set the robot's size and limits on [Robot → Specs & limits](/suite/robot#specs-limits) first; every routine is planned with them. Field coordinates use the blue-alliance origin.
 

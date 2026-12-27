@@ -18,7 +18,7 @@ import {
 import { addGroupUse, detachGroupUse, reconcileGroups, removeGroupUse } from "./core/groups.ts";
 import { sketchGoals } from "./core/sketch.ts";
 import { applySeason, seasonOf, type Season } from "./core/seasons.ts";
-import { activateProject, keepCopy, listProjects, loadProject, projectLink, saveProject, setProjectLink } from "./storage";
+import { activateProject, holdsProject, keepCopy, listProjects, loadProject, projectLink, saveProject, setProjectLink } from "./storage";
 import { showPreview, usePreviewStore } from "./previewStore";
 import { diskDecision, projectDiff, projectKey } from "./core/diskSync.ts";
 import { desktop, invoke } from "./native";
@@ -219,12 +219,22 @@ export function useSuiteProject() {
     reset(next, r.id);
     setHistoryTick((t) => t + 1);
   };
+  /** Saves an undo or redo; when it can't be saved, says why and changes nothing. */
+  const persistHistory = (next: SuiteProject) => {
+    try {
+      persist(next);
+      return true;
+    } catch (e) {
+      notify(`Change not applied: ${e instanceof Error ? e.message : String(e)}`);
+      return false;
+    }
+  };
   const undo = () => {
     if (projectIO.current) return;
     const previous = past.current.at(-1);
     if (!previous) return;
     const next = { ...previous, revision: project.revision + 1 };
-    persist(next);
+    if (!persistHistory(next)) return;
     future.current.push(project);
     past.current.pop();
     restoreHistory(next);
@@ -234,7 +244,7 @@ export function useSuiteProject() {
     const next = future.current.at(-1);
     if (!next) return;
     const revised = { ...next, revision: project.revision + 1 };
-    persist(revised);
+    if (!persistHistory(revised)) return;
     past.current.push(project);
     future.current.pop();
     restoreHistory(revised);
@@ -332,7 +342,9 @@ export function useSuiteProject() {
 
   /** Adopt the file's version in place: keep the routine, step and other pages' selections. */
   const reloadFromDisk = (next: SuiteProject) => {
-    saveProject(next, projectRef.current);
+    // Another window of the app may already have saved this version (or a newer one, which the
+    // next read brings): then this window only has to show it.
+    if (holdsProject(projectRef.current)) saveProject(next, projectRef.current);
     past.current = [...past.current.slice(-49), projectRef.current];
     future.current = [];
     setProject(next);
@@ -406,7 +418,13 @@ export function useSuiteProject() {
           setDiskVersion(next);
           return;
         }
-        reloadRef.current(next);
+        try {
+          reloadRef.current(next);
+        } catch (e) {
+          // It couldn't be kept (storage full): say so, and try again on the next full read.
+          lastDiskKey.current = undefined;
+          setDiskError(e instanceof Error ? e.message : String(e));
+        }
       } finally {
         inFlight = false;
       }
@@ -431,9 +449,13 @@ export function useSuiteProject() {
   const takeDiskVersion = () => {
     const disk = diskVersion;
     if (!disk || !projectPath) return;
-    const copy = keepCopy(projectRef.current, `my edits ${new Date().toLocaleTimeString()}`);
-    reloadFromDisk(disk);
-    notify(`Loaded the file's version. Your edits are kept as the project "${copy.name}" (Switch project).`);
+    try {
+      const copy = keepCopy(projectRef.current, `my edits ${new Date().toLocaleTimeString()}`);
+      reloadFromDisk(disk);
+      notify(`Loaded the file's version. Your edits are kept as the project "${copy.name}" (Switch project).`);
+    } catch (e) {
+      notify(e instanceof Error ? e.message : String(e));
+    }
   };
   const keepMyVersion = () =>
     guardIO(async () => {
@@ -464,30 +486,38 @@ export function useSuiteProject() {
       });
       if (typeof path !== "string") return;
       await writeChain.current;
-      const value = await invoke<unknown>("read_suite_project", { path });
-      const next = parseProject(JSON.stringify(value));
-      activateProject(next, project);
+      const next = parseProject(JSON.stringify(await invoke<unknown>("read_suite_project", { path })));
+      const current = projectRef.current;
+      const local = next.id === current.id ? current : listProjects().find((p) => p.id === next.id);
+      // This computer's copy has edits the file lacks: link that copy, so the watcher asks first.
+      if (local && diskDecision(next, local, { conflict: false }) === "conflict") return linkProjectFile(path, next);
+      activateProject(next, current);
       adopt(next, path, "Project file linked. Edits from agents on disk appear here automatically.", true);
     });
   /**
+   * Makes the project read from `path` active and linked: the copy already in the library is
+   * reused, and the watcher then reloads it from the file, or asks first if that copy has edits
+   * the file lacks.
+   */
+  const linkProjectFile = (path: string, next: SuiteProject) => {
+    const current = projectRef.current;
+    if (next.id === current.id) {
+      if (projectPath !== path) setProjectPath(path, next.id);
+      inform(`Watching ${path}.`);
+      return;
+    }
+    const saved = listProjects().find((p) => p.id === next.id) ?? next;
+    activateProject(saved, current);
+    adopt(saved, path, `Opened ${saved.name}; watching ${path}.`, true);
+  };
+  /**
    * Open a project file handed to the app from outside (`open -a Mayhem <file>`, a
-   * mayhem://open link, `mayhem.mjs open`). Its project becomes active and linked: the copy
-   * already in the library is reused, and the watcher then reloads it from the file, or asks
-   * first if that copy has edits the file lacks.
+   * mayhem://open link, `mayhem.mjs open`).
    */
   const openProjectPath = (path: string) =>
     guardIO(async () => {
       await writeChain.current;
-      const next = parseProject(JSON.stringify(await invoke<unknown>("read_suite_project", { path })));
-      const current = projectRef.current;
-      if (next.id === current.id) {
-        if (projectPath !== path) setProjectPath(path, next.id);
-        inform(`Watching ${path}.`);
-        return;
-      }
-      const saved = listProjects().find((p) => p.id === next.id) ?? next;
-      activateProject(saved, current);
-      adopt(saved, path, `Opened ${saved.name}; watching ${path}.`, true);
+      linkProjectFile(path, parseProject(JSON.stringify(await invoke<unknown>("read_suite_project", { path }))));
     });
   const openPathRef = useRef(openProjectPath);
   openPathRef.current = openProjectPath;
@@ -570,7 +600,11 @@ export function useSuiteProject() {
   const applyJson = (text: string) => {
     try {
       const next = parseProject(text);
-      const saved = commit((p) => Object.assign(p, next));
+      const saved = commit((p) => {
+        // What the text leaves out (step groups are optional) is gone, not kept.
+        for (const key of Object.keys(p)) if (!(key in next)) delete p[key as keyof SuiteProject];
+        Object.assign(p, next);
+      });
       if (saved) setSignals(initialSignals(next));
       return !!saved;
     } catch (e) {

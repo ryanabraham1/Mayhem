@@ -388,7 +388,8 @@ export function specFromMachine(m: MachineManifest): MachineSpec {
     ...(source ? { source } : {}),
     ...(template ? { inputChannel: template } : {}),
     inputs,
-    states: Object.fromEntries(
+    // As an object, number-like IDs would move to the front (JavaScript key order).
+    states: m.states.some((s) => /^\d+$/.test(s.id)) ? m.states.map(({ source: own, ...s }) => ({ ...s, ...(own && !source ? { source: own } : {}) })) : Object.fromEntries(
       m.states.map((s) => {
         const own = source ? undefined : s.source;
         return [s.id, !s.description && !own ? s.name : { name: s.name, ...(s.description ? { description: s.description } : {}), ...(own ? { source: own } : {}) }];

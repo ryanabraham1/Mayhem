@@ -60,15 +60,4 @@ class NtStateObserver final : public StateObserver {
   nt::NetworkTableInstance instance_;std::string machine_;std::vector<GuardEntry> guards_;std::vector<InputEntry> inputs_;
   nt::StringPublisher state_,transition_,schema_,goal_;nt::DoublePublisher translationError_,rotationError_;nt::BooleanPublisher reached_;
 };
-class CombinedObserver final : public StateObserver {
- public:
-  CombinedObserver(StateObserver& first,StateObserver& second):first_(first),second_(second){}
-  void Enter(std::string_view machine,std::string_view state,double timestamp) override {first_.Enter(machine,state,timestamp);second_.Enter(machine,state,timestamp);}
-  void Guard(std::string_view machine,std::string_view transition,std::string_view input,bool result,double timestamp) override {first_.Guard(machine,transition,input,result,timestamp);second_.Guard(machine,transition,input,result,timestamp);}
-  void Transition(std::string_view machine,std::string_view transition,std::string_view from,std::string_view to,double timestamp) override {first_.Transition(machine,transition,from,to,timestamp);second_.Transition(machine,transition,from,to,timestamp);}
-  void GoalProgress(std::string_view goal,double translationError,double rotationError,bool reached,double timestamp) override {first_.GoalProgress(goal,translationError,rotationError,reached,timestamp);second_.GoalProgress(goal,translationError,rotationError,reached,timestamp);}
-  void RegisterInput(std::string_view machine,const MachineInput& input) override {first_.RegisterInput(machine,input);second_.RegisterInput(machine,input);}
-  void Input(std::string_view machine,std::string_view key,const SignalValue& value,double timestamp) override {first_.Input(machine,key,value,timestamp);second_.Input(machine,key,value,timestamp);}
- private:StateObserver& first_;StateObserver& second_;
-};
 } // namespace mayhem

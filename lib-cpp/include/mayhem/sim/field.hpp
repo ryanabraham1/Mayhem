@@ -437,7 +437,7 @@ class Obstacles {
     }
     return AddPolygon(name, std::move(v), zMin, zMax);
   }
-  void Clear() { prisms_.clear(); walls_.clear(); }
+  void Clear() { prisms_.clear(); walls_.clear(); disabled_.clear(); }
   const std::vector<Prism>& Prisms() const { return prisms_; }
   const std::vector<Wall>& Walls() const { return walls_; }
   /** Enable or disable a prism (e.g. a gate that opens); disabled prisms are ignored. */
@@ -507,12 +507,13 @@ class Obstacles {
     c.point = {h[0], h[1], cz};
     return c;
   }
-  /** Sphere vs perimeter wall w (only below the wall top). */
+  /** Sphere vs perimeter wall w (only below the wall top; one wholly outside went over it). */
   SurfaceContact SphereVsWall(double x, double y, double z, double r, std::size_t w) const {
     const Wall& wall = walls_[w];
     SurfaceContact c;
     if (z - r > wall.height) return c;
     const double d = geometry::Dot({x - wall.point[0], y - wall.point[1]}, wall.inward);
+    if (d < -r) return c;
     c.depth = r - d;
     c.normal = {wall.inward[0], wall.inward[1], 0};
     c.point = {x - d * wall.inward[0], y - d * wall.inward[1], z};

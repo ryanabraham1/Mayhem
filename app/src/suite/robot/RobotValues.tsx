@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FolderGit2, RefreshCw, SlidersHorizontal } from "lucide-react";
 import { applyEdit } from "../core/review/edit.ts";
 import { settingsOf, WORKTREE, type Snapshot } from "../core/review/report.ts";
@@ -17,13 +17,25 @@ export function RobotValues() {
   const [error, setError] = useState<string>();
   const [editing, setEditing] = useState<EditTarget>();
 
+  // Another repo (the open project switched): nothing of the last one's code left on screen.
+  const [shownRepo, setShownRepo] = useState(repo);
+  if (shownRepo !== repo) {
+    setShownRepo(repo);
+    setSnapshot(undefined);
+    setError(undefined);
+    setEditing(undefined);
+  }
+  const repoRef = useRef(repo);
+  repoRef.current = repo;
   const load = useCallback(async () => {
     if (!desktop || !repo) return;
     try {
-      setSnapshot(await invoke<Snapshot>("review_snapshot", { repo, rev: WORKTREE }));
+      const next = await invoke<Snapshot>("review_snapshot", { repo, rev: WORKTREE });
+      if (repoRef.current !== repo) return;
+      setSnapshot(next);
       setError(undefined);
     } catch (e) {
-      setError(String(e));
+      if (repoRef.current === repo) setError(String(e));
     }
   }, [repo]);
   useEffect(() => {
