@@ -3042,14 +3042,20 @@ svg.mx-field {
 .mx-remote-list label:hover {
   background: var(--mx-surface-2);
 }
-.mx-remote-list label span {
+.mx-remote-name {
   flex: 1;
-  font-family: var(--mx-mono);
-  font-size: 12px;
   min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.mx-remote-name b {
+  font: 400 12px var(--mx-mono);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.mx-remote-list label.match b {
+  font-weight: 650;
 }
 .mx-remote-list label small {
   color: var(--mx-muted);

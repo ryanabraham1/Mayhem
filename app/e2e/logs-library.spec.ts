@@ -52,3 +52,34 @@ test("pulls a log off the robot into the library, finds its problems, shares it 
   await expect(page.getByRole("button", { name: /AdvantageScope/ })).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("library.png") });
 });
+
+test("the robot's log list says which logs are matches, selects them all at once and totals their size", async ({ page }, info) => {
+  const repo = mkdtempSync(join(tmpdir(), "mayhem-match-logs-"));
+  execFileSync("git", ["init", "-q", "-b", "main", repo]);
+  const robotLogs = join(repo, "robot-logs");
+  mkdirSync(robotLogs);
+  const names = ["FRC_20260314_152030.wpilog", "FRC_20260314_172030_CASD_Q12.wpilog", "akit_26-03-14_18-05-10_casd_e3.wpilog"];
+  names.forEach((name, i) => writeFileSync(join(robotLogs, name), new Uint8Array(1000 * (i + 1))));
+  const bridge = await desktop(page, repo);
+  bridge.robot = { ...bridge.robot, logs: robotLogs };
+  await page.goto("/");
+  await page.getByRole("button", { name: "Logs", exact: true }).click();
+  await page.getByRole("button", { name: "Set up robot collection" }).click();
+  await page.getByRole("button", { name: "List robot logs" }).click();
+
+  const match = page.locator("label", { hasText: names[1] });
+  await expect(match).toContainText("Qualification 12");
+  await expect(match).toContainText("CASD");
+  await expect(page.locator("label", { hasText: names[2] })).toContainText("Playoff 3");
+  await expect(page.getByText(/^3 logs, /)).toBeVisible();
+
+  // Every match log at once; the one chosen by hand stays chosen when they are cleared.
+  await page.getByRole("checkbox", { name: names[0] }).check();
+  await page.getByRole("button", { name: "Select match logs (2)" }).click();
+  await expect(page.getByRole("button", { name: "Download selected (3)" })).toBeEnabled();
+  await expect(page.getByText(/^3 logs, .* selected of 3 logs/)).toBeVisible();
+  await page.screenshot({ path: info.outputPath("match-logs.png") });
+  await page.getByRole("button", { name: "Clear match logs" }).click();
+  await expect(page.getByText(/^1 log, .* selected of 3 logs/)).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: names[0] })).toBeChecked();
+});

@@ -17,6 +17,8 @@ import {
 import { desktop } from "../native";
 import { robotAddresses, useLive, useRobot } from "../robot";
 import { useLogLibrary } from "../logLibrary";
+import { parseLogName } from "../logName";
+import type { RemoteLog } from "../native";
 import { syncDefaults, teamSite, type LogSync, type UploadDetail } from "../logSync";
 import { normalizeFolder } from "../logFolders";
 import { SignalsEditor } from "../SignalsEditor";
@@ -245,23 +247,54 @@ export function CollectionPanel() {
           {sync.lastChecked && !sync.status && `Checked ${timeAgo(sync.lastChecked)}`}
         </span>
       </div>
+      <RemoteLogs sync={sync} />
+    </Panel>
+  );
+}
+
+/** The logs on the robot (or in the folder): what each one is, which are matches, and how much is chosen. */
+function RemoteLogs({ sync }: { sync: LogSync }) {
+  const { config } = sync;
+  if (!sync.remote.length)
+    return (
       <div className="mx-remote-list">
-        {sync.remote.map((log) => (
-          <label key={log.path}>
-            <input
-              type="checkbox"
-              checked={c.selected.includes(log.path)}
-              onChange={(e) => sync.toggleSelected(log.path, e.target.checked)}
-            />
-            <span>{log.name}</span>
+        <p>{config.source === "folder" ? "List the folder to pick specific logs." : "List the robot’s files to pick specific logs."}</p>
+      </div>
+    );
+  const chosen = new Set(config.selected);
+  const logs = sync.remote.map((log) => ({ ...log, ...parseLogName(log.name) }));
+  const matches = logs.filter((log) => log.match).map((log) => log.path);
+  const allMatches = matches.every((path) => chosen.has(path));
+  const size = (list: RemoteLog[]) => `${list.length} ${list.length === 1 ? "log" : "logs"}, ${formatBytes(list.reduce((sum, log) => sum + log.size, 0))}`;
+  const picked = logs.filter((log) => chosen.has(log.path));
+  return (
+    <>
+      <div className="mx-remote-list">
+        {logs.map((log) => (
+          <label key={log.path} className={log.match ? "match" : undefined}>
+            <input type="checkbox" checked={chosen.has(log.path)} onChange={(e) => sync.toggleSelected(log.path, e.target.checked)} />
+            <span className="mx-remote-name">
+              <b>{log.name}</b>
+              {log.time && (
+                <small>
+                  {[log.time.toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }), log.event].filter(Boolean).join(" · ")}
+                </small>
+              )}
+            </span>
+            {log.match && <Badge tone="accent">{log.match}</Badge>}
             <small>{formatBytes(log.size)}</small>
           </label>
         ))}
-        {!sync.remote.length && (
-          <p>{c.source === "folder" ? "List the folder to pick specific logs." : "List the robot’s files to pick specific logs."}</p>
-        )}
       </div>
-    </Panel>
+      <div className="mx-remote-head">
+        {matches.length > 0 && (
+          <Button size="sm" onClick={() => sync.select(matches, !allMatches)}>
+            {allMatches ? "Clear match logs" : `Select match logs (${matches.length})`}
+          </Button>
+        )}
+        <span className="mx-remote-status">{picked.length ? `${size(picked)} selected of ${size(logs)}` : size(logs)}</span>
+      </div>
+    </>
   );
 }
 
