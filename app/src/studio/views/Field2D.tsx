@@ -33,6 +33,8 @@ import {
   withOptions,
   withType,
   type FieldDim,
+  CAMERA_ASPECTS,
+  CAMERA_FOVS,
   type FieldObjectOptions,
   type FieldType,
 } from "./fieldObjects";
@@ -203,7 +205,7 @@ export function timesBetween(log: LogData, key: string, t0: number, t1: number, 
 }
 
 const keyOf = (id: string) => id.split("#")[0];
-const shortName = (id: string) =>
+export const shortName = (id: string) =>
   id
     .replace(/\u0000/g, " ")
     .split("/")
@@ -326,11 +328,8 @@ export function Field2D({ pane }: { pane: Pane }) {
       const lg = st.log;
       const posesAt = (sig: PaneSignal, t: number) => (lg ? poses2(lg.valueAt(sig.id, t), lg.signal(sig.id)?.type).filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y)) : []);
       const visible = pane.signals.filter((x) => !x.hidden);
-      // 3D-only types (a pane shown in 3D before) draw as their nearest 2D kind, or not at all.
-      const typed = visible.flatMap((sig) => {
-        const type = as2d(typeOf(pane, sig));
-        return type ? [{ sig, type, opts: objectOptions(pane, sig) }] : [];
-      });
+      // 3D-only types (a pane shown in 3D before) draw as their nearest 2D kind.
+      const typed = visible.map((sig) => ({ sig, type: as2d(typeOf(pane, sig)), opts: objectOptions(pane, sig) }));
       const parentOf = parents(pane);
       const lead = follow ? typed.find((x) => x.type === "robot") : undefined;
       const leadPose = lead ? posesAt(lead.sig, time)[0] : undefined;
@@ -388,7 +387,7 @@ export function Field2D({ pane }: { pane: Pane }) {
         ctx.stroke();
         ctx.globalAlpha = 1;
       };
-      const order: FieldType[] = ["trajectory", "points", "arrow", "ghost", "robot"];
+      const order: FieldType[] = ["trajectory", "points", "arrow", "ghost", "robot", "camera"];
       const drawn: Drawn[] = [];
       for (const { sig, type, opts } of [...typed].sort((a, b) => order.indexOf(a.type) - order.indexOf(b.type))) {
         if (type === "heatmap" || CHILD_TYPES.includes(type)) continue;
@@ -412,6 +411,30 @@ export function Field2D({ pane }: { pane: Pane }) {
         }
         if (type === "arrow") {
           for (const p of posesAt(sig, time).map(toBlue)) drawArrow(ctx, p, 1.2, opts.position ?? "center", color, px, ppm);
+          continue;
+        }
+        // Lines from a robot, ghost or camera to the vision targets attached to it.
+        const sightLines = (p: Pose2, alpha = 1) => {
+          for (const c of typed) {
+            if (c.type !== "vision" || parentOf.get(c.sig) !== sig) continue;
+            ctx.strokeStyle = colorOf(c.sig);
+            ctx.globalAlpha = 0.85 * alpha;
+            ctx.lineWidth = Math.max(1.5, (c.opts.bold ? 0.075 : 0.025) * ppm);
+            for (const t of posesAt(c.sig, time).map(toBlue)) {
+              ctx.beginPath();
+              ctx.moveTo(...px(p.x, p.y));
+              ctx.lineTo(...px(t.x, t.y));
+              ctx.stroke();
+            }
+            ctx.globalAlpha = 1;
+          }
+        };
+        if (type === "camera") {
+          for (const p of posesAt(sig, time).map(toBlue)) {
+            sightLines(p);
+            drawCamera(ctx, p, color, px, ppm);
+            drawn.push({ pose: p, sig, type });
+          }
           continue;
         }
         // Robots and ghosts, with what is attached to them.
@@ -449,18 +472,7 @@ export function Field2D({ pane }: { pane: Pane }) {
         }
         const bumpers = type === "robot" && opts.alliance ? (red ? theme.redAlliance : theme.blue) : color;
         for (const p of blue) {
-          for (const c of children.filter((c) => c.type === "vision")) {
-            ctx.strokeStyle = colorOf(c.sig);
-            ctx.globalAlpha = 0.85 * fade;
-            ctx.lineWidth = Math.max(1.5, (c.opts.bold ? 0.075 : 0.025) * ppm);
-            for (const t of posesAt(c.sig, time).map(toBlue)) {
-              ctx.beginPath();
-              ctx.moveTo(...px(p.x, p.y));
-              ctx.lineTo(...px(t.x, t.y));
-              ctx.stroke();
-            }
-            ctx.globalAlpha = 1;
-          }
+          sightLines(p, fade);
           drawRobot(ctx, p, robotLength, robotWidth, bumpers, px, ppm, type === "ghost", fade);
           for (const c of children.filter((c) => c.type === "swerve"))
             drawModules(ctx, p, robotLength, robotWidth, moduleStates(lg.valueAt(c.sig.id, time), c.sig.id), c.opts.order ?? SWERVE_ORDERS[0].id, colorOf(c.sig), px, ppm);
@@ -720,6 +732,16 @@ function typeOptions(type: FieldType, o: FieldObjectOptions, patch: (o: FieldObj
       ];
     case "aprilTag":
       return APRILTAG_VARIANTS.map((v) => ({ label: v.label, checked: (o.variant ?? APRILTAG_VARIANTS[0].id) === v.id, run: () => patch({ variant: v.id }) }));
+    case "camera":
+      // The lens matters where the camera is looked through.
+      if (dim === "2d") return [];
+      return [
+        { label: "Field of view: the robot model's", checked: o.fov === undefined, run: () => patch({ fov: undefined }) },
+        ...CAMERA_FOVS.map((fov) => ({ label: `Field of view: ${fov}° across`, checked: o.fov === fov, run: () => patch({ fov }) })),
+        { separator: true },
+        { label: "Picture: the robot model's", checked: o.aspect === undefined, run: () => patch({ aspect: undefined }) },
+        ...CAMERA_ASPECTS.map((a) => ({ label: `Picture: ${a.label}`, checked: o.aspect === a.id, run: () => patch({ aspect: a.id }) })),
+      ];
     case "swerve":
       return SWERVE_ORDERS.map((r) => ({ label: `Modules ${r.label}`, checked: (o.order ?? SWERVE_ORDERS[0].id) === r.id, run: () => patch({ order: r.id }) }));
     case "rotation":
@@ -835,6 +857,24 @@ function drawArrow(ctx: CanvasRenderingContext2D, p: Pose2, size: number, positi
   ctx.moveTo(...at(0, size * (i === 0 ? 0.15 : 0.1)));
   ctx.lineTo(...at(0, -size * (i === 0 ? 0.15 : 0.1)));
   ctx.stroke();
+}
+
+/** A camera at a pose: its lens hood in front, its body behind in its color. At least 14 px long, however far the field is zoomed out. */
+function drawCamera(ctx: CanvasRenderingContext2D, p: Pose2, color: string, px: (x: number, y: number) => [number, number], ppm: number) {
+  const at = onRobot(p, px);
+  const unit = Math.max(0.0254 * 2, 14 / 2.9 / ppm); // meters per unit of the shape below
+  const shape = (points: [number, number][], fill: string, stroke: string) => {
+    ctx.fillStyle = fill;
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = Math.max(1.25, 0.4 * unit * ppm);
+    ctx.beginPath();
+    points.forEach(([x, y], i) => (i ? ctx.lineTo(...at(x * unit, y * unit)) : ctx.moveTo(...at(x * unit, y * unit))));
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  };
+  shape([[-1.4, 0.8], [0, 1.4], [0, -1.4], [-1.4, -0.8]], "#222", "#fff");
+  shape([[-1.4, 1.6], [-2.9, 1.6], [-2.9, -1.6], [-1.4, -1.6]], color, "#222");
 }
 
 const CORNERS: Record<string, [number, number]> = { FL: [1, 1], FR: [1, -1], BL: [-1, 1], BR: [-1, -1] };

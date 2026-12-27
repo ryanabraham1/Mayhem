@@ -19,14 +19,14 @@ export type FieldType =
   | "swerve"
   | "rotation"
   | "points"
+  | "camera"
   // The 3D field's own (AdvantageScope's 3D Field types): drawn only there.
   | "component"
   | "mechanism"
   | "gamePiece"
   | "aprilTag"
   | "aprilTagIds"
-  | "axes"
-  | "camera";
+  | "axes";
 /** Which field a source list is for: the 3D field has more types, and calls the arrow a cone. */
 export type FieldDim = "2d" | "3d";
 export type HeatRange = "enabled" | "auto" | "teleop" | "teleop-no-endgame" | "full" | "visible";
@@ -53,6 +53,9 @@ export interface FieldObjectOptions {
   plane?: "xz" | "yz";
   /** AprilTag: family and printed size, AdvantageScope's variant ("36h11-6.5in", "16h5-6in"). */
   variant?: string;
+  /** Camera: its horizontal field of view in degrees, and its picture's width over height ("fill": the pane's). Without either, the robot model's camera's lens. */
+  fov?: number;
+  aspect?: number | "fill";
 }
 
 export const FIELD_TYPES: { id: FieldType; label: string; hint: string }[] = [
@@ -71,14 +74,21 @@ export const FIELD_TYPES: { id: FieldType; label: string; hint: string }[] = [
   { id: "aprilTag", label: "AprilTag", hint: "An AprilTag at each pose" },
   { id: "aprilTagIds", label: "AprilTag IDs", hint: "Numbers the AprilTags above it" },
   { id: "axes", label: "Axes", hint: "X, Y and Z axes at each pose" },
-  { id: "camera", label: "Camera override", hint: "Puts the robot camera view at this field pose (a turret camera)" },
+  { id: "camera", label: "Camera", hint: "A camera at each pose; the 3D field can look through it" },
 ];
 /** Types only the 3D field draws. */
-export const THREE_D_TYPES: FieldType[] = ["component", "mechanism", "gamePiece", "aprilTag", "aprilTagIds", "axes", "camera"];
+export const THREE_D_TYPES: FieldType[] = ["component", "mechanism", "gamePiece", "aprilTag", "aprilTagIds", "axes"];
 export const typeLabel = (type: FieldType, dim: FieldDim = "2d") => (dim === "3d" && type === "arrow" ? "Cone" : (FIELD_TYPES.find((t) => t.id === type)?.label ?? type));
-/** What a 3D-only type is on the 2D field: a dot, or nothing (undefined). */
-export const as2d = (type: FieldType): FieldType | undefined =>
-  type === "gamePiece" || type === "aprilTag" || type === "axes" ? "points" : type === "camera" ? undefined : type;
+/** What a 3D-only type is on the 2D field: a dot. */
+export const as2d = (type: FieldType): FieldType => (type === "gamePiece" || type === "aprilTag" || type === "axes" ? "points" : type);
+/** A camera's choices: horizontal fields of view, and picture shapes. */
+export const CAMERA_FOVS = [50, 60, 70, 80, 90, 100, 110, 120];
+export const CAMERA_ASPECTS: { id: number | "fill"; label: string }[] = [
+  { id: 4 / 3, label: "4:3" },
+  { id: 16 / 10, label: "16:10" },
+  { id: 16 / 9, label: "16:9" },
+  { id: "fill", label: "Fills the view" },
+];
 export const APRILTAG_VARIANTS = [
   { id: "36h11-6.5in", label: "36h11, 6.5 in" },
   { id: "16h5-6in", label: "16h5, 6 in" },
@@ -171,7 +181,7 @@ export function typesFor(type: string | undefined, kind?: string, dim: FieldDim 
   if (/^Translation[23]d$/.test(t)) return ["vision", "heatmap", "points"];
   if (/^Translation[23]d\[\]$/.test(t)) return ["trajectory", "vision", "heatmap", "points"];
   if (/(Swerve|Differential)Sample\[\]|^Trajectory$/.test(t)) return ["trajectory", "arrow", "robot", "ghost", "heatmap", "points"];
-  return ["robot", "ghost", "trajectory", "vision", "heatmap", "arrow", "points"];
+  return ["robot", "ghost", "trajectory", "vision", "heatmap", "arrow", "points", "camera"];
 }
 
 /** AdvantageScope's 3D Field types, by the value's type. */
@@ -240,19 +250,22 @@ export function addFieldSource(paneId: string, id: string) {
 
 /**
  * For each source that attaches to a robot (vision, swerve, rotation, component, mechanism), the robot
- * or ghost listed above it, else the first robot; for AprilTag IDs, the AprilTag source above them.
+ * or ghost listed above it, else the first robot; vision targets also attach to a camera, when that is
+ * nearest above; for AprilTag IDs, the AprilTag source above them.
  */
 export function parents(pane: Pane, typeFn: (sig: PaneSignal) => FieldType = (sig) => typeOf(pane, sig)): Map<PaneSignal, PaneSignal | undefined> {
   const out = new Map<PaneSignal, PaneSignal | undefined>();
   let last: PaneSignal | undefined;
   let lastTag: PaneSignal | undefined;
+  let viewer: PaneSignal | undefined; // what vision targets are seen from
   const firstRobot = pane.signals.find((x) => typeFn(x) === "robot");
   for (const sig of pane.signals) {
     const type = typeFn(sig);
-    if (type === "robot" || type === "ghost") last = sig;
+    if (type === "robot" || type === "ghost") last = viewer = sig;
+    if (type === "camera") viewer = sig;
     if (type === "aprilTag") lastTag = sig;
     if (type === "aprilTagIds") out.set(sig, lastTag);
-    else if (CHILD_TYPES.includes(type)) out.set(sig, last ?? firstRobot);
+    else if (CHILD_TYPES.includes(type)) out.set(sig, (type === "vision" ? viewer : last) ?? firstRobot);
   }
   return out;
 }
