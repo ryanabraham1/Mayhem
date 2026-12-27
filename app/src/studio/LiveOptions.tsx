@@ -1,6 +1,6 @@
 /** The Live robot section's options: where live data comes from, what is received, and how long it's kept. */
 import { usePrefs, DEFAULT_PREFS, DISCARD_CHOICES } from "./prefs";
-import { useStudio } from "./store";
+import { useStudio, type LiveSource } from "./store";
 import { Seg } from "./Seg";
 import "./studio-io.css";
 
@@ -17,16 +17,19 @@ export function LiveOptions() {
     <div className="st-live-options" aria-label="Live options">
       <div className="st-field-row">
         <span>Source</span>
-        <Seg
-          name="Live source"
-          small
+        <select
+          className="st-select"
+          aria-label="Live source"
           value={live ? (live.source ?? "nt") : source}
-          onChange={(v) => set({ liveSource: v })}
-          options={[
-            { value: "nt", label: "NetworkTables", disabled: !!live, title: "The robot's NetworkTables (port 5810)" },
-            { value: "phoenix", label: "Phoenix", disabled: !!live, title: "The robot's Phoenix Diagnostics server (port 1250): Phoenix 6 devices' signals" },
-          ]}
-        />
+          disabled={!!live}
+          onChange={(e) => set({ liveSource: e.target.value as LiveSource })}
+          title={live ? "Disconnect to pick another source" : undefined}
+        >
+          <option value="nt">NetworkTables (robot or simulator)</option>
+          <option value="phoenix">Phoenix 6 devices</option>
+          <option value="systemcore">SystemCore diagnostics</option>
+          <option value="ds">Driver Station on this computer</option>
+        </select>
       </div>
       <div className="st-field-row">
         <span>Receive</span>
@@ -68,7 +71,7 @@ export function useLiveSettingsSummary(): string[] {
   const source = usePrefs((p) => p.liveSource);
   const live = useStudio((s) => s.live);
   return [
-    (live?.source ?? source) === "phoenix" ? "Phoenix" : "",
+    { nt: "", phoenix: "Phoenix", systemcore: "SystemCore", ds: "Driver Station" }[live?.source ?? source],
     liveMode === "lowBandwidth" ? "Fields in use" : "",
     discard === DEFAULT_PREFS.discardMinutes ? "" : discard === null ? "Keep all" : `Keep ${discardLabel(discard)}`,
   ].filter(Boolean);

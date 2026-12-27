@@ -14,18 +14,26 @@ const ENABLED = [/^DS:enabled$/, /^\/DriverStation\/Enabled$/i, /\/DriverStation
 const AUTO = [/^DS:autonomous$/, /^\/DriverStation\/Autonomous$/i, /\/DriverStation\/Autonomous$/i];
 const TEST = [/^DS:test$/, /\/DriverStation\/Test$/i];
 const CONTROL_WORD = [/^DS:controlWord$/, /(^|[/:])DriverStation\/ControlWord$/i];
+/** What the 2027 FIRST Driver Station sends the robot, in its own log or as SystemCore reports it. */
+const DS_CONTROL = [/^DS:\/Dscomm\/Control\/Robot\/ControlData$/, /(^|\/)Netcomm\/Control\/(Robot\/)?ControlData$/];
 /** `ControlWord.robotMode`, by name (the logged schema's enum) and by number (a schema without one). */
 const AUTONOMOUS = new Set<unknown>(["autonomous", 1]);
 const UTILITY = new Set<unknown>(["utility", 3]);
 
-function find(log: LogData, tests: RegExp[], type: string) {
+function find(log: LogData, tests: RegExp[], type?: string) {
   // Under its own name first, then in logs opened together (/Log0/DS:enabled).
   for (const name of [(n: string) => n, removeMergePrefix])
     for (const test of tests) {
-      const e = log.entries.find((x) => x.type === type && test.test(name(x.name)));
+      const e = log.entries.find((x) => (!type || x.type === type) && test.test(name(x.name)));
       if (e) return e;
     }
   return undefined;
+}
+
+/** A text signal as 0/1: whether it says `word`. */
+function textIs(log: LogData, id: string, word: string): NumberSeries | null {
+  const s = log.texts(id);
+  return s && { t: Float64Array.from(s.t), v: Float64Array.from(s.v, (v) => (v.toLowerCase() === word ? 1 : 0)) };
 }
 
 /** Whether an entry is the driver station's packed control word. */
@@ -38,7 +46,12 @@ export function modeSignals(log: LogData, loose = false): ModeSignals | null {
     return e ? log.numbers(e.key) : null;
   };
   const enabled = booleans(ENABLED);
-  if (enabled) return { enabled, auto: booleans(loose ? [...AUTO, /(^|\/)Autonomous$/] : AUTO), test: booleans(TEST) };
+  if (enabled) {
+    // AdvantageKit 2027 names the mode in one string.
+    const mode = find(log, [/\/DriverStation\/RobotMode$/i], "string");
+    const auto = booleans(loose ? [...AUTO, /(^|\/)Autonomous$/] : AUTO);
+    return { enabled, auto: auto ?? (mode ? textIs(log, mode.key, "autonomous") : null), test: booleans(TEST) ?? (mode ? textIs(log, mode.key, "utility") : null) };
+  }
   const word = find(log, CONTROL_WORD, "struct:ControlWord");
   if (word) {
     const t = log.times(word.key);
@@ -51,6 +64,12 @@ export function modeSignals(log: LogData, loose = false): ModeSignals | null {
       return { t, v };
     };
     return { enabled: flag((w) => w.enabled === true), auto: flag((w) => AUTONOMOUS.has(w.robotMode)), test: flag((w) => UTILITY.has(w.robotMode)) };
+  }
+  const control = find(log, DS_CONTROL);
+  const on = control && log.numbers(`${control.key}#ControlWord/enabled`);
+  if (on) {
+    const mode = (name: string) => textIs(log, `${control.key}#ControlWord/robotMode`, name);
+    return { enabled: on, auto: mode("autonomous"), test: mode("utility") };
   }
   if (!loose) return null;
   const any = booleans([/(^|\/)Enabled$/]);

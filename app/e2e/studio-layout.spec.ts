@@ -158,7 +158,7 @@ test("the library shows the open log; Live robot folds away above the signals wh
   await expect(live.getByLabel("Robot address")).toBeVisible();
   const settings = live.getByRole("button", { name: "Live data settings" });
   await settings.click();
-  await live.getByRole("radio", { name: "Phoenix" }).check();
+  await live.getByLabel("Live source").selectOption({ label: "Phoenix 6 devices" });
   await settings.click();
   // Closed, the settings that aren't the default are named.
   await expect(live).toContainText("Settings: Phoenix");

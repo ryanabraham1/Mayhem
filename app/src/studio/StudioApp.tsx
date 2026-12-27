@@ -364,7 +364,9 @@ function RobotSection({ defaultAddress, setRobot, simRunning }: { defaultAddress
   const setSettingsOpen = (settingsOpen: boolean) => useRobotUi.setState({ settingsOpen });
   const changed = useLiveSettingsSummary();
   const insecure = typeof location !== "undefined" && location.protocol === "https:";
+  const source = usePrefs((p) => p.liveSource);
   const connect = () => {
+    if (source === "ds") return useStudio.getState().connectLive("localhost", { source });
     const a = address.trim() || defaultAddress || "sim";
     if (setRobot) setRobot(a);
     else
@@ -373,7 +375,7 @@ function RobotSection({ defaultAddress, setRobot, simRunning }: { defaultAddress
       } catch {
         /* storage blocked */
       }
-    useStudio.getState().connectLive(a, { source: usePrefs.getState().liveSource });
+    useStudio.getState().connectLive(a, { source });
   };
   // The app's own simulation: connecting to it leaves the robot address (the real robot's) as it is.
   const connectSim = () => useStudio.getState().connectLive("sim", { source: "nt" });
@@ -456,9 +458,13 @@ function RobotSection({ defaultAddress, setRobot, simRunning }: { defaultAddress
             connect();
           }}
         >
-          <label className="st-search st-lib-address">
-            <input value={address} onChange={(e) => setAddress(e.target.value)} placeholder={defaultAddress || "Team, address or sim"} aria-label="Robot address" title="Enter a team number, an address, or sim for a local simulator" spellCheck={false} />
-          </label>
+          {source === "ds" ? (
+            <p className="st-lib-note">The FIRST Driver Station on this computer</p>
+          ) : (
+            <label className="st-search st-lib-address">
+              <input value={address} onChange={(e) => setAddress(e.target.value)} placeholder={defaultAddress || "Team, address or sim"} aria-label="Robot address" title="Enter a team number, an address, or sim for a local simulator" spellCheck={false} />
+            </label>
+          )}
           <button type="submit" className={simRunning ? "st-btn st-btn-sm" : "st-btn st-btn-sm st-btn-primary"}>
             <Radio size={13} /> Connect
           </button>

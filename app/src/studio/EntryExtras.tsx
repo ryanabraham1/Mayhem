@@ -307,5 +307,5 @@ export function ResizeHandle() {
 /** Whether the open log is live from NetworkTables (so values can be sent). */
 export function useCanTune() {
   const live = useStudio((s) => s.live);
-  return !!live && live.source !== "phoenix" && live.state === "connected";
+  return !!live && !live.source && live.state === "connected";
 }

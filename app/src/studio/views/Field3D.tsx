@@ -31,7 +31,7 @@ import { FieldSources, heatmapCanvas, inRange, seasonFor, timesBetween } from ".
 import { AssignFooter, POSE_GROUPS } from "./AssignFooter";
 import { bestKind } from "../actions";
 import { RobotSetup } from "./RobotSetup";
-import { mechanismOf } from "./MechanismView";
+import { mechanismOf, rootPosition } from "./MechanismView";
 import type { MenuItem } from "../Menu";
 import { setSignalOptions } from "../signalOptions";
 import { SWERVE_ORDERS, objectOptions, parents, rotationOf, type3d, type FieldType } from "./fieldObjects";
@@ -439,8 +439,7 @@ function mechanismLines(log: LogData, prefix: string, time: number, cache: Map<s
     for (const c of lig.children) walk(c, ex, ey, angle);
   };
   for (const r of m.roots) {
-    const x = Number(value(`${r.path}/x`)) || 0,
-      y = Number(value(`${r.path}/y`)) || 0;
+    const [x, y] = rootPosition(log, `${prefix}/${r.path}`, time);
     for (const lig of r.ligaments) walk(lig, x, y, 0);
   }
   return { width, lines };

@@ -1,7 +1,8 @@
 import { lazy, Suspense, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { CAMERAS, cameraOf } from "./views/cameraModes.ts";
 import { Activity, Box, Camera, Columns2, Gamepad2, Info, ListChecks, Map as MapIcon, Maximize2, Minimize2, Rows2, ScatterChart, Settings, Sigma, Table2, Terminal, Video, Wrench, X, Move3d, Navigation2 } from "lucide-react";
-import { activeDashboard, autoDashboard, isFieldKind, MENU_KINDS, PANE_LABEL, viewLabel, type Dashboard, type Pane, type PaneKind, type Side, type Tile } from "./core/layout.ts";
+import { dashboardFor } from "./core/dsDashboard.ts";
+import { activeDashboard, isFieldKind, MENU_KINDS, PANE_LABEL, viewLabel, type Dashboard, type Pane, type PaneKind, type Side, type Tile } from "./core/layout.ts";
 import { useStudio } from "./store";
 import { SIGNAL_MIME } from "./EntryBrowser";
 import { droppedSignals } from "./EntryExtras";
@@ -403,8 +404,7 @@ export function DashboardView({ d, maximized, setMaximized }: { d: Dashboard; ma
               <button
                 className="st-btn"
                 onClick={() => {
-                  const entries = log.entries.map((e) => ({ id: e.key, name: e.name, type: e.type }));
-                  const { root, panes } = autoDashboard(entries);
+                  const { root, panes } = dashboardFor(log);
                   useStudio.getState().changeDashboard((current) => ({ ...current, root, panes }), d.id);
                 }}
               >

@@ -32,7 +32,7 @@ export interface AxisModel {
 
 export interface DiscreteModel {
   sig: PaneSignal;
-  mode: "stripes" | "graph" | "alerts";
+  mode: "stripes" | "graph" | "samples" | "alerts";
   alerts: Alert[][] | null;
   rows: number;
 }
@@ -70,7 +70,7 @@ export function buildModel(pane: Pane, log: LogData | null): GraphModel {
       const rows = alertRows(alertSpans(log, group), log.end);
       discrete.push({ sig: s, mode: "alerts", alerts: rows, rows: Math.max(1, rows.length) });
     } else if (s.axis === "discrete" || (log && log.signal(s.id) && !isNumericSignal(log, s.id))) {
-      if (!log || log.signal(s.id)) discrete.push({ sig: s, mode: s.discrete === "graph" ? "graph" : "stripes", alerts: null, rows: 1 });
+      if (!log || log.signal(s.id)) discrete.push({ sig: s, mode: s.discrete === "graph" || s.discrete === "samples" ? s.discrete : "stripes", alerts: null, rows: 1 });
     } else numeric.push(s);
   }
   const axis = (side: Side): AxisModel => {
@@ -238,6 +238,44 @@ export function drawNumeric(ctx: CanvasRenderingContext2D, m: GraphModel, L: Lay
   }
 }
 
+/** A tick for every logged value: full height where the value changed (with the new value beside it), short where the
+ * same value was logged again. Samples closer than a pixel share one tick. */
+function drawSamples(ctx: CanvasRenderingContext2D, t: ArrayLike<number>, v: string[], from: number, t1: number, x: (t: number) => number, top: number, color: string, theme: Theme) {
+  const short = STRIP * 0.45;
+  ctx.fillStyle = color;
+  let last = NaN,
+    lastChanged = false;
+  let label: { text: string; at: number } | null = null;
+  const write = (end: number) => {
+    if (!label) return;
+    const room = Math.floor((end - label.at - 8) / 6.6);
+    if (room >= 2) {
+      ctx.fillStyle = theme.text;
+      ctx.fillText(label.text.length > room ? `${label.text.slice(0, room - 1)}…` : label.text, label.at + 5, top + STRIP / 2 - 2);
+      ctx.fillStyle = color;
+    }
+    label = null;
+  };
+  for (let k = from; k < t.length && t[k] <= t1; k++) {
+    const px = Math.round(x(t[k]));
+    const changed = k === 0 || v[k] !== v[k - 1];
+    if (changed) {
+      write(px);
+      label = { text: v[k], at: px };
+    }
+    if (px === last && (lastChanged || !changed)) continue;
+    ctx.globalAlpha = changed ? 1 : 0.55;
+    ctx.fillRect(px - 0.75, changed ? top : top + STRIP - short, 1.5, changed ? STRIP : short);
+    ctx.globalAlpha = 1;
+    last = px;
+    lastChanged = changed;
+  }
+  write(Infinity);
+}
+
+/** The height of the robot mode bar along the top of the plot. */
+export const MODE_BAR = 5;
+
 /** Discrete rows under the plot: stripes, square-wave graphs, and alert bars. */
 export function drawDiscrete(ctx: CanvasRenderingContext2D, m: GraphModel, log: LogData, L: Layout, t0: number, t1: number, theme: Theme) {
   const x = (t: number) => L.left + ((t - t0) / (t1 - t0)) * (L.right - L.left);
@@ -287,6 +325,11 @@ export function drawDiscrete(ctx: CanvasRenderingContext2D, m: GraphModel, log: 
       const mid = (lo + hi) >> 1;
       if (t[mid] < t0) lo = mid + 1;
       else hi = mid;
+    }
+    if (d.mode === "samples") {
+      drawSamples(ctx, t, v, lo, t1, x, top, color, theme);
+      ctx.restore();
+      continue;
     }
     const isBool = log.signal(d.sig.id)?.kind === "boolean";
     let shade = 0;

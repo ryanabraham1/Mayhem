@@ -141,11 +141,29 @@ export function fieldImageFor(options: Record<string, unknown> | undefined): Fie
 
 export const INCHES = 0.0254;
 
-// Controllers. Indices are as the Driver Station and WPILib number them: buttons from 1, axes and POVs from 0.
+// Controllers. Indices are as the driver station and WPILib numbered them up to 2026: buttons from 1, axes and POVs
+// from 0. `sdlPart` gives a part's 2027 numbers.
 export type JoystickPart =
   | { type: "button"; name: string; center: [number, number]; size: [number, number]; ellipse?: boolean; button?: number; pov?: "up" | "right" | "down" | "left" }
   | { type: "stick"; name: string; center: [number, number]; radius: number; x: number; y: number; button: number }
   | { type: "axis"; name: string; center: [number, number]; size: [number, number]; axis: number };
+
+/** The 2027 (SDL) numbers of each gamepad input by the name it has here, as WPILib 2027's Gamepad class lists them. */
+const SDL_BUTTONS: Record<string, number> = {
+  A: 0, Cross: 0, B: 1, Circle: 1, X: 2, Square: 2, Y: 3, Triangle: 3,
+  Back: 4, "Share / Create": 4, PS: 5, Start: 6, Options: 6,
+  "Left stick": 7, "Right stick": 8, "Left bumper": 9, L1: 9, "Right bumper": 10, R1: 10,
+  "D-pad up": 11, "D-pad down": 12, "D-pad left": 13, "D-pad right": 14, Touchpad: 20,
+};
+const SDL_AXES: Record<string, number> = { "Left trigger": 4, L2: 4, "Right trigger": 5, R2: 5 };
+
+/** A part as a 2027 log numbers it. A D-pad arrow lights from its own button or the POV. */
+export function sdlPart(part: JoystickPart): JoystickPart {
+  if (part.type === "axis") return { ...part, axis: SDL_AXES[part.name] ?? part.axis };
+  const button = SDL_BUTTONS[part.name];
+  if (part.type === "button") return { ...part, button };
+  return part.name === "Right stick" ? { ...part, x: 2, y: 3, button } : { ...part, x: 0, y: 1, button };
+}
 
 export interface JoystickLayout {
   id: string;
@@ -229,11 +247,13 @@ export const JOYSTICK_LAYOUTS: JoystickLayout[] = [
 ];
 
 /** The layout to start with for a controller: by its reported name when the log has it, else by its shape. */
-export function guessLayout(name: string | undefined, buttons: number, axes: number): JoystickLayout["id"] {
+export function guessLayout(name: string | undefined, buttons: number, axes: number, sdl?: { touchpad: boolean }): JoystickLayout["id"] {
   const n = (name ?? "").toLowerCase();
   if (/xbox|x-box|xinput/.test(n)) return "xbox";
   if (/dualsense|dualshock|wireless controller|ps[45]/.test(n)) return "ps";
   if (/f310|logitech dual action|gamepad f/.test(n)) return "f310";
+  // SDL gives every gamepad the same numbers, so any fits the picture; other devices have few or odd axes.
+  if (sdl) return axes < 6 ? "generic" : sdl.touchpad ? "ps" : "xbox";
   if (n) return "generic";
   if (axes === 6 && buttons >= 10 && buttons <= 11) return "xbox";
   if (axes === 6 && buttons >= 14) return "ps";

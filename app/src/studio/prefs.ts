@@ -43,7 +43,7 @@ export interface StudioPrefs {
   /** Signal sidebar width, px, once the person has set one; null fits the window (256 px, 232 on a laptop). */
   sidebarWidth: number | null;
   /** Where live data comes from: NetworkTables, or the robot's Phoenix Diagnostics server. */
-  liveSource: "nt" | "phoenix";
+  liveSource: "nt" | "phoenix" | "systemcore" | "ds";
   /** The Blue Alliance API key (AdvantageScope's "TBA API Key" preference), kept on this computer; "" when unset. */
   tbaKey: string;
   /** How every 2D and 3D field reads poses (a pane's own origin, set before this existed, still wins). */
@@ -83,7 +83,7 @@ function load(): StudioPrefs {
       liveMode: raw.liveMode === "lowBandwidth" ? "lowBandwidth" : "logging",
       discardMinutes: raw.discardMinutes === null ? null : typeof raw.discardMinutes === "number" && raw.discardMinutes > 0 ? raw.discardMinutes : DEFAULT_PREFS.discardMinutes,
       sidebarWidth: typeof raw.sidebarWidth === "number" ? clampWidth(raw.sidebarWidth) : DEFAULT_PREFS.sidebarWidth,
-      liveSource: raw.liveSource === "phoenix" ? "phoenix" : "nt",
+      liveSource: raw.liveSource === "phoenix" || raw.liveSource === "systemcore" || raw.liveSource === "ds" ? raw.liveSource : "nt",
       tbaKey: typeof raw.tbaKey === "string" ? raw.tbaKey : (localStorage.getItem(OLD_TBA_KEY) ?? "").trim(),
       coordinateSystem: COORDINATE_CHOICES.some((c) => c.id === raw.coordinateSystem) ? raw.coordinateSystem! : DEFAULT_PREFS.coordinateSystem,
       render3d: isRender(raw.render3d) ? raw.render3d : DEFAULT_PREFS.render3d,

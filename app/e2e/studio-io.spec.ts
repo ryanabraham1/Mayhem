@@ -218,7 +218,7 @@ test("live: reads a robot's Phoenix Diagnostics server", async ({ page }) => {
     const settings = section.getByRole("button", { name: "Live data settings" });
     await expect(section.getByLabel("Keep live data")).toHaveCount(0);
     await settings.click();
-    await section.getByRole("radio", { name: "Phoenix" }).check();
+    await section.getByLabel("Live source").selectOption({ label: "Phoenix 6 devices" });
     await section.getByRole("radio", { name: "Everything" }).check();
     await page.getByLabel("Robot address").fill(`localhost:${server.port}`);
     await section.getByRole("button", { name: "Connect" }).click();

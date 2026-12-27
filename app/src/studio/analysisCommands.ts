@@ -118,7 +118,7 @@ export function analysisCommands(h: CommandHelpers): Command[] {
         filter: { type: "string", description: "Derivative or integral", enum: ["none", "differentiate", "integrate"] },
         line: { type: "string", description: "Line style", enum: ["stepped", "smooth", "points"] },
         size: { type: "string", description: "Line thickness", enum: ["normal", "bold", "verybold"] },
-        discrete: { type: "string", description: "Discrete style", enum: ["stripes", "graph", "alerts"] },
+        discrete: { type: "string", description: "Discrete style", enum: ["stripes", "graph", "samples", "alerts"] },
         axis: { type: "string", description: "Axis", enum: ["left", "right", "discrete"] },
         hidden: { type: "boolean", description: "Hide (true) or show" },
       },

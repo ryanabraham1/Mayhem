@@ -59,7 +59,7 @@ export class PB {
 }
 
 // FieldDescriptorProto types and labels.
-const DOUBLE = 1,
+export const DOUBLE = 1,
   INT64 = 3,
   INT32 = 5,
   BOOL = 8,
@@ -69,22 +69,22 @@ const DOUBLE = 1,
   UINT32 = 13,
   ENUM = 14,
   SINT32 = 17;
-const OPTIONAL = 1,
+export const OPTIONAL = 1,
   REPEATED = 3;
 
-const field = (name: string, number: number, type: number, label = OPTIONAL, typeName = "", oneof?: number) => {
+export const field = (name: string, number: number, type: number, label = OPTIONAL, typeName = "", oneof?: number) => {
   const f = new PB().string(1, name).int(3, number).int(4, label).int(5, type);
   if (typeName) f.string(6, typeName);
   if (oneof !== undefined) f.int(9, oneof);
   return f;
 };
-const message = (name: string, fields: PB[], extra: (m: PB) => void = () => {}) => {
+export const message = (name: string, fields: PB[], extra: (m: PB) => void = () => {}) => {
   const m = new PB().string(1, name);
   for (const f of fields) m.message(2, f);
   extra(m);
   return m;
 };
-const file = (name: string, pkg: string, messages: PB[], enums: PB[] = []) => {
+export const file = (name: string, pkg: string, messages: PB[], enums: PB[] = []) => {
   const f = new PB().string(1, name).string(2, pkg);
   for (const m of messages) f.message(4, m);
   for (const e of enums) f.message(5, e);

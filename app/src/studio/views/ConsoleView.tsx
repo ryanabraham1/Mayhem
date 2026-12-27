@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import { ArrowDownToLine, Download, Search, X } from "lucide-react";
 import { activeDashboard, type Pane } from "../core/layout.ts";
 import type { LogData } from "../core/source.ts";
+import { dsConsoleLines, isDsConsole } from "../core/dscomm.ts";
 import { alertGroup, alertGroups, alertSpans } from "../core/graphData.ts";
 import { parseAnsi, stripAnsi, type AnsiStyle } from "../core/ansi.ts";
 import { useStudio } from "../store";
@@ -25,7 +26,7 @@ const levelOf = (text: string): ConsoleLine["level"] => (/\b(error|exception|fau
 
 /** What a console shows when nothing is dragged into it: console text signals and WPILib alerts. */
 export function defaultConsoleSources(log: LogData): string[] {
-  return [...log.entries.filter((e) => e.type === "string" && /(^messages$|console|alerts?\/(errors|warnings))/i.test(e.name)).map((e) => e.key), ...alertGroups(log)];
+  return [...log.entries.filter((e) => isDsConsole(e.name) || (e.type === "string" && /(^messages$|console|alerts?\/(errors|warnings))/i.test(e.name))).map((e) => e.key), ...alertGroups(log)];
 }
 
 /** Every line of the sources, in time order: text messages split into lines, and alerts as they are raised
@@ -37,6 +38,11 @@ export function consoleLines(log: LogData, sources: string[]): ConsoleLine[] {
     const group = alertGroup(log, id);
     if (group && (!log.signal(id) || log.signal(id)?.kind === "stringArray")) {
       groups.add(group);
+      continue;
+    }
+    if (isDsConsole(log.entry(id)?.name ?? "")) {
+      for (const line of dsConsoleLines(log, id))
+        for (const raw of line.text.split("\n")) if (raw.trim()) out.push({ t: line.t, raw, text: stripAnsi(raw), source: id, level: line.level === "info" ? levelOf(raw) : line.level, start: {} });
       continue;
     }
     const texts = log.texts(id);

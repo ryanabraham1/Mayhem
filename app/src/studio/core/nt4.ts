@@ -16,6 +16,8 @@ export interface NT4Options {
   /** "logging" (default): every topic's values. "lowBandwidth": every topic's name, but values only for the
    * topics `setWanted` names (AdvantageScope's default live mode). */
   mode?: LiveSubscribeMode;
+  /** Put before every topic's name in the recording ("DS:" for the FIRST Driver Station, as its own logs name them). */
+  prefix?: string;
 }
 
 export type LiveSubscribeMode = "logging" | "lowBandwidth";
@@ -31,6 +33,8 @@ export const LOW_BANDWIDTH_ALWAYS = [
   "/AdvantageKit/DriverStation/Test",
   "/FMSInfo/FMSControlData",
   "/DriverStation/ControlWord",
+  "/Dscomm/Control",
+  "/Netcomm/Control",
 ];
 
 /** How often the clock is synced, and how many syncs in a row may go unanswered before the robot counts as gone
@@ -81,10 +85,10 @@ function packValue(id: number, timeUs: number, typeId: number, value: number | b
 }
 
 /** "3256" → 10.32.56.2, "sim" → 127.0.0.1, anything else as written. Port 5810 unless given. */
-export function robotAddress(address: string): { host: string; port: number } {
+export function robotAddress(address: string, defaultPort = 5810): { host: string; port: number } {
   const raw = address.trim();
   const portMatch = /:(\d+)$/.exec(raw);
-  const port = portMatch ? Number(portMatch[1]) : 5810;
+  const port = portMatch ? Number(portMatch[1]) : defaultPort;
   const host = portMatch ? raw.slice(0, portMatch.index) : raw;
   if (/^(sim|simulator|localhost)$/i.test(host) || host === "") return { host: "127.0.0.1", port };
   if (/^\d{1,5}$/.test(host)) {
@@ -226,7 +230,8 @@ export class NT4Recorder {
   }
 
   private dataSubscription() {
-    const topics = [...new Set([...LOW_BANDWIDTH_ALWAYS, ...this.wanted])];
+    const prefix = this.options.prefix ?? "";
+    const topics = [...new Set([...LOW_BANDWIDTH_ALWAYS, ...this.wanted])].map((t) => (t.startsWith(prefix) ? t.slice(prefix.length) : t));
     return { method: "subscribe", params: { topics, subuid: this.dataSubuid, options: { prefix: true, periodic: 0.02 } } };
   }
 
@@ -345,7 +350,7 @@ export class NT4Recorder {
     for (const m of messages) {
       const p = m.params ?? {};
       if (m.method === "announce" && typeof p.id === "number" && typeof p.name === "string" && typeof p.type === "string") {
-        const topic = { name: p.name, type: logType(p.type), ntType: p.type, properties: JSON.stringify(p.properties ?? {}) };
+        const topic = { name: (this.options.prefix ?? "") + p.name, type: logType(p.type), ntType: p.type, properties: JSON.stringify(p.properties ?? {}) };
         this.topics.set(p.id, topic);
         this.record(topic);
       } else if (m.method === "unannounce" && typeof p.id === "number") {

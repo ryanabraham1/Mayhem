@@ -7,6 +7,7 @@ import { convertHootChild, hootToWPILog } from "./hoot";
 import { hootChildNote } from "./core/embedded.ts";
 import { SessionWriter } from "./core/liveArchive.ts";
 import { NT4Recorder, robotAddress, type LiveState } from "./core/nt4.ts";
+import { dashboardFor } from "./core/dsDashboard.ts";
 import { discardOld, sidebarWanted, wantedTopics } from "./liveControl.ts";
 import { PhoenixRecorder } from "./core/phoenix.ts";
 import { phoenixTransport } from "./phoenixTransport.ts";
@@ -16,7 +17,6 @@ import {
   activeDashboard,
   addPane,
   addSignal,
-  autoDashboard,
   emptyDashboard,
   emptyWorkspace,
   fitWorkspace,
@@ -24,11 +24,13 @@ import {
   movePane,
   parseWorkspace,
   removePane,
+  replaceSignal,
   resizeSplit,
   editDashboard,
   updateDashboard,
   updatePane,
   type Dashboard,
+  type FieldRole,
   type Pane,
   type PaneKind,
   type PaneSignal,
@@ -164,7 +166,12 @@ export interface LiveStatus {
   source?: LiveSource;
 }
 
-export type LiveSource = "nt" | "phoenix";
+/** NetworkTables, Phoenix Diagnostics, SystemCore's own diagnostics, or the FIRST Driver Station on this computer. */
+export type LiveSource = "nt" | "phoenix" | "systemcore" | "ds";
+
+/** The NetworkTables servers beside the robot program's. Both only publish: nothing can be sent to them. */
+const SOURCE_PORT: Partial<Record<LiveSource, number>> = { systemcore: 6810, ds: 6767 };
+const SOURCE_NAME: Record<LiveSource, string> = { nt: "Live", phoenix: "Phoenix", systemcore: "SystemCore", ds: "Driver Station" };
 
 export interface StudioState {
   log: LogData | null;
@@ -258,6 +265,8 @@ export interface StudioState {
   updatePane(id: string, f: (p: Pane) => Pane): void;
   addSignal(paneId: string, signal: PaneSignal): void;
   removeSignal(paneId: string, signalId: string): void;
+  /** Shows signal `id` in place of `signal`, with its color, axis, role and options. */
+  replaceSignal(paneId: string, signal: { id: string; role?: FieldRole }, id: string): void;
   resize(path: number[], sizes: number[]): void;
   focus(id: string | null): void;
   addBookmark(t: number, label?: string): void;
@@ -491,12 +500,12 @@ export const useStudio = create<StudioState>((set, get) => {
       shown++;
       stopLive();
       get().setPlaying(false);
-      const at = robotAddress(address);
-      // Show the port only when it isn't NetworkTables' usual one (a simulator moved to another port, say).
-      const host = at.port === 5810 ? at.host : `${at.host}:${at.port}`;
-      const log = new LiveLog(opts?.source === "phoenix" ? `Phoenix · ${host}` : `Live · ${host}`);
       const source: LiveSource = opts?.source ?? "nt";
-      const status: LiveStatus = { address, host, state: "connecting", following: true, ...(source === "phoenix" ? { source } : {}) };
+      const at = robotAddress(source === "ds" ? "localhost" : address, SOURCE_PORT[source]);
+      // Show the port only when it isn't NetworkTables' usual one (a simulator moved to another port, say).
+      const host = at.port === (SOURCE_PORT[source] ?? 5810) ? at.host : `${at.host}:${at.port}`;
+      const log = new LiveLog(source === "ds" ? SOURCE_NAME.ds : `${SOURCE_NAME[source]} · ${host}`);
+      const status: LiveStatus = { address, host, state: "connecting", following: true, ...(source === "nt" ? {} : { source }) };
       set({ live: status, log: null, status: "loading", error: undefined, selection: null, bookmarks: [], loadMs: undefined, idle: false });
       const onState = (state: LiveState, detail?: string) => {
         const l = get().live;
@@ -504,7 +513,7 @@ export const useStudio = create<StudioState>((set, get) => {
         if (l && (!live || live.log === log)) set({ live: { ...l, state, detail } });
       };
       const mode = usePrefs.getState().liveMode;
-      const recorder = source === "phoenix" ? new PhoenixRecorder({ address, log, mode, onState, transport: phoenixTransport() }) : new NT4Recorder({ address, log, mode, onState });
+      const recorder = source === "phoenix" ? new PhoenixRecorder({ address, log, mode, onState, transport: phoenixTransport() }) : new NT4Recorder({ address: `${at.host}:${at.port}`, log, mode, onState, ...(source === "ds" ? { prefix: "DS:" } : {}) });
       const refresh = () => {
         const s = get();
         if (!live || !s.live) return;
@@ -714,7 +723,7 @@ export const useStudio = create<StudioState>((set, get) => {
       const taken = new Set(w.dashboards.map((d) => d.name));
       let label = name ?? "Dashboard";
       for (let i = 2; !name && taken.has(label); i++) label = `Dashboard ${i}`;
-      const d = auto && log ? autoDashboard(log.entries.map((e) => ({ id: e.key, name: e.name, type: e.type })), label) : emptyDashboard(label);
+      const d = auto && log ? dashboardFor(log, label) : emptyDashboard(label);
       commitWorkspace({ ...w, dashboards: [...w.dashboards, d], active: d.id });
       return d;
     },
@@ -819,6 +828,9 @@ export const useStudio = create<StudioState>((set, get) => {
     },
     removeSignal(paneId, signalId) {
       get().updatePane(paneId, (p) => ({ ...p, signals: p.signals.filter((s) => s.id !== signalId) }));
+    },
+    replaceSignal(paneId, signal, id) {
+      get().updatePane(paneId, (p) => replaceSignal(p, signal, id));
     },
     resize(path, sizes) {
       get().changeDashboard((d) => resizeSplit(d, path, sizes));

@@ -45,10 +45,12 @@ export interface PaneSignal {
   line?: "stepped" | "smooth" | "points";
   size?: "bold" | "verybold";
   /** Line graph: how a discrete field is drawn (default stripes); "alerts" for a WPILib alerts group. */
-  discrete?: "stripes" | "graph" | "alerts";
+  discrete?: "stripes" | "graph" | "samples" | "alerts";
   /** Statistics: a reference (setpoint) field, or the error of this field against reference `ref`. */
   stat?: "reference" | "relativeError" | "absoluteError";
   ref?: string;
+  /** Statistics: count each logged value once, instead of weighing values by how long they lasted. */
+  samples?: "logged";
   /** The view's own settings for this signal, as AdvantageScope's source options: swerve `arrangement` (which
    * module is drawn at each corner FL, FR, BL, BR, as source indexes "0,1,2,3"); points `shape`
    * (plus|cross|circle), `size` (small|medium|large), `groupSize` (colors every n points alike) and
@@ -289,6 +291,22 @@ export function resizeSplit(d: Dashboard, path: number[], sizes: number[]): Dash
 export function nextColor(p: Pane): string {
   const used = new Set(p.signals.map((s) => s.color));
   return PALETTE.find((c) => !used.has(c)) ?? PALETTE[p.signals.length % PALETTE.length];
+}
+
+/** `signal` swapped for `id` in its place, its settings and field options kept, and errors measured against it follow. */
+export function replaceSignal(p: Pane, signal: { id: string; role?: FieldRole }, id: string): Pane {
+  const options = { ...p.options };
+  for (const [key, value] of Object.entries(options)) {
+    const at = key.indexOf(`:${signal.id}|`);
+    if (at < 0) continue;
+    delete options[key];
+    options[key.slice(0, at + 1) + id + key.slice(at + 1 + signal.id.length)] = value;
+  }
+  return {
+    ...p,
+    ...(p.options ? { options } : {}),
+    signals: p.signals.map((s) => (s.id === signal.id && s.role === signal.role ? { ...s, id } : s.ref === signal.id ? { ...s, ref: id } : s)),
+  };
 }
 
 export function addSignal(p: Pane, signal: PaneSignal): Pane {

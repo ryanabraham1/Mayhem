@@ -10,10 +10,11 @@ import { openMenu, type MenuItem } from "../Menu";
 import { formatTime, niceTicks, useCanvas, type Theme } from "./canvas";
 import { displaySeconds, formatLogTime } from "../prefs";
 import { SignalChips } from "./SignalChips";
+import { Pinch } from "./pinch";
 import { AxisEditor, axisMenuItems, type AxisEditorKind } from "./AxisMenu";
 import { describeConversion, setAxis, type Side } from "./graphAxis";
 import { selectedTime } from "../timeSelection";
-import { PAD, buildModel, drawDiscrete, drawNumeric, fieldValueText, filterPrefix, graphLayout, hasAxis, hitAxis, isNumericSignal } from "./graphDraw";
+import { MODE_BAR, PAD, buildModel, drawDiscrete, drawNumeric, fieldValueText, filterPrefix, graphLayout, hasAxis, hitAxis, isNumericSignal } from "./graphDraw";
 
 const modeColor = (mode: string, theme: Theme) => (mode === "auto" ? theme.green : mode === "test" ? theme.amber : theme.accent);
 
@@ -33,6 +34,7 @@ export function LineGraph({ pane }: { pane: Pane }) {
   const periods = useMemo(() => (log ? matchPeriods(log) : []), [log]);
   const model = useMemo(() => buildModel(pane, log), [pane, log]);
   const drag = useRef<Drag | null>(null);
+  const pinch = useRef(new Pinch());
   const [selStats, setSelStats] = useState(0);
   const [editor, setEditor] = useState<{ side: Side; kind: AxisEditorKind } | null>(null);
   const closeEditor = useCallback(() => setEditor(null), []);
@@ -54,6 +56,22 @@ export function LineGraph({ pane }: { pane: Pane }) {
         ctx.fillStyle = modeColor(p.mode, theme);
         ctx.fillRect(a, L.plotTop, b - a, L.plotBottom - L.plotTop);
         ctx.globalAlpha = 1;
+      }
+      // The robot mode bar over the plot: disabled in gray, then each enabled period in its mode's color.
+      if (periods.length && s.log) {
+        const from = Math.max(L.left, x(s.log.start)),
+          to = Math.min(L.right, x(s.log.end));
+        ctx.fillStyle = theme.faint;
+        ctx.globalAlpha = 0.45;
+        if (to > from) ctx.fillRect(from, L.plotTop - MODE_BAR - 1, to - from, MODE_BAR);
+        ctx.globalAlpha = 1;
+        for (const p of periods) {
+          const a = Math.max(L.left, x(p.start)),
+            b = Math.min(L.right, x(p.end));
+          if (b <= a) continue;
+          ctx.fillStyle = modeColor(p.mode, theme);
+          ctx.fillRect(a, L.plotTop - MODE_BAR - 1, Math.max(1, b - a), MODE_BAR);
+        }
       }
       // Time grid.
       // Ticks fall on round numbers of the times shown (from the start of the data, or the log's own clock).
@@ -129,6 +147,11 @@ export function LineGraph({ pane }: { pane: Pane }) {
     const [t0, t1] = useStudio.getState().range;
     return t0 + ((clientX - rect.left - L.left) / (L.right - L.left)) * (t1 - t0);
   };
+  /** Where the pointer is across the plot, 0 to 1. */
+  const across = (clientX: number) => {
+    const { rect, L } = layoutNow();
+    return (clientX - rect.left - L.left) / Math.max(1, L.right - L.left);
+  };
   const axisAt = (e: { clientX: number; clientY: number }) => {
     const { rect, L } = layoutNow();
     return { side: hitAxis(model, L, e.clientX - rect.left, e.clientY - rect.top), L, rect };
@@ -170,6 +193,10 @@ export function LineGraph({ pane }: { pane: Pane }) {
     const s = useStudio.getState();
     if (!s.log) return;
     (e.target as Element).setPointerCapture?.(e.pointerId);
+    if (pinch.current.down(e, across(e.clientX), timeAt(e.clientX))) {
+      drag.current = null;
+      return;
+    }
     const hit = axisAt(e);
     if (hit.side) {
       drag.current = { x0: e.clientX, y0: e.clientY, t0: 0, mode: "axis", side: hit.side, range: [...axisModel(hit.side).drawn] as [number, number], height: hit.L.plotBottom - hit.L.plotTop, moved: false };
@@ -181,6 +208,9 @@ export function LineGraph({ pane }: { pane: Pane }) {
   const onPointerMove = (e: React.PointerEvent) => {
     const s = useStudio.getState();
     if (!s.log) return;
+    const pinched = pinch.current.move(e, across(e.clientX));
+    if (pinched) s.setRange(...pinched);
+    if (pinch.current.active) return;
     const d = drag.current;
     if (d?.mode === "axis" && d.side) {
       if (Math.abs(e.clientY - d.y0) > 2) d.moved = true;
@@ -205,6 +235,7 @@ export function LineGraph({ pane }: { pane: Pane }) {
     }
   };
   const onPointerUp = (e: React.PointerEvent) => {
+    if (pinch.current.up(e)) return;
     const d = drag.current;
     drag.current = null;
     if (!d || d.mode === "axis") return;
@@ -254,6 +285,10 @@ export function LineGraph({ pane }: { pane: Pane }) {
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
+          onPointerCancel={(e) => {
+            pinch.current.up(e);
+            drag.current = null;
+          }}
           onPointerLeave={() => useStudio.getState().setHover(null)}
           onDoubleClick={(e) => {
             const side = axisAt(e).side;
@@ -348,6 +383,7 @@ function fieldMenu(pane: Pane, sig: PaneSignal, log: LogData | null): MenuItem[]
     if (!group || log?.signal(sig.id)) {
       items.push({ label: "Stripes", checked: (sig.discrete ?? "stripes") === "stripes", run: () => update({ discrete: undefined }) });
       items.push({ label: "Graph", checked: sig.discrete === "graph", run: () => update({ discrete: "graph" }) });
+      items.push({ label: "Samples (a tick per logged value)", checked: sig.discrete === "samples", run: () => update({ discrete: "samples" }) });
     }
   }
   return items;
