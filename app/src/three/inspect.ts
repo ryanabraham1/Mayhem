@@ -100,6 +100,10 @@ export function sceneReport(scene: THREE.Scene, offset: THREE.Vector2, frames: n
   });
   scene.traverse((o) => {
     if (owned.has(o) || !(o instanceof THREE.Mesh) || !visible(o)) return;
+    if (o instanceof THREE.InstancedMesh) {
+      if (!o.count) return;
+      o.computeBoundingBox(); // where its instances are now, not when it was last measured
+    }
     report.others.push({ name: o.name || o.type, ...boxOf(o, offset) });
   });
   return report;

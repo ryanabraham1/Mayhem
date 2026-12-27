@@ -2,7 +2,7 @@
 // the team's robot CAD (AdvantageScope's Field3d_/Robot_ assets, three/advantageScope.ts), and every
 // AdvantageScope 3D object type: robots and ghosts with what attaches to them (components, 2D
 // mechanisms, vision targets, swerve states, rotation overrides), trajectories, heatmaps, game pieces,
-// AprilTags with their IDs, axes, cones and a camera override. Each source's type is picked in the
+// AprilTags with their IDs, axes, cones and cameras. Each source's type is picked in the
 // same source list as the 2D field (fieldObjects.ts). World coordinates are WPILib's field
 // coordinates: metres, origin at the blue alliance's right corner, x down the field, z up.
 import { useEffect, useRef, useState, type CSSProperties } from "react";
@@ -27,18 +27,19 @@ import { matchPeriods, type Period } from "../core/match.ts";
 import { moduleStates, poses3, type Pose3 } from "../core/geometry.ts";
 import { useStudio } from "../store";
 import { readTheme, type Theme } from "./canvas";
-import { FieldSources, heatmapCanvas, inRange, seasonFor, timesBetween } from "./Field2D";
+import { FieldSources, heatmapCanvas, inRange, seasonFor, shortName, timesBetween } from "./Field2D";
 import { AssignFooter, POSE_GROUPS } from "./AssignFooter";
 import { bestKind } from "../actions";
 import { RobotSetup } from "./RobotSetup";
 import { mechanismOf, rootPosition } from "./MechanismView";
 import type { MenuItem } from "../Menu";
 import { setSignalOptions } from "../signalOptions";
-import { SWERVE_ORDERS, objectOptions, parents, rotationOf, type3d, type FieldType } from "./fieldObjects";
+import { SWERVE_ORDERS, objectOptions, parents, rotationOf, type3d, type FieldObjectOptions, type FieldType } from "./fieldObjects";
 import type { Season } from "../../suite/core/seasons.ts";
 import { desktop } from "../../suite/native";
 import { useRobotRepo } from "../../suite/robotRepo";
 import { tagMesh } from "../../three/aprilTags.ts";
+import { exposeScene, pickAt, sceneReport } from "../../three/inspect.ts";
 import { robotSizeFor } from "./robotSize.ts";
 import {
   IN,
@@ -77,7 +78,15 @@ const stationOf = (pane: Pane): number | "auto" => {
   if (s === undefined && pane.options?.camera === "red") return 4;
   return "auto";
 };
-const fixedOf = (pane: Pane) => Math.max(0, Number(pane.options?.fixedCamera ?? 0) || 0);
+/**
+ * Which camera the robot camera view looks through: an index into the robot model's own cameras followed
+ * by the pane's Camera sources. Until one is picked, the first Camera source, else the model's first camera.
+ */
+export const fixedOf = (pane: Pane, ofModel: number, sources: number) => {
+  const picked = pane.options?.fixedCamera;
+  const index = picked === undefined || picked === "" ? (sources ? ofModel : 0) : Number(picked) || 0;
+  return Math.max(0, Math.min(index, ofModel + sources - 1));
+};
 
 /**
  * Which robot model: the team's CAD (default when there is one), another asset by name, or the simple
@@ -451,6 +460,19 @@ const CAMERA_TURN = rotations([
   { axis: "z", degrees: -90 },
   { axis: "y", degrees: -90 },
 ]);
+/** The edges of what a camera at `at` sees (x out of the lens, y left, z up), `depth` metres out, as line segment ends. */
+function viewPyramid(at: THREE.Matrix4, vfov: number, aspect: number, depth: number): number[] {
+  const z = depth * Math.tan((vfov * Math.PI) / 360),
+    y = z * aspect;
+  const corners = [
+    [y, z],
+    [-y, z],
+    [-y, -z],
+    [y, -z],
+  ].map(([cy, cz]) => new THREE.Vector3(depth, cy, cz).applyMatrix4(at).toArray());
+  const eye = new THREE.Vector3().setFromMatrixPosition(at).toArray();
+  return corners.flatMap((c, i) => [...eye, ...c, ...c, ...corners[(i + 1) % 4]]);
+}
 const is2d = (type: string | undefined) => /2d/.test(type ?? "");
 
 export default function Field3D({ pane }: { pane: Pane }) {
@@ -460,7 +482,6 @@ export default function Field3D({ pane }: { pane: Pane }) {
   const season = seasonFor(pane);
   const mode = cameraOf(pane);
   const station = stationOf(pane);
-  const fixedIndex = fixedOf(pane);
   const robotChoice = pane.options?.robot as string | undefined;
   const fieldChoice = fieldChoiceOf(pane);
   // AdvantageScope's rendering preferences: a new mode or antialiasing builds the renderer again.
@@ -969,6 +990,11 @@ export default function Field3D({ pane }: { pane: Pane }) {
       front: new THREE.ConeGeometry(0.06, 0.25, 16).rotateZ(-Math.PI / 2).translate(-0.125, 0, 0),
       back: new THREE.ConeGeometry(0.06, 0.25, 16).rotateZ(-Math.PI / 2).translate(0.125, 0, 0),
     };
+    // A camera the size of a real one, its lens at the pose looking along x: a body in the source's color
+    // (the geometry's part 0), and a dark lens hood.
+    const cameraBody = new THREE.BoxGeometry(0.03, 0.08, 0.048).translate(-0.031, 0, 0);
+    const cameraLens = new THREE.CylinderGeometry(0.02, 0.014, 0.016, 16).rotateZ(-Math.PI / 2).translate(-0.008, 0, 0);
+    const lensMaterial = new THREE.MeshStandardMaterial({ color: 0x222222, roughness: 0.5 });
     // AdvantageScope's axes: x red, y green, z blue, 1 m long.
     const axisParts = [
       { geometry: new THREE.SphereGeometry(0.02, 8, 4), material: new THREE.MeshStandardMaterial({ color: 0xffffff }) },
@@ -1089,7 +1115,7 @@ export default function Field3D({ pane }: { pane: Pane }) {
       const colorOf = (sig: PaneSignal) => sig.color ?? theme.accent;
       let lead: Pose3 | undefined;
       let leadTemplate: Template | undefined;
-      let cameraOverride: Pose3 | undefined;
+      const cameras: { key: string; sig: PaneSignal; opts: FieldObjectOptions; color: string; poses: Pose3[] }[] = [];
       let piecesLogged = false;
       if (log)
         for (const { sig, type, opts } of typed) {
@@ -1331,7 +1357,8 @@ export default function Field3D({ pane }: { pane: Pane }) {
             continue;
           }
           if (type === "camera") {
-            cameraOverride ??= posesOf(sig)[0];
+            // Drawn below, once the robot model (whose lens they may share) is known.
+            cameras.push({ key, sig, opts, color, poses: posesOf(sig) });
             continue;
           }
           if (type === "points" || type === "vision") {
@@ -1341,6 +1368,56 @@ export default function Field3D({ pane }: { pane: Pane }) {
             instancesFor(key, [{ geometry: markerGeometry, material: solidMaterial(color) }]).set(posesOf(sig), false);
           }
         }
+      const w = el.clientWidth,
+        h = el.clientHeight;
+      const m = modeRef.current;
+      // The robot camera looks out of the lead robot's model (else the pane's), or a Camera source.
+      const cameraTemplate = leadTemplate ?? templateOf(pickRobot(p.options?.robot?.toString()));
+      const modelCameras = cameraTemplate?.config.cameras ?? [];
+      const fixedAt = fixedOf(p, modelCameras.length, cameras.length);
+      const modelCamera = modelCameras[Math.min(fixedAt, modelCameras.length - 1)];
+      /** A camera's vertical field of view and its picture's width over height. */
+      const lensOf = (opts?: FieldObjectOptions) => {
+        const own = Number(p.options?.cameraAspect); // a Cameras tile: Orion's camera_info
+        const res = modelCamera?.resolution ?? [4, 3];
+        const model = { aspect: res[0] / res[1], fov: modelCamera?.fov ? (modelCamera.fov * res[1]) / res[0] : fovOf(paneRef.current) };
+        if (!opts) return model;
+        const aspect = opts.aspect === "fill" ? w / Math.max(1, h) : (opts.aspect ?? (own > 0 ? own : model.aspect));
+        if (opts.fov) return { aspect, fov: (2 * Math.atan(Math.tan((opts.fov * Math.PI) / 360) / aspect) * 180) / Math.PI };
+        return { aspect, fov: own > 0 ? fovOf(paneRef.current) : model.fov };
+      };
+      const through = m === "fixed" ? cameras[fixedAt - modelCameras.length] : undefined;
+      for (const c of cameras) {
+        // Looking through a camera, neither it nor its own frame is in the picture; its targets are dots, not lines into the lens.
+        const poses = c === through ? c.poses.slice(1) : c.poses;
+        seen.add(`${c.key}|${c.color}`).add(`${c.key}|view`);
+        const bodies = instancesFor(`${c.key}|${c.color}`, [
+          { geometry: cameraBody, material: solidMaterial(c.color) },
+          { geometry: cameraLens, material: lensMaterial },
+        ]);
+        bodies.set(poses, true);
+        for (const mesh of bodies.meshes) mesh.name = `camera:${c.sig.id}`;
+        const lens = lensOf(c.opts);
+        const pts: number[] = [];
+        for (const pose of poses) pts.push(...viewPyramid(poseMatrix(pose), lens.fov, lens.aspect, 0.8));
+        segmentsFor(`${c.key}|view`, c.color, 1.5).set(pts);
+        const from = c.poses[0];
+        for (const t of kidsOf(c.sig, "vision")) {
+          const flat = is2d(log!.signal(t.sig.id)?.type);
+          const targets = from ? posesOf(t.sig).map((q) => (flat ? { ...q, z: 0.5 } : q)) : [];
+          const k = `${c.key}|vision|${t.sig.id}`;
+          if (c === through) {
+            seen.add(`${k}|dots`);
+            instancesFor(`${k}|dots`, [{ geometry: markerGeometry, material: solidMaterial(colorOf(t.sig)) }]).set(targets, false);
+          } else {
+            seen.add(k);
+            segmentsFor(k, colorOf(t.sig), t.opts.bold ? 3.5 : 1.5).set(targets.flatMap((q) => [from.x, from.y, from.z, q.x, q.y, q.z]));
+          }
+        }
+      }
+      // What is drawn, for tests and the app driver: each Camera source, how many of it show, and which is looked through.
+      const camerasText = cameras.map((c) => `${c.sig.id}:${c === through ? "through" : c.poses.length}`).join(",");
+      if (renderer.domElement.dataset.cameraSources !== camerasText) renderer.domElement.dataset.cameraSources = camerasText;
       // The field's own staged pieces are hidden while the log draws every piece where it really is.
       for (const o of staged) o.visible = !piecesLogged;
       for (const [key, list] of robots)
@@ -1404,20 +1481,8 @@ export default function Field3D({ pane }: { pane: Pane }) {
         let f = frustums.get(cam.name);
         if (!f || f.lens !== lens) {
           if (f) (scene.remove(f.obj), f.obj.geometry.dispose());
-          // A pyramid 1.2 m deep in the camera's frame (x out of the lens, y left, z up).
-          const d = 1.2,
-            hz = d * Math.tan((vfov * Math.PI) / 360),
-            hy = hz * aspect;
-          const c = [
-            [d, hy, hz],
-            [d, -hy, hz],
-            [d, -hy, -hz],
-            [d, hy, -hz],
-          ];
-          const pts: number[] = [];
-          for (let i = 0; i < 4; i++) pts.push(0, 0, 0, ...c[i], ...c[i], ...c[(i + 1) % 4]);
           const geometry = new THREE.BufferGeometry();
-          geometry.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3));
+          geometry.setAttribute("position", new THREE.Float32BufferAttribute(viewPyramid(new THREE.Matrix4(), vfov, aspect, 1.2), 3));
           const obj = new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color: 0xf59e0b }));
           obj.matrixAutoUpdate = false;
           obj.name = `Orion camera ${cam.name}`;
@@ -1444,30 +1509,20 @@ export default function Field3D({ pane }: { pane: Pane }) {
           frustums.delete(name);
         }
       if (cinematic) scene.traverse(shade);
-      // The robot camera looks out of the lead robot's model (else the pane's).
-      const cameraTemplate = leadTemplate ?? templateOf(pickRobot(p.options?.robot?.toString()));
       report(cameraTemplate);
-      const m = modeRef.current;
-      // Robot camera: the model's fixed camera on the lead robot (or the camera override pose), at the
-      // camera's own aspect and field of view, letterboxed in the pane.
-      const fixedCam = cameraTemplate?.config.cameras?.[Math.min(fixedOf(p), (cameraTemplate?.config.cameras?.length ?? 1) - 1)];
+      // Robot camera: the model's camera on the lead robot, or a Camera source's pose, at the camera's own
+      // aspect and field of view, letterboxed in the pane.
       const fixedPose =
         m !== "fixed"
           ? undefined
-          : cameraOverride
-            ? poseMatrix(cameraOverride)
-            : lead && fixedCam
-              ? poseMatrix(lead).multiply(new THREE.Matrix4().compose(new THREE.Vector3(...(fixedCam.position ?? [0, 0, 0])), rotations(fixedCam.rotations), ONE))
+          : through
+            ? through.poses[0] && poseMatrix(through.poses[0])
+            : lead && modelCamera
+              ? poseMatrix(lead).multiply(new THREE.Matrix4().compose(new THREE.Vector3(...(modelCamera.position ?? [0, 0, 0])), rotations(modelCamera.rotations), ONE))
               : undefined;
-      const w = el.clientWidth,
-        h = el.clientHeight;
       if (fixedPose) {
-        // A camera override with its own lens (Orion's camera_info, a Cameras tile): its aspect and vertical field of view.
-        const ownAspect = cameraOverride ? Number(p.options?.cameraAspect) : NaN;
-        const lens = Number.isFinite(ownAspect) && ownAspect > 0 ? undefined : fixedCam;
-        const res = lens?.resolution ?? [4, 3];
-        const aspect = lens ? res[0] / res[1] : Number.isFinite(ownAspect) && ownAspect > 0 ? ownAspect : res[0] / res[1];
-        camera.fov = lens?.fov ? lens.fov / aspect : fovOf(paneRef.current);
+        const { aspect, fov } = lensOf(through?.opts);
+        camera.fov = fov;
         camera.aspect = aspect;
         camera.updateProjectionMatrix();
         fixedPose.decompose(camera.position, camera.quaternion, spot);
@@ -1660,6 +1715,19 @@ export default function Field3D({ pane }: { pane: Pane }) {
       }
     })();
 
+    // What is drawn where, for the visual checks (this scene is already in field metres).
+    const origin = new THREE.Vector2();
+    exposeScene(renderer.domElement, {
+      report: () => sceneReport(scene, origin, frames),
+      pick: (x, y) => pickAt(scene, camera, renderer.domElement, origin, x, y),
+      look: (eye, target) => {
+        camera.position.set(...eye);
+        controls.target.set(...target);
+        schedule();
+      },
+      cameras: () => ({ main: camera.position.toArray() }),
+    });
+
     handle.current = {
       retheme: () => {
         theme = readTheme(el);
@@ -1699,7 +1767,8 @@ export default function Field3D({ pane }: { pane: Pane }) {
       for (const f of frustums.values()) (f.obj.geometry.dispose(), (f.obj.material as THREE.Material).dispose());
       for (const m of [...lineMaterials, ...ghostMaterials.values(), ...materials.values(), mechanismMaterial]) m.dispose();
       for (const part of axisParts) (part.geometry.dispose(), part.material.dispose());
-      for (const g of [markerGeometry, boxGeometry, ...Object.values(cones)]) g.dispose();
+      for (const g of [markerGeometry, boxGeometry, cameraBody, cameraLens, ...Object.values(cones)]) g.dispose();
+      lensMaterial.dispose();
       for (const shape of pieceShapes.values()) if (shape) freeShape(shape);
       if (ball) freeShape(ball);
       disposeOwned(fieldHolder);
@@ -1756,13 +1825,14 @@ export default function Field3D({ pane }: { pane: Pane }) {
   const pct = progress?.received && progress.total ? Math.min(99, Math.round((progress.received / progress.total) * 100)) : undefined;
   const types = pane.signals.filter((s) => !s.hidden).map((s) => type3d(pane, s, log ?? undefined, season.gamePiece));
   const hasRobotSignal = types.includes("robot");
-  const hasOverride = types.includes("camera");
+  const cameraSources = pane.signals.filter((s) => !s.hidden && type3d(pane, s, log ?? undefined, season.gamePiece) === "camera");
   const teamModel = projectRobot(info.robots, repo);
   const showRobotNote = hasRobotSignal && !info.loading && !teamModel && !robotChoice;
   // Downloading the real field: a quiet progress line, not the simple-field note.
   const fetching = !info.loading && !info.field && !!info.offer && !progress?.error;
   const fieldNote = !info.loading && !info.field && !fetching;
-  const fixedChoices = info.cameras.length ? info.cameras : hasOverride ? ["Camera override"] : [];
+  const fixedChoices = [...info.cameras, ...cameraSources.map((s) => shortName(s.id))];
+  const fixedIndex = fixedOf(pane, info.cameras.length, cameraSources.length);
   const cameraModes = CAMERAS.filter((c) => c.id !== "fixed" || fixedChoices.length || mode === "fixed");
   const fixedOff = mode === "fixed" && !fixedChoices.length;
   const modelName = (a: Asset) => parseConfig(a).name ?? a.name.replace(/^Robot_/, "");
@@ -1778,6 +1848,11 @@ export default function Field3D({ pane }: { pane: Pane }) {
         ...info.robots.map((r) => ({ label: `Robot model: ${modelName(r)}`, checked: modelOf(sig) === r.name, run: () => set({ model: r.name }) })),
         { label: "Robot model: simple box", checked: modelOf(sig) === BOX, run: () => set({ model: BOX }) },
       ];
+    if (type === "camera" && cameraSources.includes(sig)) {
+      const index = info.cameras.length + cameraSources.indexOf(sig);
+      const looking = mode === "fixed" && fixedIndex === index;
+      return [{ separator: true }, { label: "Look through this camera", checked: looking, run: () => setOption(looking ? { camera: "orbit" } : { camera: "fixed", fixedCamera: index }) }];
+    }
     if (type === "gamePiece" && info.pieces.length > 1)
       return [
         { separator: true },
@@ -1824,7 +1899,7 @@ export default function Field3D({ pane }: { pane: Pane }) {
             </select>
           )}
           {mode === "fixed" && fixedChoices.length > 1 && (
-            <select className="st-three-robot" aria-label="Robot camera" value={Math.min(fixedIndex, fixedChoices.length - 1)} onChange={(e) => setOption({ fixedCamera: Number(e.target.value) })}>
+            <select className="st-three-robot" aria-label="Robot camera" value={fixedIndex} onChange={(e) => setOption({ fixedCamera: Number(e.target.value) })}>
               {fixedChoices.map((name, i) => (
                 <option key={`${name}${i}`} value={i}>
                   {name}
@@ -1879,7 +1954,7 @@ export default function Field3D({ pane }: { pane: Pane }) {
         )}
         {fixedOff && !info.loading && (
           <div className="st-three-note is-quiet" role="status">
-            This robot model has no cameras. Add a camera override pose, or pick a robot model with cameras.
+            This robot model has no cameras. Add a pose shown as a Camera, or pick a robot model with cameras.
           </div>
         )}
         {!hideNote && (fieldNote || showRobotNote) && (

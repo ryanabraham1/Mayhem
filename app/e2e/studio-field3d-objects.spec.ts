@@ -1,7 +1,7 @@
 // The 3D field's object types, as AdvantageScope's 3D Field has them: each source's type is picked in
 // the same source list as the 2D field, and children attach to the robot above them (rotation
 // override, swerve states, a 2D mechanism), AprilTags take their IDs from the source below them, and
-// cones, axes, game pieces, heatmaps and a camera override draw on their own. The camera modes:
+// cones, axes, game pieces, heatmaps and a camera draw on their own. The camera modes:
 // orbit field, orbit robot, a driver station (picked, or the log's), and the robot's own cameras.
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
@@ -151,7 +151,7 @@ async function draws(page: Page, pane: Locator, name: string, min = 40) {
 
 const source = (pane: Locator, name: string) => pane.getByRole("listitem", { name: new RegExp(`^${name.replace("/", "\\/")}, `) });
 
-test("picks each source's 3D type like AdvantageScope: attachments to the robot, AprilTags with IDs, cones, axes, game pieces, heatmap and a camera override", async ({ page }) => {
+test("picks each source's 3D type like AdvantageScope: attachments to the robot, AprilTags with IDs, cones, axes, game pieces, heatmap and a camera", async ({ page }) => {
   test.setTimeout(120_000);
   page.on("pageerror", (error) => {
     throw error;
@@ -196,11 +196,11 @@ test("picks each source's 3D type like AdvantageScope: attachments to the robot,
   await pane.getByRole("button", { name: "Vision/TagPoses options", exact: true }).click();
   const choices = await page.getByRole("menu").getByRole("group", { name: "Show as" }).getByRole("menuitemradio").allTextContents();
   await page.keyboard.press("Escape");
-  expect(choices).toEqual(expect.arrayContaining(["Robot", "Ghost", "Component", "Trajectory", "AprilTag", "Axes", "Cone", "Game piece", "Camera override"]));
+  expect(choices).toEqual(expect.arrayContaining(["Robot", "Ghost", "Component", "Trajectory", "AprilTag", "Axes", "Cone", "Game piece", "Camera"]));
   await pick("Auto/Target", "Cone");
   await pick("Vision/TagPoses", "AprilTag");
   await pick("Vision/Camera", "Axes");
-  await pick("Shooter/Camera", "Camera override");
+  await pick("Shooter/Camera", "Camera");
   await pick("Odometry/Estimate", "Heatmap");
   await page.waitForTimeout(500);
   await page.screenshot({ path: test.info().outputPath("objects-light.png") });
@@ -315,7 +315,7 @@ test("the robot model's own cameras and the field model's driver stations are ca
 
 /**
  * A 2025 log: two robots side by side, the simulation's coral (two pieces), one AprilTag pose with no
- * ID and a camera override half a metre in front of it, looking at it.
+ * ID and a camera half a metre in front of it, looking at it.
  */
 function choicesLog() {
   const log = new LiveLog("choices.wpilog");
@@ -445,11 +445,11 @@ test("each robot picks its own model, a game piece source picks one of the field
   await expect.poll(async () => countPixels(page, await snap(view), teal)).toBeGreaterThan(40);
   await page.screenshot({ path: test.info().outputPath("game-piece-algae.png") });
 
-  // A tag with no ID is AdvantageScope's smiley: seen through a camera override in front of it, a
+  // A tag with no ID is AdvantageScope's smiley: seen through a camera in front of it, a
   // bright face (not a blank black square), the same left and right. Its ID turns it into the real tag.
   for (const s of ["/RealOutputs/Vision/TagPoses", "/RealOutputs/Vision/TagCamera"]) await dropOn(page, s, pane);
   await fromSourceMenu(page, pane, "Vision/TagPoses", "AprilTag", "Show as");
-  await fromSourceMenu(page, pane, "Vision/TagCamera", "Camera override", "Show as");
+  await fromSourceMenu(page, pane, "Vision/TagCamera", "Camera", "Show as");
   await pane.getByRole("button", { name: "Robot camera" }).click();
   await page.waitForTimeout(500);
   const smiley = await middle(page, await snap(view));

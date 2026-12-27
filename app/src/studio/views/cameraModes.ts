@@ -6,7 +6,7 @@ export const CAMERAS: { id: CameraMode; label: string; title: string }[] = [
   { id: "orbit", label: "Field", title: "Move anywhere: drag to turn, right-drag to pan, scroll to zoom, W A S D to fly (Q/E down/up, Shift faster)." },
   { id: "follow", label: "Robot", title: "Orbit the robot: the camera moves and turns with it" },
   { id: "ds", label: "Driver station", title: "From behind a driver station, at a driver's eye height" },
-  { id: "fixed", label: "Robot camera", title: "Through a camera on the robot (from the robot model's config, or a camera override pose)" },
+  { id: "fixed", label: "Robot camera", title: "Through a camera: one of the robot model's, or a Camera source's pose" },
 ];
 export const cameraOf = (pane: Pane): CameraMode => {
   const c = pane.options?.camera;

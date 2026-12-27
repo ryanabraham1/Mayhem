@@ -276,7 +276,7 @@ function SimulatedCamera({ paneId, cam, time, big, toggle }: { paneId: string; c
   const info = now.info;
   const fov = info ? Math.round(verticalFov(info) * 100) / 100 : 50;
   const aspect = info ? info.width / info.height : 4 / 3;
-  // A 3D field of its own, looking out of the camera (Field3D's robot camera with a camera override pose).
+  // A 3D field of its own, looking out of the camera (Field3D's robot camera with a Camera source).
   const inner = useMemo<Pane>(
     () => ({
       id: `${paneId}:orion:${cam.name}`,
