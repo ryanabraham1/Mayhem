@@ -1,6 +1,7 @@
 /** Studio's dashboards: named tilings of panes. Plain JSON, so they save, share, sync and can be built by
  * agents. Every change is a pure function from one workspace to the next. */
 import type { ComputedDef } from "./computed.ts";
+import { isControlWord } from "./driverStation.ts";
 
 export const PANE_KINDS = ["graph", "field2d", "field3d", "table", "console", "stats", "swerve", "mechanism", "joysticks", "metadata", "video", "cameras", "points"] as const;
 export type PaneKind = (typeof PANE_KINDS)[number];
@@ -348,6 +349,9 @@ export function autoDashboard(entries: EntrySummary[], name = "Overview"): Dashb
   const current = pick(entries, [/TotalCurrent(Amps)?$/i, /(PDH|PDP)\/Current$/i], isNumber);
   // The robot's own enabled flag only (not a subsystem's or LiveWindow's "… Enabled").
   const enabled = pick(entries, [/^DS:enabled$/, /DriverStation\/Enabled$/i, /(^|\/)(Robot|DS)\/?Enabled$/i, /^\/?Enabled$/i], (t) => t === "boolean");
+  // WPILib 2027 packs the flag into DS:controlWord; its field graphs like any boolean.
+  const word = enabled ? undefined : entries.find((e) => isControlWord(e.type, e.name));
+  const enabledId = enabled?.id ?? (word && `${word.id}#enabled`);
   const modules = pick(entries, [/SwerveStates\/Measured$/i, /ModuleStates$/i, /SwerveStates/i, /swerve.*state/i], (t) => t === "struct:SwerveModuleState[]" || t === "struct:SwerveModuleVelocity[]" || t === "double[]");
   const console = pick(entries, [/^messages$/, /Console$/i, /(^|\/)messages$/i], (t) => t === "string");
   let graph: Pane | undefined;
@@ -359,7 +363,7 @@ export function autoDashboard(entries: EntrySummary[], name = "Overview"): Dashb
   if (voltage) graphSignals.push({ id: voltage.id, axis: "left", color: PALETTE[3] });
   // Current goes on its own axis only when voltage shares the graph.
   if (current) graphSignals.push({ id: current.id, axis: voltage ? "right" : "left", color: PALETTE[1] });
-  if (enabled) graphSignals.push({ id: enabled.id, axis: "discrete", color: PALETTE[2] });
+  if (enabledId) graphSignals.push({ id: enabledId, axis: "discrete", color: PALETTE[2] });
   if (graphSignals.length || !pose) {
     const first = paneOrder(d.root)[0];
     const r = addPane(d, "graph", { signals: graphSignals, target: first, side: "bottom" });

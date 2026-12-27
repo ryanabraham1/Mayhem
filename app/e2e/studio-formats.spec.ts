@@ -41,3 +41,27 @@ test("opens Driver Station logs (merged .dslog + .dsevents), CSV logs, and expla
   await expect(page.getByText(/rio\.hoot is a CTRE Hoot log/)).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test("reads a WPILib 2027 log: auto and teleop from its packed control word", async ({ page }) => {
+  await openStudio(page);
+  await page.getByLabel("Open log file").setInputFiles(file("robot-2027.wpilog", readFileSync(new URL("../tests/fixtures/wpilib-2027-beta1.wpilog", import.meta.url))));
+  await expect(page.getByRole("complementary", { name: "Signals" }).getByRole("status").filter({ hasText: "robot-2027.wpilog" })).toBeVisible();
+  // The robot's enabled time is known (the timeline can zoom to it), and its flag goes on the first graph.
+  await page.getByRole("button", { name: "Build from this log" }).click();
+  await expect(page.getByText(/ControlWord.*enabled/).first()).toBeVisible();
+  await page.getByRole("button", { name: "Zoom", exact: true }).click();
+  await expect(page.getByRole("menuitem", { name: "Robot enabled" })).toBeEnabled();
+  await page.getByRole("menuitem", { name: "Robot enabled" }).click();
+  await page.screenshot({ path: test.info().outputPath("wpilib-2027.png") });
+});
+
+test("offers a 2027 SystemCore's addresses and log folder on the Robot page", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Robot", exact: true }).click();
+  await page.getByRole("button", { name: "Connection", exact: true }).click();
+  await page.getByLabel("Team number").fill("3256");
+  const options = (label: string) => page.getByLabel(label, { exact: true }).evaluate((input) => [...(input as HTMLInputElement).list!.options].map((o) => o.value));
+  expect(await options("Robot address")).toEqual(expect.arrayContaining(["roborio-3256-frc.local", "10.32.56.2", "robot.local", "172.30.0.1", "172.26.0.1", "172.27.0.1", "localhost"]));
+  await page.getByRole("button", { name: "Log collection", exact: true }).click();
+  expect(await options("Log folder")).toEqual(expect.arrayContaining(["/home/lvuser/wpilogs", "/home/systemcore/logs", "/u/logs"]));
+});

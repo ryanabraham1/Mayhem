@@ -373,7 +373,7 @@ interface Handle {
 
 const RED_ALLIANCE = [/^(NT:)?\/FMSInfo\/IsRedAlliance$/, /DriverStation\/IsRedAlliance$/];
 const AK_STATION = /(^|\/)DriverStation\/AllianceStation$/;
-const STATION_NUMBER = /FMSInfo\/StationNumber$/;
+const STATION_NUMBER = /(FMSInfo|DriverStation)\/StationNumber$/;
 const logKeys = new WeakMap<LogData, { red?: string; ak?: string; number?: string; periods: Period[] }>();
 /** The log's alliance and station signals (AdvantageScope's keys), found once per log. */
 function keysOf(log: LogData) {

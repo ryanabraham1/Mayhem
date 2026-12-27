@@ -86,7 +86,7 @@ jobs:
 
           The new suite tools ship in Mayhem-suite-tools-*.zip (Node CLI/MCP) and Mayhem-cpp-*.zip (header-only C++ library with CMake). Each archive includes setup instructions.
 
-          To use the header-only C++ library in a WPILib C++ robot project, use WPILib's Manage Vendor Libraries, Install new libraries (online), and paste \`https://ryanabraham1.github.io/Mayhem/MayhemCpp.json\`. Offline: unzip \`MayhemCpp-maven.zip\` into the WPILib maven folder and copy \`MayhemCpp.json\` into \`vendordeps/\`." \
+          To use the header-only C++ library in a WPILib C++ robot project, use WPILib's Manage Vendor Libraries, Install new libraries (online), and paste \`https://ryanabraham1.github.io/Mayhem/MayhemCpp.json\` (WPILib 2026) or \`https://ryanabraham1.github.io/Mayhem/MayhemCpp-2027.json\` (WPILib 2027). Offline: unzip \`MayhemCpp-maven.zip\` into the WPILib maven folder and copy that JSON file into \`vendordeps/\`." \
                    --jq .id)"
           fi
           echo "id=$id" >> "$GITHUB_OUTPUT"
@@ -223,7 +223,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release upload "${TAG}" build/cpp-vendordep/MayhemCpp-maven.zip build/cpp-vendordep/MayhemCpp.json \
+          gh release upload "${TAG}" build/cpp-vendordep/MayhemCpp-maven.zip build/cpp-vendordep/MayhemCpp.json build/cpp-vendordep/MayhemCpp-2027.json \
             --repo "${GITHUB_REPOSITORY}" --clobber
       - name: Host MayhemCpp on GitHub Pages
         if: ${{ !contains(env.TAG, '-rc') }}
@@ -233,7 +233,7 @@ jobs:
           VERSION="$(jq -r .version build/cpp-vendordep/MayhemCpp.json)"
           PAGES_REMOTE="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
           ARTIFACT_DIR=mayhemlib/MayhemCpp-cpp \
-            scripts/publish-pages.sh build/cpp-vendordep/repos/releases build/cpp-vendordep/MayhemCpp.json "$VERSION"
+            scripts/publish-pages.sh build/cpp-vendordep/repos/releases build/cpp-vendordep/MayhemCpp.json "$VERSION" build/cpp-vendordep/MayhemCpp-2027.json
 
   suite-tools:
     name: Package C++ and suite CLI/MCP
@@ -273,7 +273,7 @@ jobs:
           assets="$(gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json assets --jq '.assets[].name')"
           printf '%s\n' "$assets"
           [ "$(printf '%s\n' "$assets" | grep -cE '\.dmg$')" -ge 2 ]
-          for pattern in '\.AppImage$' '\.deb$' '_x64-setup\.exe$' '^MayhemCpp-maven\.zip$' '^MayhemCpp\.json$' '^Mayhem-suite-tools-.*\.zip$' '^Mayhem-cpp-.*\.zip$' '^Mayhem-suite-SHA256SUMS\.txt$'; do
+          for pattern in '\.AppImage$' '\.deb$' '_x64-setup\.exe$' '^MayhemCpp-maven\.zip$' '^MayhemCpp\.json$' '^MayhemCpp-2027\.json$' '^Mayhem-suite-tools-.*\.zip$' '^Mayhem-cpp-.*\.zip$' '^Mayhem-suite-SHA256SUMS\.txt$'; do
             printf '%s\n' "$assets" | grep -qE "$pattern"
           done
 

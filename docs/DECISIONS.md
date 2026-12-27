@@ -13,7 +13,8 @@ Standing product and engineering decisions for Mayhem. Check here before changin
 
 ## Scope and targets
 
-- **Season:** 2026, game REBUILT, WPILib 2026 on roboRIO 2. SystemCore / WPILib 2027 comes later; nothing may depend on 2027.
+- **Season:** 2026, game REBUILT, WPILib 2026 on roboRIO 2, and WPILib 2027 (beta) on SystemCore. Every WPILib-facing part (adapters, vendordep, simulation probe, log pull, log reading) must work with both; nothing may drop 2026 until the team's robots have moved.
+- **Field frame:** autos, previews and simulated fields keep (0, 0) at the blue alliance corner. WPILib 2027 moved its origin to the field center; robot code converts at the edges with `mayhem::FieldFrame`.
 - **Robot code:** C++ (the team's robot), with the header-only MayhemCpp library in `lib-cpp/`. The Java MayhemLib and the Python trajectory solver were removed after v0.9.59.
 - **Platforms:** macOS, Windows (x64, NSIS installer) and Linux.
 

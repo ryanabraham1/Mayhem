@@ -1,7 +1,12 @@
 #pragma once
-// WPILOG state observer. Needs only wpi/DataLog.h (wpiutil): no command framework.
+// WPILOG state observer. Needs only WPILib's DataLog (2026: wpiutil, 2027: datalog): no command framework.
 #include "mayhem/state_observer.hpp"
+#include "mayhem/wpilib_version.hpp"
+#if MAYHEM_WPILIB_2027
+#include <wpi/datalog/DataLog.hpp>
+#else
 #include <wpi/DataLog.h>
+#endif
 #include <cstdint>
 #include <string>
 #include <variant>
@@ -21,7 +26,7 @@ class WpiLogObserver final : public StateObserver {
       translationError_(log,"Mayhem/Goals/"+machine_+"/translationError"),
       rotationError_(log,"Mayhem/Goals/"+machine_+"/rotationError"),
       reached_(log,"Mayhem/Goals/"+machine_+"/reached") {}
-  void Describe(std::string_view json,double timestamp=0){schema_.Append(json,Micros(timestamp));}
+  void Describe(std::string_view json,double timestamp=0){schema_.Append(json,Stamp(timestamp));}
   void RegisterGuard(std::string transition,std::string input){
     const auto path="Mayhem/States/"+machine_+"/guards/"+transition+"/"+input;
     guards_.push_back({std::move(transition),std::move(input),wpi::log::BooleanLogEntry{log_,path}});
@@ -41,25 +46,27 @@ class WpiLogObserver final : public StateObserver {
     if(machine!=machine_)return;
     for(auto& input:inputs_){
       if(input.key!=key)continue;
-      const auto t=Micros(timestamp);
+      const auto t=Stamp(timestamp);
       if(input.type==InputType::Boolean&&std::holds_alternative<bool>(value))input.boolean.Append(std::get<bool>(value),t);
       else if(input.type==InputType::Number&&std::holds_alternative<double>(value))input.number.Append(std::get<double>(value),t);
       else if(input.type==InputType::String&&std::holds_alternative<std::string_view>(value))input.text.Append(std::get<std::string_view>(value),t);
       return;
     }
   }
-  void Enter(std::string_view machine,std::string_view state,double timestamp) override {if(machine==machine_)state_.Append(state,Micros(timestamp));}
+  void Enter(std::string_view machine,std::string_view state,double timestamp) override {if(machine==machine_)state_.Append(state,Stamp(timestamp));}
   void Guard(std::string_view machine,std::string_view transition,std::string_view input,bool result,double timestamp) override {
-    if(machine!=machine_)return;for(auto& guard:guards_)if(guard.transition==transition&&guard.input==input){guard.entry.Append(result,Micros(timestamp));return;}
+    if(machine!=machine_)return;for(auto& guard:guards_)if(guard.transition==transition&&guard.input==input){guard.entry.Append(result,Stamp(timestamp));return;}
   }
   void Transition(std::string_view machine,std::string_view transition,std::string_view from,std::string_view to,double timestamp) override {
-    if(machine!=machine_)return;const auto t=Micros(timestamp);transition_.Append(transition,t);from_.Append(from,t);to_.Append(to,t);state_.Append(to,t);
+    if(machine!=machine_)return;const auto t=Stamp(timestamp);transition_.Append(transition,t);from_.Append(from,t);to_.Append(to,t);state_.Append(to,t);
   }
   void GoalProgress(std::string_view goal,double translationError,double rotationError,bool reached,double timestamp) override {
-    const auto t=Micros(timestamp);goal_.Append(goal,t);translationError_.Append(translationError,t);rotationError_.Append(rotationError,t);reached_.Append(reached,t);
+    const auto t=Stamp(timestamp);goal_.Append(goal,t);translationError_.Append(translationError,t);rotationError_.Append(rotationError,t);reached_.Append(reached,t);
   }
  private:
-  static int64_t Micros(double seconds){return static_cast<int64_t>(seconds*1e6);}
+  // DataLog::Append takes microseconds on WPILib 2026 and nanoseconds on 2027 (the file has microseconds
+  // either way). 0 is "now" on both.
+  static int64_t Stamp(double seconds){return static_cast<int64_t>(seconds*(MAYHEM_WPILIB_2027?1e9:1e6));}
   struct GuardEntry{std::string transition,input;wpi::log::BooleanLogEntry entry;};
   struct InputEntry{std::string key;InputType type;wpi::log::BooleanLogEntry boolean;wpi::log::DoubleLogEntry number;wpi::log::StringLogEntry text;};
   wpi::log::DataLog& log_;std::string machine_;std::vector<GuardEntry> guards_;std::vector<InputEntry> inputs_;

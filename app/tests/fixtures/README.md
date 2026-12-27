@@ -34,6 +34,10 @@ own `DSLogReader`/`DSEventsReader` (src/hub/dataSources/dslog) decode from the p
 997 cycles and at four events; `studio-log-formats.test.ts` checks Studio's converter against it.
 Small RLOG, REVLOG, CSV and CTRE-PDP `.dslog` files are built byte by byte in `../logFormatFixtures.ts`.
 
+`wpilib-2027-beta1.wpilog` was written by WPILib 2027.1-1.0-beta's own DataLogManager in a simulated robot:
+1 s of auto, 0.5 s of teleop, then disabled, red station 2. `logs-2027.test.ts` and
+`e2e/studio-formats.spec.ts` check that Logs and Studio read its packed `ControlWord`.
+
 `match-video.webm` is a generated 24 s, 30 fps match video (`node scripts/make-match-video.mjs`): a score
 banner where AdvantageScope looks for the timer (the 2024/2025 large lower banner) counts auto down from 0:15
 starting at 3 s, so auto ends 18.0 s into the video, and each frame shows its own number. It is VP9 WebM

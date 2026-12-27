@@ -91,6 +91,24 @@ jobs:
         if: runner.os == 'Linux'
         run: python3 scripts/build-cpp-vendordep.py --output lib-cpp/vendordep-build
 
+  wpilib:
+    name: C++ against WPILib ${{ matrix.year }}
+    strategy:
+      fail-fast: false
+      matrix:
+        year: ["2026", "2027"]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - name: Cache WPILib and Phoenix 6
+        uses: actions/cache@v4
+        with:
+          path: lib-cpp/build/wpilib-deps
+          key: wpilib-deps-${{ matrix.year }}-${{ hashFiles('lib-cpp/tests/wpilib/run.sh') }}
+      - run: bash lib-cpp/tests/wpilib/run.sh ${{ matrix.year }}
+
   tools:
     name: Suite distribution (${{ matrix.os }})
     strategy:
@@ -233,7 +251,7 @@ jobs:
   ready:
     name: CI ready
     if: ${{ always() }}
-    needs: [workflows, frontend, cpp, tools, browser, desktop]
+    needs: [workflows, frontend, cpp, wpilib, tools, browser, desktop]
     runs-on: ubuntu-22.04
     steps:
       - name: Require every validation job to succeed

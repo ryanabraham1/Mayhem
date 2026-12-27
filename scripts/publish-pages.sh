@@ -5,9 +5,9 @@
 #   <name>.json       vendordep JSON (its jsonUrl; WPILib's "Install new libraries (online)" and
 #                     "Check for updates" read it)
 #
-# Usage: scripts/publish-pages.sh <maven-repo-dir> <vendordep.json> <version>
+# Usage: scripts/publish-pages.sh <maven-repo-dir> <vendordep.json> <version> [<more-vendordep.json>...]
 #   For MayhemCpp: scripts/build-cpp-vendordep.py --output <dir> writes <dir>/repos/releases and
-#   <dir>/MayhemCpp.json; pass ARTIFACT_DIR=mayhemlib/MayhemCpp-cpp.
+#   <dir>/MayhemCpp.json and MayhemCpp-2027.json (WPILib 2027); pass ARTIFACT_DIR=mayhemlib/MayhemCpp-cpp.
 # Environment:
 #   PAGES_REMOTE  git remote URL to push to (CI sets this to an authenticated https URL)
 #   PAGES_BRANCH  default gh-pages
@@ -19,9 +19,10 @@
 # nothing; bump the library's version (lib-cpp/include/mayhem/version.hpp for MayhemCpp) to ship changes.
 set -euo pipefail
 
-[[ $# -eq 3 ]] || { echo "usage: $0 <maven-repo-dir> <MayhemLib.json> <version>" >&2; exit 2; }
+[[ $# -ge 3 ]] || { echo "usage: $0 <maven-repo-dir> <vendordep.json> <version> [<more-vendordep.json>...]" >&2; exit 2; }
 REPO_DIR="$(cd "$1" && pwd)"
-JSON="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
+JSONS=()
+for json in "$2" "${@:4}"; do JSONS+=("$(cd "$(dirname "$json")" && pwd)/$(basename "$json")"); done
 JSON_NAME="$(basename "$2")"
 VERSION="$3"
 ARTIFACT_DIR="${ARTIFACT_DIR:-mayhemlib/MayhemLib-java}"
@@ -63,7 +64,7 @@ fi
 mkdir -p "maven/$ARTIFACT_DIR"
 cp -R "$REPO_DIR/$ARTIFACT_DIR/$VERSION" "maven/$ARTIFACT_DIR/"
 cp "$REPO_DIR/$ARTIFACT_DIR"/maven-metadata.xml* "maven/$ARTIFACT_DIR/"
-cp "$JSON" "$JSON_NAME"
+cp "${JSONS[@]}" .
 touch .nojekyll   # serve files as-is (no Jekyll processing)
 
 git add -A

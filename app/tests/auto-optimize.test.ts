@@ -29,7 +29,8 @@ function sloppy(): SuiteProject {
   ] } }]).project));
 }
 
-describe("auto optimizer", () => {
+// Whole searches: 2 to 5 s each on a laptop, over the default 5 s limit on a slow CI runner.
+describe("auto optimizer", { timeout: 30_000 }, () => {
   it("finds the shortest way around the hub", () => {
     const obstacles = fieldObstacles(base());
     const hub = obstacles.find((o) => o.name === "Blue Hub")!;

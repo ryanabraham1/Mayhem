@@ -3,26 +3,18 @@
  * (a port of AdvantageScope's MergeCalculator: a coarse alignment that scores candidate offsets by how well
  * enabled/auto/teleop periods overlap, refined by matching the enable/disable transitions). Logs without
  * enabled data are aligned by their first timestamps. */
-import { LogData, type NumberSeries } from "./source.ts";
+import { isOn, modeSignals } from "./driverStation.ts";
+import { LogData } from "./source.ts";
 import { readHeader, type LogIndex } from "./wpilog.ts";
 import { WPILogWriter } from "./logwriter.ts";
 
-export const MERGE_PREFIX_RE = /^\/?Log\d+(?=\/|$)/;
+export { MERGE_PREFIX_RE, removeMergePrefix } from "./mergePrefix.ts";
 
 /** AdvantageScope's applyKeyPrefix: `/Log1` + `/Drive/Pose` = `/Log1/Drive/Pose`, + `DS:enabled` = `/Log1/DS:enabled`. */
 export function applyPrefix(prefix: string, key: string) {
   if (!prefix) return key;
   if (key === "" || key === "/") return prefix;
   return key.startsWith("/") ? prefix + key : `${prefix}/${key}`;
-}
-
-/** The name without a merge prefix (`/Log1/Drive/Pose` → `/Drive/Pose`, `/Log1/DS:enabled` → `DS:enabled`). */
-export function removeMergePrefix(key: string) {
-  const m = MERGE_PREFIX_RE.exec(key);
-  if (!m) return key;
-  const rest = key.slice(m[0].length);
-  // A key that had no slash of its own ("DS:enabled", "NT:/x") got one from applyPrefix.
-  return /^\/[^/]+:/.test(rest) ? rest.slice(1) : rest;
 }
 
 type Mode = "disabled" | "auto" | "teleop" | "test";
@@ -37,45 +29,15 @@ interface Transition {
   to: Mode;
 }
 
-const ENABLED = [/^DS:enabled$/, /^\/DriverStation\/Enabled$/i, /\/DriverStation\/Enabled$/i];
-const AUTO = [/^DS:autonomous$/, /^\/DriverStation\/Autonomous$/i, /\/DriverStation\/Autonomous$/i];
-const TEST = [/^DS:test$/, /\/DriverStation\/Test$/i];
-
-function series(log: LogData, tests: RegExp[]): NumberSeries | null {
-  // Under its own name first, then in logs opened together (/Log0/DS:enabled).
-  for (const name of [(n: string) => n, removeMergePrefix])
-    for (const test of tests) {
-      const e = log.entries.find((x) => x.type === "boolean" && test.test(name(x.name)));
-      if (e) return log.numbers(e.key);
-    }
-  return null;
-}
-
-function valueAt(s: NumberSeries | null, t: number) {
-  if (!s) return false;
-  let lo = 0,
-    hi = s.t.length - 1,
-    found = -1;
-  while (lo <= hi) {
-    const mid = (lo + hi) >> 1;
-    if (s.t[mid] <= t) {
-      found = mid;
-      lo = mid + 1;
-    } else hi = mid - 1;
-  }
-  return found >= 0 && s.v[found] > 0.5;
-}
-
 /** AdvantageScope's getRobotStateRanges, then normalized to cover the whole log. Empty when never enabled. */
 function stateRanges(log: LogData): { ranges: Range[]; modeInfo: boolean } {
-  const enabled = series(log, ENABLED);
-  if (!enabled || !enabled.t.length) return { ranges: [], modeInfo: false };
-  const auto = series(log, AUTO);
-  const test = series(log, TEST);
+  const signals = modeSignals(log);
+  if (!signals?.enabled.t.length) return { ranges: [], modeInfo: false };
+  const { enabled, auto, test } = signals;
   const times = [...new Set([...enabled.t, ...(auto?.t ?? []), ...(test?.t ?? [])])].sort((a, b) => a - b);
   const raw: { start: number; end?: number; mode: Mode }[] = [];
   times.forEach((t, i) => {
-    const mode: Mode = valueAt(enabled, t) ? (valueAt(auto, t) ? "auto" : valueAt(test, t) ? "test" : "teleop") : "disabled";
+    const mode: Mode = isOn(enabled, t) ? (isOn(auto, t) ? "auto" : isOn(test, t) ? "test" : "teleop") : "disabled";
     const end = i < times.length - 1 ? times[i + 1] : undefined;
     const lastRange = raw[raw.length - 1];
     if (lastRange && lastRange.mode === mode) lastRange.end = end;

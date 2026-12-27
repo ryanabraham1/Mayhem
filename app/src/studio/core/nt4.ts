@@ -30,6 +30,7 @@ export const LOW_BANDWIDTH_ALWAYS = [
   "/AdvantageKit/DriverStation/Autonomous",
   "/AdvantageKit/DriverStation/Test",
   "/FMSInfo/FMSControlData",
+  "/DriverStation/ControlWord",
 ];
 
 /** How often the clock is synced, and how many syncs in a row may go unanswered before the robot counts as gone

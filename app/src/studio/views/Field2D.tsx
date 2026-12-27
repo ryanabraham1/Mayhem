@@ -101,6 +101,7 @@ const ALLIANCE_KEYS = [
   "NT:/AdvantageKit/DriverStation/AllianceStation",
   "DS:/Dscomm/Control/Robot/ControlData/ControlWord/allianceStation",
   "NT:/DriverStation/IsRedAlliance",
+  "/DriverStation/IsRedAlliance",
   "NT:/FMSInfo/IsRedAlliance",
   "DS:allianceStation",
   "AllianceStation",

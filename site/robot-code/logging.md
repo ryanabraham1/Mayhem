@@ -62,4 +62,4 @@ Every log then names the code it ran, and **Put main back on the robot** can reb
 
 ## Log files
 
-Mayhem collects from `/U/wpilogs` (USB storage) or `/home/lvuser/wpilogs`; set the folder in **Robot → Log collection**. Keep the original `.wpilog` files: AdvantageScope opens them unchanged, whatever Mayhem's own decoder supports.
+Mayhem collects from `/U/wpilogs` (USB storage) or `/home/lvuser/wpilogs` (on a 2027 SystemCore, `/u/logs` or `/home/systemcore/logs`); set the folder in **Robot → Log collection**. Keep the original `.wpilog` files: AdvantageScope opens them unchanged, whatever Mayhem's own decoder supports.
