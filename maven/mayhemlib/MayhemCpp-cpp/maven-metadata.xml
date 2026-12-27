@@ -3,10 +3,10 @@
   <groupId>mayhemlib</groupId>
   <artifactId>MayhemCpp-cpp</artifactId>
   <versioning>
-    <latest>0.17.1</latest>
-    <release>0.17.1</release>
+    <latest>0.18.0</latest>
+    <release>0.18.0</release>
     <versions>
-      <version>0.17.1</version>
+      <version>0.18.0</version>
     </versions>
   </versioning>
 </metadata>
