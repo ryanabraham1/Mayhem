@@ -34,20 +34,24 @@ function loadConfig(): RobotConfig {
   }
 }
 
-/** Standard roboRIO addresses for a team, most specific first. */
-export function robotAddresses(team: number) {
+/** Where a team's robot answers: the roboRIO (2026 and earlier) by name first, then SystemCore (2027). */
+export function robotAddresses(team: number): { address: string; label: string }[] {
   const te = Math.floor(team / 100),
     am = team % 100;
   return [
-    `roborio-${team}-frc.local`,
-    `10.${te}.${am}.2`,
-    "172.22.11.2",
+    { address: `roborio-${team}-frc.local`, label: "roboRIO by name" },
+    { address: `10.${te}.${am}.2`, label: "Robot radio (roboRIO or SystemCore)" },
+    { address: "172.22.11.2", label: "roboRIO over USB" },
+    { address: "robot.local", label: "SystemCore by name" },
+    { address: "172.30.0.1", label: "SystemCore's own WiFi" },
+    { address: "172.26.0.1", label: "SystemCore over USB (Windows)" },
+    { address: "172.27.0.1", label: "SystemCore over USB (Mac, Linux)" },
   ];
 }
 
 function useRobotState() {
   const [config, setConfig] = useState(loadConfig);
-  const host = config.address.trim() || robotAddresses(config.team)[0];
+  const host = config.address.trim() || robotAddresses(config.team)[0].address;
   const live = useLiveRobot(host);
   const update = useCallback((change: Partial<RobotConfig>) => {
     setConfig((previous) => {

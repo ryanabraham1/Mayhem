@@ -14,7 +14,9 @@ The [2026 offseason branch](https://github.com/Team3256/FRC_Offseason_2026/tree/
 | `NT:/DriveState/Pose` | WPILib Pose2d struct, blue-origin meters/radians. AdvantageScope reads the struct directly. |
 | `NT:/SmartDashboard/...` and `NT:/Mayhem/...` | Mirrored NT channels; names and original values are retained |
 
-File logging uses `/U/wpilogs` when configured USB storage exists, otherwise `/home/lvuser/wpilogs`. Simulation can choose `ROBOT_LOG_DIR`. Mayhem offers those presets and an editable folder; saved preferences are preserved. Changing the robot/folder clears old selections and pauses polling so a new source needs explicit selection.
+File logging uses `/U/wpilogs` when configured USB storage exists, otherwise `/home/lvuser/wpilogs` (WPILib 2027 on SystemCore: `/u/logs`, otherwise `/home/systemcore/logs`). Simulation can choose `ROBOT_LOG_DIR`. Mayhem offers those presets and an editable folder; saved preferences are preserved. Changing the robot/folder clears old selections and pauses polling so a new source needs explicit selection. The app signs in to a roboRIO as `lvuser` and to a SystemCore as `systemcore` with its default password.
+
+WPILib 2027 logs the enabled state and mode as one `DS:controlWord` struct instead of `DS:enabled`, `DS:autonomous` and `DS:test`. Logs and Studio read both, and `/DriverStation/ControlWord` on live NetworkTables.
 
 The reviewed Robot.cpp records battery voltage but does not establish a total battery-current signal. Per-motor supply/stator currents are not substituted for total battery current. Total load/Wh remain unavailable until the recording contains an appropriate measured signal and it is mapped. Likewise, Phoenix SignalLogger Hoot output is separate from WPILOG; this import path does not silently treat it as WPILOG.
 

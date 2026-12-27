@@ -102,21 +102,23 @@ export function ConnectionPanel() {
         <Field label="Robot address">
           <input
             aria-label="Robot address"
-            placeholder={robotAddresses(robot.config.team)[0]}
+            placeholder={robotAddresses(robot.config.team)[0].address}
             value={robot.config.address}
             list="mx-robot-addresses"
             onChange={(e) => robot.update({ address: e.target.value.trim() })}
           />
           <datalist id="mx-robot-addresses">
             {robotAddresses(robot.config.team).map((a) => (
-              <option key={a} value={a} />
+              <option key={a.address} value={a.address}>
+                {a.label}
+              </option>
             ))}
             <option value="localhost">Simulator on this computer</option>
           </datalist>
         </Field>
       </div>
       <p className="mx-help">
-        Plug into the robot over Ethernet or USB, or use <code>localhost</code> for a simulator on this computer (add <code>:port</code> if it
+        Plug into the robot over Ethernet or USB: leave the address empty for a roboRIO, or use <code>robot.local</code> for a 2027 SystemCore. Use <code>localhost</code> for a simulator on this computer (add <code>:port</code> if it
         isn't on 5810). Live values are read-only: Mayhem never commands the robot.
         {error && <span className="is-bad"> {error}</span>}
       </p>
@@ -222,6 +224,7 @@ export function CollectionPanel() {
           <option value="/U/wpilogs" />
           <option value="/home/lvuser/logs" />
           <option value="/u/logs" />
+          <option value="/home/systemcore/logs">SystemCore (2027)</option>
         </datalist>
       </Field>
       )}

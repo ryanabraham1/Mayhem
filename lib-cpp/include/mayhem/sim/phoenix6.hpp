@@ -1,5 +1,5 @@
 #pragma once
-// mayhem::sim Phoenix 6 bridge (C++20, Phoenix 6 v26 + WPILib 2026). Only compiled when you
+// mayhem::sim Phoenix 6 bridge (C++20, Phoenix 6 v26 + WPILib 2026, or v27 + 2027). Only compiled when you
 // include it from a project that has Phoenix 6.
 //
 // In simulation the robot keeps calling SetControl on its real ctre::phoenix6::hardware::TalonFX
@@ -27,6 +27,8 @@
 // which reproduces Phoenix's request and module math against the engine's exact module angles.
 #include "mayhem/sim/swerve_requests.hpp"
 #include "mayhem/sim/talonfx.hpp"
+
+#include "mayhem/sim/wpilib_sim.hpp"
 
 #include <ctre/phoenix6/CANrange.hpp>
 #include <ctre/phoenix6/TalonFX.hpp>
@@ -198,6 +200,21 @@ inline std::optional<ControlRequest> FromApplied(const ctre::phoenix6::controls:
 namespace phoenix_detail {
 namespace pr = ctre::phoenix6::swerve::requests;
 namespace pi = ctre::phoenix6::swerve::impl;
+// Phoenix 6 v27 renamed "speeds" to "velocity". Its RedAlliance perspective is what BlueAlliance was
+// in v26: forward is field +X (which WPILib 2027 points at the blue wall), so the math is the same.
+#if MAYHEM_WPILIB_2027
+using ApplyRobot = pr::ApplyRobotVelocity;
+using ApplyField = pr::ApplyFieldVelocity;
+inline constexpr auto kFieldTargetDirection = pr::TargetDirectionPerspectiveValue::RedAlliance;
+template <class R> const auto& Chassis(const R& r) { return r.Velocity; }
+template <class R> bool Desaturate(const R& r) { return r.DesaturateWheelVelocities; }
+#else
+using ApplyRobot = pr::ApplyRobotSpeeds;
+using ApplyField = pr::ApplyFieldSpeeds;
+inline constexpr auto kFieldTargetDirection = pr::TargetDirectionPerspectiveValue::BlueAlliance;
+template <class R> const auto& Chassis(const R& r) { return r.Speeds; }
+template <class R> bool Desaturate(const R& r) { return r.DesaturateWheelSpeeds; }
+#endif
 inline swerve::DriveRequestType Drive(pi::DriveRequestType t) {
   return t == pi::DriveRequestType::Velocity ? swerve::DriveRequestType::Velocity : swerve::DriveRequestType::OpenLoopVoltage;
 }
@@ -208,7 +225,7 @@ inline swerve::ForwardPerspective Perspective(pr::ForwardPerspectiveValue v) {
   return v == pr::ForwardPerspectiveValue::OperatorPerspective ? swerve::ForwardPerspective::OperatorPerspective
                                                                : swerve::ForwardPerspective::BlueAlliance;
 }
-inline Vec2 Center(const frc::Translation2d& t) { return {t.X().value(), t.Y().value()}; }
+inline Vec2 Center(const wpilib::math::Translation2d& t) { return {t.X().value(), t.Y().value()}; }
 template <class P>
 swerve::HeadingGains Gains(const P& pid) {
   return {pid.GetP(), pid.GetI(), pid.GetD(), pid.GetIZone()};
@@ -237,7 +254,7 @@ inline swerve::SwerveRequest FromRequest(const ctre::phoenix6::swerve::requests:
   o.deadband = r.Deadband.value(); o.rotationalDeadband = r.RotationalDeadband.value();
   o.centerOfRotation = Center(r.CenterOfRotation);
   o.driveRequestType = Drive(r.DriveRequestType); o.steerRequestType = Steer(r.SteerRequestType);
-  o.desaturateWheelSpeeds = r.DesaturateWheelSpeeds; o.forwardPerspective = Perspective(r.ForwardPerspective);
+  o.desaturateWheelSpeeds = Desaturate(r); o.forwardPerspective = Perspective(r.ForwardPerspective);
   return o;
 }
 inline swerve::SwerveRequest FromRequest(const ctre::phoenix6::swerve::requests::RobotCentric& r) {
@@ -247,29 +264,29 @@ inline swerve::SwerveRequest FromRequest(const ctre::phoenix6::swerve::requests:
   o.deadband = r.Deadband.value(); o.rotationalDeadband = r.RotationalDeadband.value();
   o.centerOfRotation = Center(r.CenterOfRotation);
   o.driveRequestType = Drive(r.DriveRequestType); o.steerRequestType = Steer(r.SteerRequestType);
-  o.desaturateWheelSpeeds = r.DesaturateWheelSpeeds;
+  o.desaturateWheelSpeeds = Desaturate(r);
   return o;
 }
-inline swerve::SwerveRequest FromRequest(const ctre::phoenix6::swerve::requests::ApplyRobotSpeeds& r) {
+inline swerve::SwerveRequest FromRequest(const phoenix_detail::ApplyRobot& r) {
   using namespace phoenix_detail;
   swerve::ApplyRobotSpeeds o;
-  o.speeds = {r.Speeds.vx.value(), r.Speeds.vy.value(), r.Speeds.omega.value()};
+  o.speeds = {Chassis(r).vx.value(), Chassis(r).vy.value(), Chassis(r).omega.value()};
   o.wheelForceFeedforwardsX = Forces(r.WheelForceFeedforwardsX);
   o.wheelForceFeedforwardsY = Forces(r.WheelForceFeedforwardsY);
   o.centerOfRotation = Center(r.CenterOfRotation);
   o.driveRequestType = Drive(r.DriveRequestType); o.steerRequestType = Steer(r.SteerRequestType);
-  o.desaturateWheelSpeeds = r.DesaturateWheelSpeeds;
+  o.desaturateWheelSpeeds = Desaturate(r);
   return o;
 }
-inline swerve::SwerveRequest FromRequest(const ctre::phoenix6::swerve::requests::ApplyFieldSpeeds& r) {
+inline swerve::SwerveRequest FromRequest(const phoenix_detail::ApplyField& r) {
   using namespace phoenix_detail;
   swerve::ApplyFieldSpeeds o;
-  o.speeds = {r.Speeds.vx.value(), r.Speeds.vy.value(), r.Speeds.omega.value()};
+  o.speeds = {Chassis(r).vx.value(), Chassis(r).vy.value(), Chassis(r).omega.value()};
   o.wheelForceFeedforwardsX = Forces(r.WheelForceFeedforwardsX);
   o.wheelForceFeedforwardsY = Forces(r.WheelForceFeedforwardsY);
   o.centerOfRotation = Center(r.CenterOfRotation);
   o.driveRequestType = Drive(r.DriveRequestType); o.steerRequestType = Steer(r.SteerRequestType);
-  o.desaturateWheelSpeeds = r.DesaturateWheelSpeeds; o.forwardPerspective = Perspective(r.ForwardPerspective);
+  o.desaturateWheelSpeeds = Desaturate(r); o.forwardPerspective = Perspective(r.ForwardPerspective);
   return o;
 }
 inline swerve::SwerveRequest FromRequest(const ctre::phoenix6::swerve::requests::FieldCentricFacingAngle& r) {
@@ -281,8 +298,8 @@ inline swerve::SwerveRequest FromRequest(const ctre::phoenix6::swerve::requests:
   o.maxAbsRotationalRate = r.MaxAbsRotationalRate.value();
   o.centerOfRotation = Center(r.CenterOfRotation);
   o.driveRequestType = Drive(r.DriveRequestType); o.steerRequestType = Steer(r.SteerRequestType);
-  o.desaturateWheelSpeeds = r.DesaturateWheelSpeeds; o.forwardPerspective = Perspective(r.ForwardPerspective);
-  o.targetDirectionPerspective = r.TargetDirectionPerspective == pr::TargetDirectionPerspectiveValue::BlueAlliance
+  o.desaturateWheelSpeeds = Desaturate(r); o.forwardPerspective = Perspective(r.ForwardPerspective);
+  o.targetDirectionPerspective = r.TargetDirectionPerspective == kFieldTargetDirection
                                      ? swerve::TargetDirectionPerspective::BlueAlliance
                                      : swerve::TargetDirectionPerspective::UseForwardPerspective;
   o.headingController = Gains(r.HeadingController);
@@ -297,7 +314,7 @@ inline swerve::SwerveRequest FromRequest(const ctre::phoenix6::swerve::requests:
   o.maxAbsRotationalRate = r.MaxAbsRotationalRate.value();
   o.centerOfRotation = Center(r.CenterOfRotation);
   o.driveRequestType = Drive(r.DriveRequestType); o.steerRequestType = Steer(r.SteerRequestType);
-  o.desaturateWheelSpeeds = r.DesaturateWheelSpeeds; o.forwardPerspective = Perspective(r.ForwardPerspective);
+  o.desaturateWheelSpeeds = Desaturate(r); o.forwardPerspective = Perspective(r.ForwardPerspective);
   o.headingController = Gains(r.HeadingController);
   return o;
 }
@@ -309,8 +326,8 @@ inline std::optional<swerve::SwerveRequest> FromRequest(const ctre::phoenix6::sw
   if (auto* x = dynamic_cast<const pr::PointWheelsAt*>(&r)) return FromRequest(*x);
   if (auto* x = dynamic_cast<const pr::FieldCentric*>(&r)) return FromRequest(*x);
   if (auto* x = dynamic_cast<const pr::RobotCentric*>(&r)) return FromRequest(*x);
-  if (auto* x = dynamic_cast<const pr::ApplyRobotSpeeds*>(&r)) return FromRequest(*x);
-  if (auto* x = dynamic_cast<const pr::ApplyFieldSpeeds*>(&r)) return FromRequest(*x);
+  if (auto* x = dynamic_cast<const phoenix_detail::ApplyRobot*>(&r)) return FromRequest(*x);
+  if (auto* x = dynamic_cast<const phoenix_detail::ApplyField*>(&r)) return FromRequest(*x);
   if (auto* x = dynamic_cast<const pr::FieldCentricFacingAngle*>(&r)) return FromRequest(*x);
   if (auto* x = dynamic_cast<const pr::RobotCentricFacingAngle*>(&r)) return FromRequest(*x);
   return std::nullopt;

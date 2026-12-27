@@ -44,14 +44,74 @@ fn valid_remote(path: &str) -> bool {
 fn transfer_limit(bytes: u64) -> Duration {
     Duration::from_secs(45 + bytes / 1_000_000)
 }
-/// Runs SFTP commands that move about `bytes` of files.
-pub(crate) fn batch(host: &str, commands: &str, bytes: u64) -> Result<String, String> {
-    if !valid_host(host) {
-        return Err("Use a robot hostname or IPv4 address.".into());
+/// The account robot code runs as: `lvuser`, without a password, on a roboRIO; `systemcore`, whose
+/// password is the same on every robot, on SystemCore (WPILib 2027).
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Account {
+    RoboRio,
+    SystemCore,
+}
+/// The password every SystemCore ships with (WPILib's own deploys use it too).
+const SYSTEMCORE_PASSWORD: &str = "systemcore";
+/// Set when ssh starts this program to ask for the password (SSH_ASKPASS) instead of the app.
+const ASKPASS: &str = "MAYHEM_SSH_ASKPASS";
+/// Answers ssh's password prompt when this process was started for that. Called first thing in `main`.
+pub fn answer_askpass() -> bool {
+    let asked = std::env::var_os(ASKPASS).is_some();
+    if asked {
+        println!("{SYSTEMCORE_PASSWORD}");
     }
-    let mut child = Command::new("sftp")
-        .args([
-            "-oBatchMode=yes",
+    asked
+}
+/// The accounts to try for a file on the robot, likeliest first. USB sticks are `/u` on both robots.
+fn accounts(path: &str) -> &'static [Account] {
+    if path.starts_with("/home/lvuser") {
+        &[Account::RoboRio]
+    } else if path.starts_with("/home/systemcore") {
+        &[Account::SystemCore]
+    } else {
+        &[Account::RoboRio, Account::SystemCore]
+    }
+}
+/// Whether SFTP failed because the robot doesn't have that account (it is the other kind of robot).
+/// A SystemCore at the address a roboRIO had shows as a changed host key.
+pub(crate) fn refused_login(error: &str) -> bool {
+    error.contains("Permission denied (") || error.contains("Host key verification failed") || error.contains("Too many authentication failures")
+}
+/// Runs SFTP commands on `path`'s robot that move about `bytes` of files.
+pub(crate) fn batch(host: &str, commands: &str, path: &str, bytes: u64) -> Result<String, String> {
+    let mut result = Err(String::new());
+    for &account in accounts(path) {
+        result = batch_as(account, host, commands, bytes);
+        if !result.as_ref().is_err_and(|e| refused_login(e)) {
+            break;
+        }
+    }
+    result
+}
+/// The SFTP client, set up to sign in to `host` as `account`.
+fn sftp(account: Account, host: &str) -> Command {
+    let mut command = Command::new("sftp");
+    match account {
+        Account::RoboRio => {
+            command.arg("-oBatchMode=yes");
+        }
+        Account::SystemCore => {
+            // `-b` turns password prompts off unless BatchMode was given before it.
+            command.args(["-oBatchMode=no", "-oNumberOfPasswordPrompts=1"]);
+            // The address may have been a roboRIO's before: its key is remembered under its own name.
+            command.arg(format!("-oHostKeyAlias={host}.systemcore"));
+            if let Ok(program) = std::env::current_exe() {
+                command.env("SSH_ASKPASS", program).env("SSH_ASKPASS_REQUIRE", "force").env(ASKPASS, "1");
+                // Before OpenSSH 8.4, askpass was used only with a display set.
+                if std::env::var_os("DISPLAY").is_none() {
+                    command.env("DISPLAY", ":0");
+                }
+            }
+        }
+    }
+    let user = if account == Account::RoboRio { "lvuser" } else { "systemcore" };
+    command.args([
             "-oConnectTimeout=5",
             // An unplugged robot ends the session in 15 s, however long the transfer may take.
             "-oServerAliveInterval=5",
@@ -59,8 +119,15 @@ pub(crate) fn batch(host: &str, commands: &str, bytes: u64) -> Result<String, St
             "-oStrictHostKeyChecking=accept-new",
             "-b",
             "-",
-            &format!("lvuser@{host}"),
-        ])
+            &format!("{user}@{host}"),
+        ]);
+    command
+}
+fn batch_as(account: Account, host: &str, commands: &str, bytes: u64) -> Result<String, String> {
+    if !valid_host(host) {
+        return Err("Use a robot hostname or IPv4 address.".into());
+    }
+    let mut child = sftp(account, host)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -112,7 +179,7 @@ fn listing(host: &str, directory: &str) -> Result<Vec<RemoteLog>, String> {
     if !valid_remote(directory) {
         return Err("Use an absolute robot directory containing letters, digits, slashes, dots, underscores, or hyphens.".into());
     }
-    let output = batch(host, &format!("-ls -ln {directory}/*.wpilog\n"), 0)?;
+    let output = batch(host, &format!("-ls -ln {directory}/*.wpilog\n"), directory, 0)?;
     let mut logs = Vec::new();
     for line in output
         .lines()
@@ -349,7 +416,7 @@ pub async fn download_robot_log(
         let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos();
         let target = dir.join(format!("{stamp}-{name}")); let partial = target.with_extension("partial");
         let escaped = partial.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"");
-        let result = batch(&host, &format!("get {remote} \"{escaped}\"\n"), expected_size);
+        let result = batch(&host, &format!("get {remote} \"{escaped}\"\n"), &remote, expected_size);
         if let Err(e) = result { let _ = fs::remove_file(&partial); return Err(e); }
         let size = fs::metadata(&partial).map_err(|e| e.to_string())?.len();
         let parent = Path::new(&remote).parent().ok_or("Missing directory")?.to_string_lossy();
@@ -976,6 +1043,28 @@ pub async fn upload_team_log(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn each_robot_is_signed_in_to_with_its_own_account() {
+        assert_eq!(accounts("/home/lvuser/wpilogs"), [Account::RoboRio]);
+        assert_eq!(accounts("/home/systemcore/logs/a.wpilog"), [Account::SystemCore]);
+        assert_eq!(accounts("/u/logs"), [Account::RoboRio, Account::SystemCore]);
+        let args = |account| sftp(account, "10.32.56.2").get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>();
+        let (rio, core) = (args(Account::RoboRio), args(Account::SystemCore));
+        assert_eq!(rio.last().unwrap(), "lvuser@10.32.56.2");
+        assert_eq!(core.last().unwrap(), "systemcore@10.32.56.2");
+        assert!(rio.contains(&"-oBatchMode=yes".to_string()));
+        // Before -b, which would otherwise turn the password off.
+        let at = |a: &str| core.iter().position(|x| x == a).unwrap();
+        assert!(at("-oBatchMode=no") < at("-b"));
+        assert!(sftp(Account::SystemCore, "h").get_envs().any(|(k, v)| k == "SSH_ASKPASS_REQUIRE" && v == Some("force".as_ref())));
+    }
+    #[test]
+    fn only_a_refused_login_means_the_other_robot() {
+        assert!(refused_login("Robot SFTP failed: lvuser@10.32.56.2: Permission denied (publickey,password)."));
+        assert!(refused_login("Host key verification failed.\r\nConnection closed"));
+        assert!(!refused_login("remote open(\"/home/lvuser/x\"): Permission denied"));
+        assert!(!refused_login("ssh: connect to host 10.32.56.2 port 22: Connection timed out"));
+    }
     #[test]
     fn dashboard_requests_preserve_json_on_conflicts_and_do_not_follow_redirects() {
         use std::io::{BufRead, BufReader, Read, Write};

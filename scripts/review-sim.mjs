@@ -1,7 +1,7 @@
 // Sim proof runner for the CLI/MCP: the same steps as the desktop app (app/src-tauri/src/review_sim.rs).
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { constants } from "node:fs";
 import { chmod, copyFile, cp, mkdir, readdir, readFile, rm, rmdir, stat, unlink, writeFile } from "node:fs/promises";
 import { availableParallelism, freemem, homedir } from "node:os";
@@ -16,15 +16,40 @@ const git = async (repo, args) => (await run("git", ["-C", repo, ...args], { max
 export const PROBE = fileURLToPath(new URL("../app/src/suite/core/review/probe.cpp", import.meta.url));
 const hash = (text) => createHash("sha256").update(text).digest("hex").slice(0, 16);
 const platformOf = (os) => (os === "darwin" ? ["Osxuniversal", "osxuniversal"] : os === "win32" ? ["Windowsx86-64", "windowsx86-64"] : ["Linuxx86-64", "linuxx86-64"]);
-const platform = platformOf(process.platform);
+const buildGradle = (src) => {
+  try {
+    return readFileSync(join(src, "build.gradle"), "utf8");
+  } catch {
+    return "";
+  }
+};
+/** The project's desktop test program, as its build.gradle names it: `frcUserProgramTest` in WPILib 2026's template, `wpilibUserProgramCatch2Test` in 2027's. */
+const testSuite = (src) => /(\w+)\s*\(GoogleTestTestSuiteSpec\)/.exec(buildGradle(src))?.[1] ?? "frcUserProgramTest";
+/** The Gradle task that builds it. */
+export const installTask = (src, os = process.platform) => {
+  const suite = testSuite(src);
+  return `install${suite[0].toUpperCase()}${suite.slice(1)}${platformOf(os)[0]}ReleaseGoogleTestExe`;
+};
+/** Runs only the probe: GoogleTest (WPILib 2026) and Catch2 (2027) pick tests differently. */
+export const probeFilter = (src) => (buildGradle(src).includes("deps.catch2") ? "MayhemReviewProbe.Scenario" : "--gtest_filter=MayhemReviewProbe.*");
+const installDir = (src) => join(src, "build/install", testSuite(src));
 /** Where Gradle installs the probe program. On Windows the install folder holds a .bat launcher; the program is beside its DLLs in lib. */
 export const exePath = (src, os = process.platform) =>
-  join(src, "build/install/frcUserProgramTest", platformOf(os)[1], "release", ...(os === "win32" ? ["lib", "frcUserProgramTest.exe"] : ["frcUserProgramTest"]));
+  join(installDir(src), platformOf(os)[1], "release", ...(os === "win32" ? ["lib", `${testSuite(src)}.exe`] : [testSuite(src)]));
 
-async function javaHome() {
+const wpilibRoots = () => [
+  join(homedir(), "wpilib"),
+  join(homedir(), ".local/share/wpilib"),
+  ...(process.platform === "win32" ? [join(process.env.PUBLIC ?? "C:\\Users\\Public", "wpilib")] : []),
+];
+/** The JDK WPILib installed for the project's year (each year's Gradle needs its own: 17 in 2026, 25 in 2027), or the newest one. */
+export async function javaHome(src, roots = wpilibRoots()) {
   if (process.env.JAVA_HOME) return process.env.JAVA_HOME;
-  const years = (await readdir(join(homedir(), "wpilib")).catch(() => [])).sort().reverse();
-  return years.map((y) => join(homedir(), "wpilib", y, "jdk")).find(existsSync);
+  const installs = [];
+  for (const root of roots) for (const name of await readdir(root).catch(() => [])) if (existsSync(join(root, name, "jdk"))) installs.push({ name, jdk: join(root, name, "jdk") });
+  installs.sort((a, b) => (a.name < b.name ? 1 : -1));
+  const year = /GradleRIO["']\s+version\s+["'](20\d\d)/.exec(buildGradle(src))?.[1];
+  return (installs.find((i) => year && i.name.startsWith(year)) ?? installs[0])?.jdk;
 }
 
 const PROBE_PATH = "src/test/cpp/MayhemReviewProbe.cpp";
@@ -110,10 +135,11 @@ async function lockDir(dir) {
 export const buildWorkers = (memory = freemem(), cores = availableParallelism()) => Math.max(1, Math.min(cores, Math.floor(memory / 1.5e9)));
 
 async function gradleBuild(src, sha) {
-  const env = { ...process.env, MAYHEM_BUILD_SHA: sha, MAYHEM_BUILD_BRANCH: "sim proof", ...((await javaHome()) ? { JAVA_HOME: await javaHome() } : {}) };
+  const java = await javaHome(src);
+  const env = { ...process.env, MAYHEM_BUILD_SHA: sha, MAYHEM_BUILD_BRANCH: "sim proof", ...(java ? { JAVA_HOME: java } : {}) };
   const gradlew = process.platform === "win32" ? "gradlew.bat" : "./gradlew";
   if (!existsSync(join(src, gradlew))) throw new Error(`No Gradle wrapper (${gradlew}) at the top of the robot repository: the sim proof builds from ${src}.`);
-  const task = `installFrcUserProgramTest${platform[0]}ReleaseGoogleTestExe`;
+  const task = installTask(src);
   let log = "";
   for (const offline of [true, false]) {
     try {
@@ -211,9 +237,8 @@ export async function nodeRunner(repo) {
         await syncFiles(src, paths, sharedSrc, join(shared, "files"));
         await writeProbe(sharedSrc, probe);
         await gradleBuild(sharedSrc, sha);
-        const install = (s) => join(s, "build/install/frcUserProgramTest");
-        await rm(install(src), { recursive: true, force: true });
-        await cp(install(sharedSrc), install(src), { recursive: true, mode: constants.COPYFILE_FICLONE });
+        await rm(installDir(src), { recursive: true, force: true });
+        await cp(installDir(sharedSrc), installDir(src), { recursive: true, mode: constants.COPYFILE_FICLONE });
         // The build stamp the robot logs at boot (written by the build, not committed).
         const buildJson = "src/main/deploy/mayhem-build.json";
         if (existsSync(join(sharedSrc, buildJson))) await copyFile(join(sharedSrc, buildJson), join(src, buildJson)).catch(() => {});
@@ -239,7 +264,7 @@ export async function nodeRunner(repo) {
       await writeFile(input, scenario);
       let output = "", ok = true;
       try {
-        const r = await run(exePath(src), ["--gtest_filter=MayhemReviewProbe.*"], {
+        const r = await run(exePath(src), [probeFilter(src)], {
           cwd: src,
           maxBuffer: 64 << 20,
           env: { ...process.env, ROBOT_DEPLOY_DIR: join(src, "src/main/deploy"), ROBOT_LOG_DIR: out, MAYHEM_SCENARIO: input, MAYHEM_RESULT: join(out, "result.json") },
@@ -277,7 +302,7 @@ export async function openSession(dir, { alliance = "blue", field = true, steps 
   const src = join(dir, "src"), id = `session-${Date.now().toString(36)}-${process.pid}`, out = join(dir, "sessions", id), input = join(out, "scenario.json");
   await mkdir(out, { recursive: true });
   await writeFile(input, JSON.stringify({ alliance, field, steps }));
-  const child = spawn(exePath(src), ["--gtest_filter=MayhemReviewProbe.*"], {
+  const child = spawn(exePath(src), [probeFilter(src)], {
     cwd: src,
     env: { ...process.env, ROBOT_DEPLOY_DIR: join(src, "src/main/deploy"), ROBOT_LOG_DIR: out, MAYHEM_SCENARIO: input, MAYHEM_RESULT: join(out, "result.json"), MAYHEM_SESSION: "1" },
     stdio: ["pipe", "pipe", "pipe"],

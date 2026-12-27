@@ -247,9 +247,9 @@ Do not keep ad-hoc dict builders in the robot repo for machines or routines. Wri
 | `Mayhem-suite-tools-vX.Y.Z.zip` | Node CLI/MCP (`Mayhem-suite-tools-vX.Y.Z/scripts/mayhem.mjs`), the C++ headers it vendors, docs, examples. Node 24+, no npm install. |
 | `Mayhem-cpp-vX.Y.Z.zip` | Header-only C++ library with CMake files and tests. |
 | `Mayhem-suite-SHA256SUMS.txt` | SHA-256 of both archives. |
-| `MayhemCpp.json`, `MayhemCpp-maven.zip` | The C++ vendordep and its maven repo, for offline installs. |
+| `MayhemCpp.json`, `MayhemCpp-2027.json`, `MayhemCpp-maven.zip` | The C++ vendordep (WPILib 2026, 2027) and its maven repo, for offline installs. |
 
-The hosted vendordep is `https://ryanabraham1.github.io/Mayhem/MayhemCpp.json` (maven at
+The hosted vendordep is `https://ryanabraham1.github.io/Mayhem/MayhemCpp.json` (WPILib 2027: `MayhemCpp-2027.json`; maven at
 `https://ryanabraham1.github.io/Mayhem/maven/`, artifact `mayhemlib:MayhemCpp-cpp:<C++ version>`).
 Pin the tools to a release in robot CI rather than cloning the repo:
 
@@ -280,7 +280,7 @@ In robot code (details and signatures in `lib-cpp/README.md`):
 - Autos: `mayhem::AllianceRoutine(routines[i], fieldLength, fieldWidth)` then `Apply(FieldTransform::Flip)` for red (covers goal poses, PointAt aim points, rotation markers, the start pose and `Preview()`). Do not flip nodes by hand. To draw the selected auto while disabled, use `mayhem::PreviewPath(routines[i], transform, fieldLength, fieldWidth)` (or `AllianceRoutine::Preview()`): it is the path the follower is previewed to drive, not straight lines between steps.
 - Robot actions: bind each action, custom step and path-event ID on the runner instead of string if-chains in `RobotHooks` (below), and fail at startup when `Unbound()` is not empty.
 - Driving to a live-pose goal: `mayhem::PoseDriver` (`pose_driver.hpp`, framework-free): `Start(now)` once, then `Update(now)` each loop returns `Running`/`Reached`/`Failed`; `Cancel()` stops it. It wraps `PoseController` with a watchdog and writes one zero velocity when it ends. Command-based robots can use `mayhem::DriveToPose` (`wpilib.hpp`, needs wpilibNewCommands), which is the same driver as a command. Log observation without the command framework: `mayhem::WpiLogObserver` from `wpilib_log.hpp` (needs only `wpi/DataLog.h`). A robot without wpilibNewCommands must not include `wpilib.hpp`; every other header compiles without frc2.
-- Install the headers with the MayhemCpp vendordep (`https://ryanabraham1.github.io/Mayhem/MayhemCpp.json`) or `node scripts/mayhem.mjs vendor <robot dir>` (copies every header in `lib-cpp/include/mayhem` and writes a SHA-256 snapshot; `--check` for CI). Headers are only compiled when included, so vendoring `wpilib.hpp` into a command-free robot is harmless. Do not hand-copy headers or keep your own hash file.
+- Install the headers with the MayhemCpp vendordep (`https://ryanabraham1.github.io/Mayhem/MayhemCpp.json`, or `MayhemCpp-2027.json` for WPILib 2027) or `node scripts/mayhem.mjs vendor <robot dir>` (copies every header in `lib-cpp/include/mayhem` and writes a SHA-256 snapshot; `--check` for CI). Headers are only compiled when included, so vendoring `wpilib.hpp` into a command-free robot is harmless. Do not hand-copy headers or keep your own hash file.
 - `AutoRunner` clamps a loop overrun (`dt > RunnerOptions::maxDt`, default 0.1 s) instead of failing the routine; watchdogs use real time. Read goal errors from `LastResult()` / `ActiveGoal()` instead of recomputing them, or `Attach(observer, autonomous::manifest, clock)` to emit Enter/Guard/Transition/GoalProgress.
 
 ### Typed machines, events and settling (C++ library 0.7.0)

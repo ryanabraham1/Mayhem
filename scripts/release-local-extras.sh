@@ -4,8 +4,8 @@
 # suite-tools and MayhemCpp steps do:
 #   - Mayhem-suite-tools-<tag>.zip, Mayhem-cpp-<tag>.zip, Mayhem-suite-SHA256SUMS.txt
 #     (packaged and verified, including C++ tests; needs python3, node 24+, cmake, a C++ compiler)
-#   - MayhemCpp.json + MayhemCpp-maven.zip on the release
-#   - MayhemCpp hosted on GitHub Pages (gh-pages: maven/ + MayhemCpp.json); an already hosted
+#   - MayhemCpp.json, MayhemCpp-2027.json + MayhemCpp-maven.zip on the release
+#   - MayhemCpp hosted on GitHub Pages (gh-pages: maven/ + both JSON files); an already hosted
 #     C++ version is left unchanged
 #
 # Usage: scripts/release-local-extras.sh <tag>      (the release <tag> must already exist)
@@ -29,9 +29,9 @@ python3 scripts/build-cpp-vendordep.py --output "$WORK/cpp"
 (cd "$WORK/cpp/repos/releases" && zip -qr ../../MayhemCpp-maven.zip .)
 
 gh release upload "$TAG" --repo "$REPO" --clobber \
-  "$WORK"/suite/* "$WORK/cpp/MayhemCpp.json" "$WORK/cpp/MayhemCpp-maven.zip"
+  "$WORK"/suite/* "$WORK/cpp/MayhemCpp.json" "$WORK/cpp/MayhemCpp-2027.json" "$WORK/cpp/MayhemCpp-maven.zip"
 
 VERSION="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$WORK/cpp/MayhemCpp.json")"
 PAGES_REMOTE="${PAGES_REMOTE:-https://github.com/$REPO.git}" ARTIFACT_DIR=mayhemlib/MayhemCpp-cpp \
-  scripts/publish-pages.sh "$WORK/cpp/repos/releases" "$WORK/cpp/MayhemCpp.json" "$VERSION"
+  scripts/publish-pages.sh "$WORK/cpp/repos/releases" "$WORK/cpp/MayhemCpp.json" "$VERSION" "$WORK/cpp/MayhemCpp-2027.json"
 echo "Attached tools/C++ archives and MayhemCpp $VERSION to $TAG"

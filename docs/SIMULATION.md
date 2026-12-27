@@ -8,8 +8,8 @@ plus 500 game pieces: ~0.7 s), so agents can run hundreds of seeded Monte Carlo 
 deterministic: the same inputs and seed give bit-identical results on the same build.
 
 The core headers include only the standard library. Three optional adapters include vendor code:
-`wpilib_sim.hpp` (WPILib 2026, C++20), `wpilib_apriltag.hpp` (also WPILib's apriltag library) and
-`phoenix6.hpp` (Phoenix 6 v26 + WPILib, C++20).
+`wpilib_sim.hpp` (WPILib 2026 in C++20, or 2027 in C++23), `wpilib_apriltag.hpp` (also WPILib's apriltag library) and
+`phoenix6.hpp` (Phoenix 6 v26 or v27 + WPILib).
 Season-specific things (field layout, piece placement, scoring rules, robot IO wiring) live in
 robot code and are built from these primitives.
 

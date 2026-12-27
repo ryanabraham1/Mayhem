@@ -115,7 +115,7 @@ On **Logs → Cameras** (desktop), Mayhem asks the robot which Orion coprocessor
 
 On **Robot**, enter your team number or an address override and click **Connect** for live NT4 observations. Live viewing does not command the robot. Direct connections are intended for desktop or localhost; hosted HTTPS pages can be restricted from connecting to a local robot.
 
-Desktop **Automatic log collection** supports **Robot over Ethernet** (SFTP) or **Folder (simulation, USB)**. Configure the source, list files, and download selected recordings, or enable automatic collection. Polling runs every 15 seconds while Mayhem is open and waits for files to stop growing. Connection, collection and upload services continue when you switch pages. The app does not need to remain on Logs.
+Desktop **Automatic log collection** supports **Robot over Ethernet** (SFTP, from a roboRIO or a 2027 SystemCore) or **Folder (simulation, USB)**. Configure the source, list files, and download selected recordings, or enable automatic collection. Polling runs every 15 seconds while Mayhem is open and waits for files to stop growing. Connection, collection and upload services continue when you switch pages. The app does not need to remain on Logs.
 
 For **Team upload**, enter the team website and a device upload token obtained from its Logs → Connect Mayhem flow. Enable automatic upload to queue imported/collected logs; failed uploads retry with backoff. Choose **Remember the token on this computer** to resume after restarting, or **Pause uploads** to suspend the queue. See [team log setup](TEAM_LOGS.md) for deployment and token details. Physical roboRIO collection and Windows/Linux viewer behavior still need validation.
 

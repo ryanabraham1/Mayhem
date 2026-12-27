@@ -1,5 +1,5 @@
 #pragma once
-// mayhem::sim Phoenix 6 robot harness (C++20, Phoenix 6 v26 + WPILib 2026): the parts of a
+// mayhem::sim Phoenix 6 robot harness (C++20, Phoenix 6 v26 + WPILib 2026, or v27 + 2027): the parts of a
 // simulated robot every Phoenix robot writes the same way, so a robot project keeps only its own
 // mechanisms and its game.
 //
@@ -28,8 +28,13 @@
 #include <ctre/phoenix6/TalonFX.hpp>
 #include <ctre/phoenix6/controls/DynamicMotionMagicVoltage.hpp>
 #include <ctre/phoenix6/swerve/SwerveDrivetrain.hpp>
+#if MAYHEM_WPILIB_2027
+#include <wpi/math/estimator/SwerveDrivePoseEstimator.hpp>
+#include <wpi/math/kinematics/SwerveDriveKinematics.hpp>
+#else
 #include <frc/estimator/SwerveDrivePoseEstimator.h>
 #include <frc/kinematics/SwerveDriveKinematics.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -235,9 +240,35 @@ swerve::DrivetrainConstants DrivetrainConstantsFrom(const std::array<const Modul
   return c;
 }
 
+#if MAYHEM_WPILIB_2027
+template <class T, std::size_t N>
+using WpiArray = ::wpi::util::array<T, N>;
+inline constexpr auto kEmptyArray = ::wpi::util::empty_array;
+using ModuleVelocity = ::wpi::math::SwerveModuleVelocity;
+#else
+template <class T, std::size_t N>
+using WpiArray = ::wpi::array<T, N>;
+inline constexpr auto kEmptyArray = ::wpi::empty_array;
+using ModuleVelocity = ::frc::SwerveModuleState;
+#endif
+
+/** The drivetrain state's chassis and module velocities (v26: Speeds and ModuleStates). */
+using DrivetrainState = ctre::phoenix6::swerve::impl::SwerveDrivetrainImpl::SwerveDriveState;
+#if MAYHEM_WPILIB_2027
+inline auto& ChassisVelocity(DrivetrainState& s) { return s.Velocity; }
+inline auto& ModuleVelocities(DrivetrainState& s) { return s.ModuleVelocities; }
+template <class K, class S>
+auto ToChassisVelocity(const K& kinematics, const S& modules) { return kinematics.ToChassisVelocities(modules); }
+#else
+inline auto& ChassisVelocity(DrivetrainState& s) { return s.Speeds; }
+inline auto& ModuleVelocities(DrivetrainState& s) { return s.ModuleStates; }
+template <class K, class S>
+auto ToChassisVelocity(const K& kinematics, const S& modules) { return kinematics.ToChassisSpeeds(modules); }
+#endif
+
 class DrivetrainSim {
  public:
-  using SwerveDriveState = ctre::phoenix6::swerve::impl::SwerveDrivetrainImpl::SwerveDriveState;
+  using SwerveDriveState = DrivetrainState;
 
   /**
    * @param swerve the simulated chassis (looked up on every use: the world may be rebuilt).
@@ -245,8 +276,8 @@ class DrivetrainSim {
    * @param onReset called by ResetPose with the reset pose (a sim that places the robot there).
    */
   DrivetrainSim(std::function<SwerveSim&()> swerve, const swerve::DrivetrainConstants& constants,
-                std::function<frc::Rotation2d()> operatorForward,
-                std::function<void(const frc::Pose2d&)> onReset = {})
+                std::function<wpilib::math::Rotation2d()> operatorForward,
+                std::function<void(const wpilib::math::Pose2d&)> onReset = {})
       : m_swerve{std::move(swerve)},
         m_operatorForward{std::move(operatorForward)},
         m_onReset{std::move(onReset)},
@@ -254,7 +285,7 @@ class DrivetrainSim {
         m_estimator{m_kinematics,    Gyro(),         Positions(), ToPose2d(m_swerve().Pose()),
                     {0.1, 0.1, 0.1}, {0.9, 0.9, 0.9}},
         m_emulator{constants} {
-    m_state.ModuleStates.resize(4);
+    ModuleVelocities(m_state).resize(4);
     m_state.ModuleTargets.resize(4);
     m_state.ModulePositions.resize(4);
     UpdateState(0);
@@ -267,7 +298,7 @@ class DrivetrainSim {
 
   /** Every 4 ms of simulated time: odometry from the modules and gyro, then the request. */
   void ControlTick(double fpgaSeconds) {
-    m_estimator.UpdateWithTime(units::second_t{fpgaSeconds}, Gyro(), Positions());
+    m_estimator.UpdateWithTime(wpilib::units::second_t{fpgaSeconds}, Gyro(), Positions());
     UpdateState(fpgaSeconds);
     swerve::ControlParameters params;
     params.poseX = m_state.Pose.X().value();
@@ -276,32 +307,33 @@ class DrivetrainSim {
     params.operatorForwardDirection = m_operatorForward().Radians().value();
     params.timestamp = fpgaSeconds;
     params.updatePeriod = kOdometryPeriod;
-    params.currentSpeeds = {m_state.Speeds.vx.value(), m_state.Speeds.vy.value(), m_state.Speeds.omega.value()};
+    const auto& chassis = ChassisVelocity(m_state);
+    params.currentSpeeds = {chassis.vx.value(), chassis.vy.value(), chassis.omega.value()};
     m_emulator.Apply(m_request, m_swerve(), params);
   }
 
   const SwerveDriveState& State() const { return m_state; }
 
-  void ResetPose(const frc::Pose2d& pose) {
+  void ResetPose(const wpilib::math::Pose2d& pose) {
     if (m_onReset) m_onReset(pose);
     m_estimator.ResetPosition(Gyro(), Positions(), pose);
     m_state.Pose = pose;
   }
 
   /** Phoenix: the robot's heading becomes the operator's forward direction plus {@code rotation}. */
-  void SeedFieldCentric(const frc::Rotation2d& rotation) {
-    const frc::Pose2d pose{m_estimator.GetEstimatedPosition().Translation(), m_operatorForward() + rotation};
+  void SeedFieldCentric(const wpilib::math::Rotation2d& rotation) {
+    const wpilib::math::Pose2d pose{m_estimator.GetEstimatedPosition().Translation(), m_operatorForward() + rotation};
     m_estimator.ResetPosition(Gyro(), Positions(), pose);
     m_state.Pose = pose;
   }
 
-  void AddVisionMeasurement(const frc::Pose2d& pose, double fpgaSeconds,
+  void AddVisionMeasurement(const wpilib::math::Pose2d& pose, double fpgaSeconds,
                             std::optional<std::array<double, 3>> stdDevs) {
     if (stdDevs) {
-      m_estimator.AddVisionMeasurement(pose, units::second_t{fpgaSeconds},
-                                       wpi::array<double, 3>{(*stdDevs)[0], (*stdDevs)[1], (*stdDevs)[2]});
+      m_estimator.AddVisionMeasurement(pose, wpilib::units::second_t{fpgaSeconds},
+                                       WpiArray<double, 3>{(*stdDevs)[0], (*stdDevs)[1], (*stdDevs)[2]});
     } else {
-      m_estimator.AddVisionMeasurement(pose, units::second_t{fpgaSeconds});
+      m_estimator.AddVisionMeasurement(pose, wpilib::units::second_t{fpgaSeconds});
     }
     m_state.Pose = m_estimator.GetEstimatedPosition();
   }
@@ -309,50 +341,50 @@ class DrivetrainSim {
  private:
   static constexpr double kOdometryPeriod = 1.0 / 250;
 
-  static frc::Translation2d Location(const swerve::DrivetrainConstants& c, std::size_t i) {
-    return {units::meter_t{c.modulePositions.at(i)[0]}, units::meter_t{c.modulePositions.at(i)[1]}};
+  static wpilib::math::Translation2d Location(const swerve::DrivetrainConstants& c, std::size_t i) {
+    return {wpilib::units::meter_t{c.modulePositions.at(i)[0]}, wpilib::units::meter_t{c.modulePositions.at(i)[1]}};
   }
 
-  frc::Rotation2d Gyro() const { return frc::Rotation2d{units::radian_t{m_swerve().GyroYaw()}}; }
+  wpilib::math::Rotation2d Gyro() const { return wpilib::math::Rotation2d{wpilib::units::radian_t{m_swerve().GyroYaw()}}; }
 
-  wpi::array<frc::SwerveModulePosition, 4> Positions() const {
+  WpiArray<wpilib::math::SwerveModulePosition, 4> Positions() const {
     auto& swerve = m_swerve();
-    wpi::array<frc::SwerveModulePosition, 4> out{wpi::empty_array};
+    WpiArray<wpilib::math::SwerveModulePosition, 4> out{kEmptyArray};
     for (std::size_t i = 0; i < 4; i++) {
-      out[i] = {units::meter_t{swerve.ModuleDrivePosition(i)},
-                frc::Rotation2d{units::radian_t{swerve.ModuleSteerAngle(i)}}};
+      out[i] = {wpilib::units::meter_t{swerve.ModuleDrivePosition(i)},
+                wpilib::math::Rotation2d{wpilib::units::radian_t{swerve.ModuleSteerAngle(i)}}};
     }
     return out;
   }
 
   void UpdateState(double fpgaSeconds) {
     auto& swerve = m_swerve();
-    wpi::array<frc::SwerveModuleState, 4> states{wpi::empty_array};
+    WpiArray<ModuleVelocity, 4> states{kEmptyArray};
     for (std::size_t i = 0; i < 4; i++) {
-      states[i] = {units::meters_per_second_t{swerve.ModuleDriveVelocity(i)},
-                   frc::Rotation2d{units::radian_t{swerve.ModuleSteerAngle(i)}}};
-      m_state.ModuleStates[i] = states[i];
+      states[i] = {wpilib::units::meters_per_second_t{swerve.ModuleDriveVelocity(i)},
+                   wpilib::math::Rotation2d{wpilib::units::radian_t{swerve.ModuleSteerAngle(i)}}};
+      ModuleVelocities(m_state)[i] = states[i];
     }
     const auto positions = Positions();
     for (std::size_t i = 0; i < 4; i++) m_state.ModulePositions[i] = positions[i];
     const auto& targets = m_emulator.TargetStates();
     for (std::size_t i = 0; i < 4 && i < targets.size(); i++) {
-      m_state.ModuleTargets[i] = {units::meters_per_second_t{targets[i].speed},
-                                  frc::Rotation2d{units::radian_t{targets[i].angle}}};
+      m_state.ModuleTargets[i] = {wpilib::units::meters_per_second_t{targets[i].speed},
+                                  wpilib::math::Rotation2d{wpilib::units::radian_t{targets[i].angle}}};
     }
     m_state.Pose = m_estimator.GetEstimatedPosition();
-    m_state.Speeds = m_kinematics.ToChassisSpeeds(states);
+    ChassisVelocity(m_state) = ToChassisVelocity(m_kinematics, states);
     m_state.RawHeading = Gyro();
-    m_state.Timestamp = units::second_t{fpgaSeconds};
-    m_state.OdometryPeriod = units::second_t{kOdometryPeriod};
+    m_state.Timestamp = wpilib::units::second_t{fpgaSeconds};
+    m_state.OdometryPeriod = wpilib::units::second_t{kOdometryPeriod};
     m_state.SuccessfulDaqs++;
   }
 
   std::function<SwerveSim&()> m_swerve;
-  std::function<frc::Rotation2d()> m_operatorForward;
-  std::function<void(const frc::Pose2d&)> m_onReset;
-  frc::SwerveDriveKinematics<4> m_kinematics;
-  frc::SwerveDrivePoseEstimator<4> m_estimator;
+  std::function<wpilib::math::Rotation2d()> m_operatorForward;
+  std::function<void(const wpilib::math::Pose2d&)> m_onReset;
+  wpilib::math::SwerveDriveKinematics<4> m_kinematics;
+  wpilib::math::SwerveDrivePoseEstimator<4> m_estimator;
   swerve::SwerveRequestEmulator m_emulator;
   swerve::SwerveRequest m_request = swerve::Idle{};
   SwerveDriveState m_state{};

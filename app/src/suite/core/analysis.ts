@@ -305,7 +305,7 @@ export function analyze(
   // voltage = open-circuit - current x resistance gives the battery plus wiring resistance; a
   // partial estimate would overstate it, so it is not used.
   let batteryResistance: number | undefined, restingVoltage: number | undefined;
-  const enabled = recording.channels.find(c => c.type === "boolean" && /^(?:DS:enabled|\/?DriverStation\/Enabled)$/i.test(c.name));
+  const { enabled } = modeChannels(recording);
   const firstEnable = enabled?.samples.find(s => s.value === true)?.time;
   if (v.length && firstEnable !== undefined) {
     const idle = v.filter(s => s.time < firstEnable).map(s => s.value).sort((x, y) => x - y);
@@ -536,6 +536,23 @@ export function parseRecordingJSON(text: string): Recording {
     ...input,
     warnings: Array.isArray(input.warnings) ? input.warnings : [],
   };
+}
+const dsFlag = (leaf: string) => new RegExp(`^(?:DS:|\\/?DriverStation\\/)${leaf}$`, "i");
+/** The robot's enabled, autonomous and test flags over time. WPILib 2026 and earlier (and AdvantageKit) log three
+ * booleans; WPILib 2027 packs them into `DS:controlWord` (`/DriverStation/ControlWord` on NetworkTables), whose
+ * fields the reader lists as channels of their own (`DS:controlWord/enabled`, `DS:controlWord/robotMode`). */
+export function modeChannels(recording: Recording): { enabled?: Channel; auto?: Channel; test?: Channel } {
+  const find = (re: RegExp) => recording.channels.find(c => re.test(c.name) && typeof c.samples[0]?.value === "boolean");
+  const enabled = find(dsFlag("enabled"));
+  if (enabled) return { enabled, auto: find(dsFlag("autonomous")), test: find(dsFlag("test")) };
+  const packed = find(/^(?:DS:controlWord|(?:NT:)?\/?DriverStation\/ControlWord)\/enabled$/i);
+  if (!packed) return {};
+  const modeName = packed.name.replace(/enabled$/i, "robotMode");
+  const mode = recording.channels.find(c => c.name === modeName);
+  // The schema names the modes; a log without those names has their numbers.
+  const flag = (name: string, values: Sample["value"][]): Channel | undefined =>
+    mode && { name: `${modeName}=${name}`, type: "boolean", samples: mode.samples.map(s => ({ time: s.time, value: values.includes(s.value) })) };
+  return { enabled: packed, auto: flag("autonomous", ["autonomous", 1]), test: flag("utility", ["utility", 3]) };
 }
 export function valueAt(
   channel: Channel | undefined,

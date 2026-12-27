@@ -348,7 +348,7 @@ export function whatChanged(
 
 /** Chronological state/boolean/string transitions, merged across channels. */
 /** Dashboard plumbing (widget types, colors, schemas) and NetworkTables mirrors of logged channels. */
-const NOISE = /\/\.(type|name|controllable|status)\b|\/(backgroundColor|color|weight|angle|length)$|\/Schema\/|FMSInfo|LiveWindow|\/guards\/|Mechanism2d|\/RootDirection\//;
+const NOISE = /\/\.(type|name|controllable|status)\b|\/(backgroundColor|color|weight|angle|length)$|\/Schema\/|FMSInfo|^NT:\/DriverStation\/|\/opModeHash$|LiveWindow|\/guards\/|Mechanism2d|\/RootDirection\//;
 export function meaningful(recording: Recording) {
   const logged = new Set(recording.channels.filter((c) => !c.name.startsWith("NT:")).map((c) => c.name.replace(/^\/?(RealOutputs\/)?/, "")));
   return recording.channels.filter(

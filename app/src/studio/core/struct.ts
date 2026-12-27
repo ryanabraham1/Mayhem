@@ -188,4 +188,6 @@ export const BUILTIN_SCHEMAS: Record<string, string> = {
   Rotation3d: "Quaternion q",
   Pose3d: "Translation3d translation;Rotation3d rotation",
   Transform3d: "Translation3d translation;Rotation3d rotation",
+  // WPILib 2027's enabled state and mode (DS:controlWord, /DriverStation/ControlWord).
+  ControlWord: "uint64 opModeHash:56;enum{unknown=0,autonomous=1,teleoperated=2,utility=3} uint64 robotMode:2;bool enabled:1;bool eStop:1;bool fmsAttached:1;bool dsAttached:1",
 };

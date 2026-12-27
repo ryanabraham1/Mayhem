@@ -41,6 +41,8 @@ Your robot runs Mayhem routines and state machines with the header-only **Mayhem
 https://ryanabraham1.github.io/Mayhem/MayhemCpp.json
 ```
 
+For WPILib 2027 (beta), use `https://ryanabraham1.github.io/Mayhem/MayhemCpp-2027.json`.
+
 Offline installs and copying the headers into the repo instead are covered in [Set up a robot repo](/robot-code/setup).
 
 ## Command-line tools (optional)

@@ -1,10 +1,17 @@
 # Mayhem C++ tools (development)
 
-Header-only C++17 primitives under `include/mayhem`; optional WPILib 2026 adapters (`wpilib_log.hpp`, `wpilib.hpp`, `networktables_observer.hpp`) require C++20 and the WPILib libraries they name. The version is `MAYHEM_CPP_VERSION` / `mayhem::kCppVersion` in `version.hpp` (currently 0.17.1). Install it with the MayhemCpp vendordep or the vendoring command below.
+Header-only C++17 primitives under `include/mayhem`; optional WPILib adapters (`wpilib_log.hpp`, `wpilib.hpp`, `networktables_observer.hpp`) work with WPILib 2026 (C++20) and 2027 (C++23), and require the WPILib libraries they name. The version is `MAYHEM_CPP_VERSION` / `mayhem::kCppVersion` in `version.hpp` (currently 0.18.0). Install it with the MayhemCpp vendordep or the vendoring command below.
 
 ## Installing in a WPILib robot project
 
-**Vendordep (recommended once released).** In WPILib VS Code, Manage Vendor Libraries, Install new libraries (online), paste `https://ryanabraham1.github.io/Mayhem/MayhemCpp.json`. Then `#include <mayhem/state_machine.hpp>` etc. It is header-only: the release workflow publishes a `headers` zip plus intentionally empty `linuxathena`/`systemcore` static-library zips, because GradleRIO only adds a C++ vendordep to roboRIO builds when it lists a robot platform and then requires those archives. Simulation builds get the headers only. Offline: unzip `MayhemCpp-maven.zip` from the release into the WPILib maven folder and copy `MayhemCpp.json` into `vendordeps/`. Build it locally with `python3 scripts/build-cpp-vendordep.py --output build/cpp-vendordep [--maven-url file:///abs/path/build/cpp-vendordep/repos/releases/]`. This layout was verified with GradleRIO 2026.2.1 (roboRIO and desktop, debug and release) against a local `file://` maven; it is hosted from the first release that includes this file.
+**Vendordep (recommended once released).** In WPILib VS Code, Manage Vendor Libraries, Install new libraries (online), paste `https://ryanabraham1.github.io/Mayhem/MayhemCpp.json` (WPILib 2026) or `https://ryanabraham1.github.io/Mayhem/MayhemCpp-2027.json` (WPILib 2027 beta, SystemCore). Then `#include <mayhem/state_machine.hpp>` etc. It is header-only: the release workflow publishes a `headers` zip plus intentionally empty `linuxathena`/`linuxsystemcore` static-library zips, because GradleRIO only adds a C++ vendordep to robot builds when it lists a robot platform and then requires those archives. Simulation builds get the headers only. Offline: unzip `MayhemCpp-maven.zip` from the release into the WPILib maven folder and copy `MayhemCpp.json` into `vendordeps/`. Build it locally with `python3 scripts/build-cpp-vendordep.py --output build/cpp-vendordep [--maven-url file:///abs/path/build/cpp-vendordep/repos/releases/]`. This layout was verified with GradleRIO 2026.2.1 (roboRIO and desktop, debug and release) and 2027.1-1.0-beta (SystemCore and desktop) against a local `file://` maven; it is hosted from the first release that includes this file.
+
+### WPILib 2027
+
+The adapters pick the year from the WPILib headers they find, so the same Mayhem headers serve both. Two things change for robot code:
+
+- **The field origin moved.** 2027 puts (0, 0) at the field center with +X toward the blue wall. Exported autos stay in the blue-corner frame; convert the pose and velocities at the edges with `FieldFrame` (`field_frame.hpp` shows how).
+- **Simulated games still use the blue corner**, and `wpilib_apriltag.hpp` converts WPILib 2027's tag layouts to it.
 
 **Vendoring (works today, no network).** From a Mayhem checkout or the `Mayhem-suite-tools` archive:
 

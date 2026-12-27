@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Publish the documentation site to the root of the gh-pages branch, which GitHub Pages serves at
-# https://<owner>.github.io/<repo>/ . The same branch hosts the vendordeps (maven/, MayhemLib.json
-# and MayhemCpp.json, written by the release workflow), so this replaces everything EXCEPT those files.
+# https://<owner>.github.io/<repo>/ . The same branch hosts the vendordeps (maven/, MayhemLib.json,
+# MayhemCpp.json and MayhemCpp-2027.json, written by the release workflow), so this replaces everything EXCEPT those files.
 #
 # Usage: scripts/publish-docs.sh <built-site-dir>      (site/.vitepress/dist)
 # Environment:
@@ -15,7 +15,7 @@ BRANCH="${PAGES_BRANCH:-gh-pages}"
 REMOTE="${PAGES_REMOTE:?set PAGES_REMOTE to the git remote URL}"
 
 [[ -f "$DIST/index.html" ]] || { echo "$DIST has no index.html; build the site first" >&2; exit 1; }
-for reserved in maven MayhemLib.json MayhemCpp.json; do
+for reserved in maven MayhemLib.json MayhemCpp.json MayhemCpp-2027.json; do
   [[ ! -e "$DIST/$reserved" ]] || { echo "$DIST/$reserved collides with the hosted vendordep files" >&2; exit 1; }
 done
 
@@ -33,7 +33,7 @@ fi
 
 # Drop the previous docs (hashed asset names change every build) but keep the vendordep files.
 find . -mindepth 1 -maxdepth 1 \
-  ! -name .git ! -name maven ! -name MayhemLib.json ! -name MayhemCpp.json -exec rm -rf {} +
+  ! -name .git ! -name maven ! -name MayhemLib.json ! -name MayhemCpp.json ! -name MayhemCpp-2027.json -exec rm -rf {} +
 cp -R "$DIST"/. .
 touch .nojekyll   # serve files as-is (no Jekyll processing)
 

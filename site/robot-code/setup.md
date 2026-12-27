@@ -10,7 +10,17 @@ The robot code stays yours: any architecture, any libraries, any C++. Mayhem add
 https://ryanabraham1.github.io/Mayhem/MayhemCpp.json
 ```
 
-The library is header-only. Include what you use, such as `#include <mayhem/auto_runner.hpp>`. Offline: unzip `MayhemCpp-maven.zip` from a release into the WPILib maven folder and copy `MayhemCpp.json` into `vendordeps/`.
+On WPILib 2027 (beta, SystemCore), paste this one instead:
+
+```
+https://ryanabraham1.github.io/Mayhem/MayhemCpp-2027.json
+```
+
+::: tip WPILib 2027 moved the field origin
+(0, 0) is now the center of the field, with +X toward the blue wall. Mayhem's autos keep (0, 0) at the blue corner, so convert your robot's pose and velocities with `mayhem::FieldFrame` (`field_frame.hpp`).
+:::
+
+The library is header-only. Include what you use, such as `#include <mayhem/auto_runner.hpp>`. Offline: unzip `MayhemCpp-maven.zip` from a release into the WPILib maven folder and copy that JSON file into `vendordeps/`.
 
 **Or copy the headers into the repo.** This works with no network, and pins the exact headers in git:
 

@@ -1,5 +1,5 @@
 import type { Channel, PowerMapping, Recording, Sample } from "./analysis.ts";
-import { analyze, valueAt } from "./analysis.ts";
+import { analyze, modeChannels, valueAt } from "./analysis.ts";
 import { findAnomalies, machineStates, meaningful } from "./logquery.ts";
 import { motionOfLog } from "./autoMotion.ts";
 import type { SuiteProject } from "./model.ts";
@@ -37,12 +37,9 @@ export interface Diagnosis {
   next?: { tool: string; args: Record<string, unknown> };
 }
 
-/** Match phases from the DS channels (WPILib `DS:` or AdvantageKit `/DriverStation/`). */
+/** Match phases from the DS channels (WPILib `DS:`, 2027's packed `DS:controlWord`, or AdvantageKit `/DriverStation/`). */
 export function phasesOf(recording: Recording): Phase[] {
-  const find = (re: RegExp) => recording.channels.find((c) => re.test(c.name) && c.samples.length && typeof c.samples[0].value === "boolean");
-  const enabled = find(/^(DS:enabled|\/?DriverStation\/Enabled)$/i);
-  const auto = find(/^(DS:autonomous|\/?DriverStation\/Autonomous)$/i);
-  const test = find(/^(DS:test|\/?DriverStation\/Test)$/i);
+  const { enabled, auto, test } = modeChannels(recording);
   if (!enabled) return [{ mode: "teleop", start: 0, end: recording.duration }];
   const times = [...new Set([0, ...[enabled, auto, test].flatMap((c) => c?.samples.map((s) => s.time) ?? [])])].sort((a, b) => a - b);
   const phases: Phase[] = [];

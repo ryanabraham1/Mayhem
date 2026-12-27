@@ -98,17 +98,22 @@ describe("MayhemCpp vendordep", () => {
     execFileSync(python, ["-c", "import sys,zipfile;print('\\n'.join(zipfile.ZipFile(sys.argv[1]).namelist()))", path], { encoding: "utf8" })
       .trim().split(/\r?\n/);
 
-  it("describes a header-only C++ dependency GradleRIO can resolve on the roboRIO", () => {
+  // WPILib 2027 refuses a vendordep without its own wpilibVersion, so each year has a JSON.
+  it.each([
+    ["2026 on the roboRIO", "MayhemCpp.json", { frcYear: "2026" }, "linuxathena"],
+    ["2027 on SystemCore", "MayhemCpp-2027.json", { wpilibVersion: "2027.1-1" }, "linuxsystemcore"],
+  ])("describes a header-only C++ dependency GradleRIO %s can resolve", (_, file, year, platform) => {
     const out = join(dir, "vendordep");
     build(out);
-    const json = JSON.parse(readFileSync(join(out, "MayhemCpp.json"), "utf8"));
+    const json = JSON.parse(readFileSync(join(out, file), "utf8"));
+    expect(Object.keys(json).filter((k) => k === "frcYear" || k === "wpilibVersion")).toEqual(Object.keys(year));
     expect(json).toMatchObject({
-      fileName: "MayhemCpp.json",
+      fileName: file,
       name: "MayhemCpp",
       version,
-      frcYear: "2026",
+      ...year,
       mavenUrls: ["https://ryanabraham1.github.io/Mayhem/maven/"],
-      jsonUrl: "https://ryanabraham1.github.io/Mayhem/MayhemCpp.json",
+      jsonUrl: `https://ryanabraham1.github.io/Mayhem/${file}`,
       javaDependencies: [],
       jniDependencies: [],
     });
@@ -116,15 +121,14 @@ describe("MayhemCpp vendordep", () => {
     // native-utils only adds a C++ vendordep to robot builds when binaryPlatforms lists the
     // robot platform, then needs <platform>static(debug) zips for it.
     expect(cpp).toMatchObject({ groupId: "mayhemlib", artifactId: "MayhemCpp-cpp", version, headerClassifier: "headers", sharedLibrary: false, skipInvalidPlatforms: true });
-    expect(cpp.binaryPlatforms).toContain("linuxathena");
+    expect(cpp.binaryPlatforms).toEqual([platform]);
     const base = join(out, "repos/releases/mayhemlib/MayhemCpp-cpp", version);
     expect(listZip(join(base, `MayhemCpp-cpp-${version}-headers.zip`))).toEqual([
       ...names.map((n) => `mayhem/${n}`),
       "mayhem/THIRD_PARTY_NOTICES.md",
     ]);
-    for (const platform of cpp.binaryPlatforms)
-      for (const suffix of ["static", "staticdebug"])
-        expect(listZip(join(base, `MayhemCpp-cpp-${version}-${platform}${suffix}.zip`))).toEqual(["README.txt"]);
+    for (const suffix of ["static", "staticdebug"])
+      expect(listZip(join(base, `MayhemCpp-cpp-${version}-${platform}${suffix}.zip`))).toEqual(["README.txt"]);
     expect(readFileSync(join(base, `MayhemCpp-cpp-${version}.pom`), "utf8")).toContain(`<version>${version}</version>`);
     expect(readFileSync(join(out, "repos/releases/mayhemlib/MayhemCpp-cpp/maven-metadata.xml"), "utf8")).toContain(`<release>${version}</release>`);
   });

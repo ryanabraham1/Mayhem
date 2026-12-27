@@ -39,7 +39,7 @@ Enter your team number, or an address override, and **Connect**. Values come in 
 
 | Source | Use |
 | --- | --- |
-| **Robot over Ethernet** | Pulls logs off the roboRIO over SFTP. Set the log folder on the robot (default `/home/lvuser/wpilogs`). |
+| **Robot over Ethernet** | Pulls logs off the roboRIO or SystemCore over SFTP. Set the log folder on the robot (default `/home/lvuser/wpilogs`; `/home/systemcore/logs` on a 2027 SystemCore). |
 | **Folder (simulation, USB)** | Watches a folder on this computer. |
 
 List the files and **Download selected**, or turn on **Take every new log** (optionally only files whose names contain some text). It checks every 15 seconds while Mayhem is open and waits until a file stops growing. Collection keeps running whichever page you're on.

@@ -44,11 +44,34 @@ fn platform() -> (&'static str, &'static str) {
     }
 }
 
+/// The project's desktop test program, as its build.gradle names it: `frcUserProgramTest` in WPILib
+/// 2026's template, `wpilibUserProgramCatch2Test` in 2027's.
+fn test_suite(src: &Path) -> String {
+    let gradle = fs::read_to_string(src.join("build.gradle")).unwrap_or_default();
+    let named = gradle.split("(GoogleTestTestSuiteSpec)").next().filter(|before| before.len() < gradle.len()).map(|before| {
+        let name = before.trim_end();
+        &name[name.rfind(|c: char| !c.is_ascii_alphanumeric() && c != '_').map_or(0, |i| i + 1)..]
+    });
+    named.filter(|n| !n.is_empty()).unwrap_or("frcUserProgramTest").to_string()
+}
+
+/// Where Gradle installs that program for the desktop.
+fn install_dir(src: &Path) -> PathBuf {
+    src.join("build/install").join(test_suite(src))
+}
+
 fn exe_path(src: &Path) -> PathBuf {
     let (_, dir) = platform();
-    let release = src.join("build/install/frcUserProgramTest").join(dir).join("release");
+    let name = test_suite(src);
+    let release = install_dir(src).join(dir).join("release");
     // On Windows the install folder holds a .bat launcher; the program itself is beside its DLLs in lib.
-    if cfg!(target_os = "windows") { release.join("lib").join("frcUserProgramTest.exe") } else { release.join("frcUserProgramTest") }
+    if cfg!(target_os = "windows") { release.join("lib").join(format!("{name}.exe")) } else { release.join(name) }
+}
+
+/// Runs only the probe: GoogleTest (WPILib 2026) and Catch2 (2027) pick tests differently.
+fn probe_filter(src: &Path) -> &'static str {
+    let gradle = fs::read_to_string(src.join("build.gradle")).unwrap_or_default();
+    if gradle.contains("deps.catch2") { "MayhemReviewProbe.Scenario" } else { "--gtest_filter=MayhemReviewProbe.*" }
 }
 
 /// Copies `paths` (relative to `from`) into `to`, rewriting only files whose content changed so
@@ -213,7 +236,8 @@ fn total_memory() -> Option<u64> {
 /// Builds the probe test program in `src`; returns the last lines of Gradle's output.
 fn gradle_build(src: &Path, sha: &str) -> Result<String, String> {
     let (task_platform, _) = platform();
-    let task = format!("installFrcUserProgramTest{task_platform}ReleaseGoogleTestExe");
+    let suite = test_suite(src);
+    let task = format!("install{}{}{task_platform}ReleaseGoogleTestExe", suite[..1].to_uppercase(), &suite[1..]);
     let gradlew = if cfg!(target_os = "windows") { "gradlew.bat" } else { "./gradlew" };
     if !src.join(gradlew).exists() {
         return Err(format!("No Gradle wrapper ({gradlew}) at the top of the robot repository: the sim proof builds from {}.", src.display()));
@@ -230,7 +254,7 @@ fn gradle_build(src: &Path, sha: &str) -> Result<String, String> {
             let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
             cmd.arg(format!("--max-workers={}", build_workers(memory, cores)));
         }
-        if let Some(java) = java_home() {
+        if let Some(java) = java_home(src) {
             cmd.env("JAVA_HOME", java);
         }
         let out = cmd.output().map_err(|e| format!("Could not run Gradle in {}: {e}", src.display()))?;
@@ -263,14 +287,40 @@ pub(crate) fn export(root: &str, rev: &str, dest: &Path) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn java_home() -> Option<PathBuf> {
+/// The JDK to build the robot project in `src` with.
+pub(crate) fn java_home(src: &Path) -> Option<PathBuf> {
     if let Some(home) = std::env::var_os("JAVA_HOME") {
         return Some(PathBuf::from(home));
     }
-    let year = home().join("wpilib");
-    let mut years: Vec<_> = fs::read_dir(&year).ok()?.filter_map(|e| e.ok()).map(|e| e.path()).collect();
-    years.sort();
-    years.into_iter().rev().map(|y| y.join("jdk")).find(|j| j.exists())
+    let mut roots = vec![home().join("wpilib"), home().join(".local/share/wpilib")];
+    if cfg!(target_os = "windows") {
+        roots.push(std::env::var_os("PUBLIC").map_or_else(|| PathBuf::from("C:\\Users\\Public"), PathBuf::from).join("wpilib"));
+    }
+    let gradle = fs::read_to_string(src.join("build.gradle")).unwrap_or_default();
+    wpilib_jdk(&roots, project_year(&gradle))
+}
+
+/// The WPILib year of a robot project, from its GradleRIO plugin version.
+fn project_year(gradle: &str) -> Option<&str> {
+    let plugin = &gradle[gradle.find("GradleRIO")?..];
+    let version = plugin.lines().next()?.split(['"', '\'']).find(|part| part.starts_with("20"))?;
+    version.get(..4)
+}
+
+/// The JDK WPILib installed for `year` (each year's Gradle needs its own: 17 in 2026, 25 in 2027),
+/// or the newest one when that year is not installed.
+fn wpilib_jdk(roots: &[PathBuf], year: Option<&str>) -> Option<PathBuf> {
+    let mut installs: Vec<(String, PathBuf)> = roots
+        .iter()
+        .filter_map(|root| fs::read_dir(root).ok())
+        .flatten()
+        .filter_map(|e| e.ok())
+        .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path().join("jdk")))
+        .filter(|(_, jdk)| jdk.exists())
+        .collect();
+    installs.sort();
+    let matching = installs.iter().rev().find(|(name, _)| year.is_some_and(|y| name.starts_with(y)));
+    matching.or(installs.last()).map(|(_, jdk)| jdk.clone())
 }
 
 /// Sim builds are ~200 MB each (mostly copied WPILib libraries): keep the few in use, not every
@@ -383,9 +433,8 @@ pub async fn review_sim_prepare(repo: String, rev: String, probe: String) -> Res
         sync_files(&src, &paths, &shared_src, &shared.join("files"))?;
         write_probe(&shared_src, &probe)?;
         let log = gradle_build(&shared_src, &sha)?;
-        let install = |s: &Path| s.join("build/install/frcUserProgramTest");
-        let _ = fs::remove_dir_all(install(&src));
-        copy_tree(&install(&shared_src), &install(&src)).map_err(|e| format!("Could not copy the sim build: {e}"))?;
+        let _ = fs::remove_dir_all(install_dir(&src));
+        copy_tree(&install_dir(&shared_src), &install_dir(&src)).map_err(|e| format!("Could not copy the sim build: {e}"))?;
         // The build stamp the robot logs at boot (written by the build, not committed).
         let build_json = "src/main/deploy/mayhem-build.json";
         if shared_src.join(build_json).exists() {
@@ -447,7 +496,7 @@ pub async fn review_sim_run(dir: String, id: String, scenario: String) -> Result
             .env("ROBOT_LOG_DIR", &out)
             .env("MAYHEM_SCENARIO", &input)
             .env("MAYHEM_RESULT", out.join("result.json"))
-            .arg("--gtest_filter=MayhemReviewProbe.*")
+            .arg(probe_filter(&src))
             .output()
             .map_err(|e| e.to_string())?;
         let text = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
@@ -555,7 +604,7 @@ pub async fn sim_session_start(dir: String, alliance: String, field: bool) -> Re
             .env("MAYHEM_SCENARIO", &input)
             .env("MAYHEM_RESULT", out.join("result.json"))
             .env("MAYHEM_SESSION", "1")
-            .arg("--gtest_filter=MayhemReviewProbe.*")
+            .arg(probe_filter(&src))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -711,6 +760,39 @@ mod tests {
         let out = "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                               1000.\nPages active:                             9000.\nPages inactive:                           2000.\nPages speculative:                         500.\nPages wired down:                         3000.\n";
         assert_eq!(mac_available(out), Some(3500 * 16384));
         assert_eq!(mac_available("garbage"), None);
+    }
+
+    #[test]
+    fn the_test_program_is_named_by_the_project() {
+        let src = std::env::temp_dir().join(format!("mayhem-suite-name-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&src);
+        fs::create_dir_all(&src).unwrap();
+        let project = |gradle: &str| fs::write(src.join("build.gradle"), gradle).unwrap();
+        project("id \"edu.wpi.first.GradleRIO\" version \"2026.2.1\"\ntestSuites {\n  frcUserProgramTest(GoogleTestTestSuiteSpec) {\n    wpi.cpp.deps.googleTest(it)\n");
+        assert_eq!((test_suite(&src).as_str(), probe_filter(&src)), ("frcUserProgramTest", "--gtest_filter=MayhemReviewProbe.*"));
+        project("id \"org.wpilib.GradleRIO\" version \"2027.1-1.0-beta\"\ntestSuites {\n  wpilibUserProgramCatch2Test(GoogleTestTestSuiteSpec) {\n    wpi.cpp.deps.catch2(it)\n");
+        assert_eq!((test_suite(&src).as_str(), probe_filter(&src)), ("wpilibUserProgramCatch2Test", "MayhemReviewProbe.Scenario"));
+        fs::remove_dir_all(&src).unwrap();
+    }
+
+    #[test]
+    fn each_wpilib_year_builds_with_its_own_jdk() {
+        assert_eq!(project_year("plugins {\n id \"cpp\"\n id \"edu.wpi.first.GradleRIO\" version \"2026.2.1\"\n}"), Some("2026"));
+        assert_eq!(project_year("id 'org.wpilib.GradleRIO' version '2027.1-1.0-beta'"), Some("2027"));
+        assert_eq!(project_year("// no plugin"), None);
+        let root = std::env::temp_dir().join(format!("mayhem-jdks-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let (old, new) = (root.join("home"), root.join("public"));
+        for jdk in [old.join("2026"), new.join("2027_beta1")] {
+            fs::create_dir_all(jdk.join("jdk")).unwrap();
+        }
+        fs::create_dir_all(new.join("2028")).unwrap(); // installing: no JDK yet
+        let roots = [old.clone(), root.join("none"), new.clone()];
+        assert_eq!(wpilib_jdk(&roots, Some("2026")), Some(old.join("2026/jdk")));
+        assert_eq!(wpilib_jdk(&roots, Some("2027")), Some(new.join("2027_beta1/jdk")));
+        assert_eq!(wpilib_jdk(&roots, Some("2025")), Some(new.join("2027_beta1/jdk")));
+        assert_eq!(wpilib_jdk(&roots[1..2], None), None);
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

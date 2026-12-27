@@ -70,7 +70,7 @@ Outputs:
 - `.../bundle/nsis/Mayhem_<ver>_x64-setup.exe`
 
 The C++ vendordep: `python3 scripts/build-cpp-vendordep.py --output <dir>` writes
-`<dir>/MayhemCpp.json` and the maven repo `<dir>/repos/releases/`.
+`<dir>/MayhemCpp.json` (WPILib 2026), `<dir>/MayhemCpp-2027.json` (WPILib 2027) and the maven repo `<dir>/repos/releases/`.
 
 Notes:
 
@@ -134,8 +134,8 @@ manual dispatch with an existing tag:
    - Linux x64 (`ubuntu-22.04`, for older glibc): `.AppImage` + `.deb`
    - Windows x64 (`windows-latest`): NSIS `-setup.exe`
 3. `mayhemcpp` builds the header-only C++ vendordep (`scripts/build-cpp-vendordep.py`), attaches
-   `MayhemCpp-maven.zip` and `MayhemCpp.json` (for offline installs), and, unless the tag is an
-   `-rc`, hosts the maven repo and `MayhemCpp.json` on GitHub Pages (`scripts/publish-pages.sh`;
+   `MayhemCpp-maven.zip`, `MayhemCpp.json` and `MayhemCpp-2027.json` (for offline installs), and, unless the tag is an
+   `-rc`, hosts the maven repo and both JSON files on GitHub Pages (`scripts/publish-pages.sh`;
    see "Hosting MayhemCpp" below).
 4. `suite-tools` builds and independently verifies `Mayhem-suite-tools-<tag>.zip`,
    `Mayhem-cpp-<tag>.zip`, and `Mayhem-suite-SHA256SUMS.txt`. The CLI/MCP archive needs Node 24+
@@ -204,7 +204,8 @@ and launch it.
 ## Hosting MayhemCpp
 
 Users install the C++ library with **Install new libraries (online)** and
-`https://ryanabraham1.github.io/Mayhem/MayhemCpp.json`. That URL, and the maven repo the JSON points
+`https://ryanabraham1.github.io/Mayhem/MayhemCpp.json`
+(WPILib 2027: `MayhemCpp-2027.json` next to it; same headers, different robot platform). Those URLs, and the maven repo the JSON points
 at (`https://ryanabraham1.github.io/Mayhem/maven/`), are served by GitHub Pages from the `gh-pages`
 branch. The release workflow's `mayhemcpp` job (or `scripts/release-local-extras.sh` for a local
 release) pushes to that branch with `scripts/publish-pages.sh`; nobody edits the branch by hand.
@@ -215,6 +216,10 @@ published version is never overwritten, because build tools cache artifacts by v
 release's version is already hosted, the script logs a notice and leaves the branch alone, so bump
 the version before tagging when the library changes; app-only releases can leave it.
 
+**WPILib betas.** `lib-cpp/tests/wpilib/run.sh <year>` compiles and runs every WPILib and Phoenix adapter against
+that year's real libraries (the `wpilib` CI job runs both years). When WPILib 2027 has a new beta or its final
+release, change the versions there, and `wpilibVersion` in `scripts/build-cpp-vendordep.py` if GradleRIO's changed.
+
 ## Documentation site
 
 The docs at `https://ryanabraham1.github.io/Mayhem/` are a [VitePress](https://vitepress.dev) project in `site/` (pages are Markdown, screenshots are in `site/public/img/`).
@@ -224,6 +229,6 @@ cd site && pnpm install && pnpm dev     # live preview at http://localhost:5173/
 cd site && pnpm build                   # static output in site/.vitepress/dist
 ```
 
-`.github/workflows/docs.yml` builds the site on pull requests that touch `site/` and, on a push to `main`, publishes it with `scripts/publish-docs.sh`. The script replaces everything at the root of the `gh-pages` branch except `maven/`, `MayhemCpp.json` and `MayhemLib.json`, which `scripts/publish-pages.sh` owns (see "Hosting MayhemCpp"), and the two workflows share the `mayhemlib-pages` concurrency group so pushes to the branch never race. The docs and the vendordep files live on the same Pages site, so no extra Pages setup is needed once the branch is serving.
+`.github/workflows/docs.yml` builds the site on pull requests that touch `site/` and, on a push to `main`, publishes it with `scripts/publish-docs.sh`. The script replaces everything at the root of the `gh-pages` branch except `maven/`, `MayhemCpp.json`, `MayhemCpp-2027.json` and `MayhemLib.json`, which `scripts/publish-pages.sh` owns (see "Hosting MayhemCpp"), and the two workflows share the `mayhemlib-pages` concurrency group so pushes to the branch never race. The docs and the vendordep files live on the same Pages site, so no extra Pages setup is needed once the branch is serving.
 
 `site/` repeats material from `docs/USER_GUIDE.md` and `lib-cpp/README.md`; update both when behavior changes.

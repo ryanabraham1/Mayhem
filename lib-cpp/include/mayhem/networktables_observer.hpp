@@ -1,17 +1,32 @@
 #pragma once
-// Optional WPILib 2026 NetworkTables publishing for live Mayhem inspection.
+// Optional WPILib 2026 / 2027 NetworkTables publishing for live Mayhem inspection.
 #include "mayhem/state_observer.hpp"
+#include "mayhem/wpilib_version.hpp"
+#if MAYHEM_WPILIB_2027
+#include <wpi/nt/BooleanTopic.hpp>
+#include <wpi/nt/DoubleTopic.hpp>
+#include <wpi/nt/NetworkTableInstance.hpp>
+#include <wpi/nt/StringTopic.hpp>
+#else
 #include <networktables/NetworkTableInstance.h>
 #include <networktables/StringTopic.h>
 #include <networktables/BooleanTopic.h>
 #include <networktables/DoubleTopic.h>
+#endif
 #include <string>
 #include <variant>
 #include <vector>
 namespace mayhem {
+namespace wpilib {
+#if MAYHEM_WPILIB_2027
+namespace nt = ::wpi::nt;
+#else
+namespace nt = ::nt;
+#endif
+}  // namespace wpilib
 class NtStateObserver final : public StateObserver {
  public:
-  NtStateObserver(nt::NetworkTableInstance instance,std::string machine)
+  NtStateObserver(wpilib::nt::NetworkTableInstance instance,std::string machine)
     : instance_(instance),machine_(std::move(machine)),
       state_(instance_.GetStringTopic("/Mayhem/States/"+machine_+"/state").Publish()),
       transition_(instance_.GetStringTopic("/Mayhem/States/"+machine_+"/transition").Publish()),
@@ -55,9 +70,9 @@ class NtStateObserver final : public StateObserver {
     goal_.Set(goal);translationError_.Set(translationError);rotationError_.Set(rotationError);reached_.Set(reached);
   }
  private:
-  struct GuardEntry{std::string transition,input;nt::BooleanPublisher publisher;};
-  struct InputEntry{std::string key;InputType type;nt::BooleanPublisher boolean;nt::DoublePublisher number;nt::StringPublisher text;};
-  nt::NetworkTableInstance instance_;std::string machine_;std::vector<GuardEntry> guards_;std::vector<InputEntry> inputs_;
-  nt::StringPublisher state_,transition_,schema_,goal_;nt::DoublePublisher translationError_,rotationError_;nt::BooleanPublisher reached_;
+  struct GuardEntry{std::string transition,input;wpilib::nt::BooleanPublisher publisher;};
+  struct InputEntry{std::string key;InputType type;wpilib::nt::BooleanPublisher boolean;wpilib::nt::DoublePublisher number;wpilib::nt::StringPublisher text;};
+  wpilib::nt::NetworkTableInstance instance_;std::string machine_;std::vector<GuardEntry> guards_;std::vector<InputEntry> inputs_;
+  wpilib::nt::StringPublisher state_,transition_,schema_,goal_;wpilib::nt::DoublePublisher translationError_,rotationError_;wpilib::nt::BooleanPublisher reached_;
 };
 } // namespace mayhem

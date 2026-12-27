@@ -1,15 +1,19 @@
-"""Build the header-only MayhemCpp WPILib vendordep: a maven repo plus MayhemCpp.json.
+"""Build the header-only MayhemCpp WPILib vendordep: a maven repo plus one JSON per WPILib year.
 
-GradleRIO (native-utils WPIVendorMavenDependency) adds a C++ vendordep to roboRIO builds only
-when `binaryPlatforms` lists linuxathena/systemcore, and then resolves `<platform>static` and
+WPILib 2027 refuses a JSON without a matching `wpilibVersion`, and 2026 one without `frcYear`, so
+MayhemCpp.json is for 2026 (roboRIO) and MayhemCpp-2027.json for 2027 (SystemCore). Both name the
+same maven artifact.
+
+GradleRIO (native-utils WPIVendorMavenDependency) adds a C++ vendordep to robot builds only
+when `binaryPlatforms` lists linuxathena/linuxsystemcore, and then resolves `<platform>static` and
 `<platform>staticdebug` zips for those platforms and links the *.a/*.lib files it finds. So
 the repo carries the headers zip plus empty static zips for the robot platforms; simulation
 platforms are not listed and, with skipInvalidPlatforms, get the headers only.
 
 Usage: python3 scripts/build-cpp-vendordep.py --output build/cpp-vendordep
-         [--maven-url URL] [--json-url URL]
+         [--maven-url URL] [--pages-url URL]
 Writes <output>/repos/releases/mayhemlib/MayhemCpp-cpp/<version>/... and
-<output>/MayhemCpp.json. Output bytes are deterministic for the same sources.
+<output>/MayhemCpp.json and MayhemCpp-2027.json. Output bytes are deterministic for the same sources.
 """
 import argparse
 import hashlib
@@ -23,7 +27,11 @@ HEADERS = ROOT / "lib-cpp/include/mayhem"
 GROUP, ARTIFACT, NAME = "mayhemlib", "MayhemCpp-cpp", "MayhemCpp"
 UUID = "bbc3a081-21ab-47e0-b9fa-b67c6e42b842"
 PAGES = "https://ryanabraham1.github.io/Mayhem"
-ROBOT_PLATFORMS = ["linuxathena", "systemcore"]
+# JSON file name -> the key that ties it to a WPILib year, and that year's robot platform.
+YEARS = {
+    f"{NAME}.json": ({"frcYear": "2026"}, "linuxathena"),
+    f"{NAME}-2027.json": ({"wpilibVersion": "2027.1-1"}, "linuxsystemcore"),
+}
 EPOCH = (1980, 1, 1, 0, 0, 0)
 
 
@@ -54,7 +62,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--maven-url", default=f"{PAGES}/maven/")
-    parser.add_argument("--json-url", default=f"{PAGES}/{NAME}.json")
+    parser.add_argument("--pages-url", default=PAGES)
     args = parser.parse_args()
     v = version()
     directory = args.output / "repos/releases" / GROUP / ARTIFACT / v
@@ -70,7 +78,7 @@ def main():
     placeholder = (f"MayhemCpp {v} is header-only. GradleRIO requires a static library archive for "
                    "robot platforms; this one is intentionally empty.\n").encode()
     artifacts = [f"{stem}-headers.zip"]
-    for platform in ROBOT_PLATFORMS:
+    for _, platform in YEARS.values():
         for suffix in ("static", "staticdebug"):
             path = f"{stem}-{platform}{suffix}.zip"
             write_zip(path, [("README.txt", placeholder)])
@@ -100,29 +108,30 @@ def main():
         + "".join(f"      <version>{x}</version>\n" for x in versions)
         + "    </versions>\n  </versioning>\n</metadata>\n")
     checksums(metadata)
-    vendordep = {
-        "fileName": f"{NAME}.json",
-        "name": NAME,
-        "version": v,
-        "frcYear": "2026",
-        "uuid": UUID,
-        "mavenUrls": [args.maven_url],
-        "jsonUrl": args.json_url,
-        "javaDependencies": [],
-        "jniDependencies": [],
-        "cppDependencies": [{
-            "groupId": GROUP,
-            "artifactId": ARTIFACT,
+    for file_name, (year, platform) in YEARS.items():
+        vendordep = {
+            "fileName": file_name,
+            "name": NAME,
             "version": v,
-            "libName": NAME,
-            "headerClassifier": "headers",
-            "sharedLibrary": False,
-            "skipInvalidPlatforms": True,
-            "binaryPlatforms": ROBOT_PLATFORMS,
-        }],
-    }
-    (args.output / f"{NAME}.json").write_text(json.dumps(vendordep, indent=4) + "\n")
-    print(args.output / f"{NAME}.json")
+            **year,
+            "uuid": UUID,
+            "mavenUrls": [args.maven_url],
+            "jsonUrl": f"{args.pages_url}/{file_name}",
+            "javaDependencies": [],
+            "jniDependencies": [],
+            "cppDependencies": [{
+                "groupId": GROUP,
+                "artifactId": ARTIFACT,
+                "version": v,
+                "libName": NAME,
+                "headerClassifier": "headers",
+                "sharedLibrary": False,
+                "skipInvalidPlatforms": True,
+                "binaryPlatforms": [platform],
+            }],
+        }
+        (args.output / file_name).write_text(json.dumps(vendordep, indent=4) + "\n")
+        print(args.output / file_name)
 
 
 if __name__ == "__main__":

@@ -1,10 +1,11 @@
 //! What's on the robot now: the build stamp the robot code deploys (deploy/mayhem-build.json), and
 //! rolling the robot back by building and deploying a known-good commit from a clean export.
-use crate::logs::{batch, valid_host};
+use crate::logs::{batch, refused_login, valid_host};
 use crate::review_sim::{export, git, home, java_home};
 use std::{fs, path::Path, process::Command};
 
-const STAMP: &str = "/home/lvuser/deploy/mayhem-build.json";
+/// The stamp on a roboRIO, then on SystemCore (WPILib 2027).
+const STAMPS: [&str; 2] = ["/home/lvuser/deploy/mayhem-build.json", "/home/systemcore/deploy/mayhem-build.json"];
 
 /// The robot's deploy/mayhem-build.json, or an error when the robot can't be reached.
 #[tauri::command]
@@ -15,7 +16,14 @@ pub async fn robot_build_info(host: String) -> Result<String, String> {
         }
         let local = std::env::temp_dir().join(format!("mayhem-build-{}.json", std::process::id()));
         let escaped = local.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"");
-        let result = batch(&host, &format!("get {STAMP} \"{escaped}\"\n"), 0);
+        let mut result = Err(String::new());
+        for stamp in STAMPS {
+            result = batch(&host, &format!("get {stamp} \"{escaped}\"\n"), stamp, 0);
+            // Only a robot of the other kind refuses the login: anything else is the answer.
+            if !result.as_ref().is_err_and(|e| refused_login(e)) {
+                break;
+            }
+        }
         let text = result.and_then(|_| fs::read_to_string(&local).map_err(|e| e.to_string()));
         let _ = fs::remove_file(&local);
         let text = text.map_err(|e| if e.contains("not found") || e.contains("No such file") { "The robot code on the robot predates the build stamp (deploy once with the current robot code).".into() } else { e })?;
@@ -43,7 +51,7 @@ fn deploy(repo: &str, rev: &str, team: u32, folder: &Path) -> Result<String, Str
         .arg("--offline")
         .env("MAYHEM_BUILD_SHA", &sha)
         .env("MAYHEM_BUILD_BRANCH", format!("rollback to {}", &sha[..7]));
-    if let Some(java) = java_home() {
+    if let Some(java) = java_home(&src) {
         cmd.env("JAVA_HOME", java);
     }
     let out = cmd.output().map_err(|e| format!("Could not run Gradle: {e}"))?;
