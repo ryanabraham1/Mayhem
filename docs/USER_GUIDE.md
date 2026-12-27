@@ -98,12 +98,14 @@ Imports support WPILOG 1.0 scalars, numeric/boolean/string arrays and structs, r
 
 ## View logs in Studio
 
-Studio is the log viewer. Open a file (WPILOG, `.dslog`/`.dsevents`, CSV, RLOG, `.revlog` or CTRE `.hoot`) by dropping it on the window, from **Open file…**, or with **Open in Studio** on a recording in Logs. Hoot files are converted with CTRE's owlet tool after you accept CTRE's license once; the desktop app downloads it.
+Studio is the log viewer. Open a file (WPILOG, `.dslog`/`.dsevents`, CSV, RLOG, `.revlog`, a 2027 FIRST Driver Station log or CTRE `.hoot`) by dropping it on the window, from **Open file…**, or with **Open in Studio** on a recording in Logs. Hoot files are converted with CTRE's owlet tool after you accept CTRE's license once; the desktop app downloads it.
 
-- **Views:** add a view, then drag signals from the list onto it (dropped on empty space, a signal gets a view that suits it). Views: line graph, 2D field, 3D field, swerve, mechanism, joysticks, points, table, statistics, console, metadata and video. Each signal's menu sets its color, units, axis and, on fields, what it is drawn as (robot, ghost, trajectory, heatmap, vision target, game piece and so on).
+- **Views:** add a view, then drag signals from the list onto it (dropped on empty space, a signal gets a view that suits it). Views: line graph, 2D field, 3D field, swerve, mechanism, joysticks, points, table, statistics, console, metadata and video. Each signal's menu sets its color, units, axis and, on fields, what it is drawn as (robot, ghost, trajectory, heatmap, vision target, game piece and so on). Its **Related signals** jump to, add or swap in the same signal from replayed outputs, NetworkTables or another merged log.
+- **Graphs:** the bar along the top is the robot's mode (auto, teleop, test, disabled). On a touch screen, pinch to zoom. A discrete signal's **Samples** shows a tick for every logged value.
+- **Statistics** weigh each value by how long it lasted; pick **Once per logged value** on a signal for events such as shot speeds.
 - **Dashboards:** tabs across the top; drag to reorder, pop one out into its own window for a second monitor. A new log keeps your dashboard when its signals exist, so one layout works for every match and for the live robot.
 - **Timeline:** click or drag to seek, scroll to zoom, drag to pan, and zoom to the enabled period or a selection. `?` lists the keyboard shortcuts.
-- **Live:** under Robot, **Connect** to the robot (team number, `sim` or an address) and Studio streams NetworkTables; **Back to live** returns to the newest data after you scrub. Each live session is saved as it records, so it survives a closed app; the last three are under **Recent live sessions**.
+- **Live:** under Robot, **Connect** to the robot (team number, `sim` or an address) and Studio streams NetworkTables. Its settings (the gear) also offer Phoenix 6 devices, SystemCore diagnostics and the FIRST Driver Station running on this computer. **Back to live** returns to the newest data after you scrub. Each live session is saved as it records, so it survives a closed app; the last three are under **Recent live sessions**.
 - **Video:** load a file, a YouTube link or the match video from The Blue Alliance, then sync it to the log.
 - **Cameras (desktop):** a log with Orion camera recordings on this computer opens with a **Cameras** view (Alt+O) playing every camera together, lined up by the robot clock. **Add camera** adds a recording the log doesn't name.
 

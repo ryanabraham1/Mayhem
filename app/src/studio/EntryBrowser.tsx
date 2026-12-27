@@ -11,6 +11,7 @@ import { useStudio } from "./store";
 import { AddLogButton } from "./LogTools";
 import { addSignalSmart, takesSignals, toggleOnPane, unusableOn } from "./actions";
 import { openMenu, openMenuAt, type MenuItem } from "./Menu";
+import { relatedSidebarItems } from "./relatedMenu";
 import { usePrefs } from "./prefs";
 import { setSidebarWanted } from "./liveControl";
 import { viewTime } from "./timeSelection";
@@ -70,7 +71,8 @@ function buildTree(log: LogData): Node {
   return root;
 }
 
-const realFolderPath = (path: string) => path.replace(/^DS:\/?/, "DS:");
+/** A tree folder as the names under it start: "DS:joystick0", but the FIRST Driver Station's own "DS:/Dscomm". */
+const realFolderPath = (path: string) => path.replace(/^DS:\/?(?!\/?Dscomm(\/|$))/, "DS:");
 
 /** AdvantageScope's "Export Original Log": an embedded vendor log (`log:<format>` entry) saved as its own file. */
 async function exportChildLog(log: LogData, key: string) {
@@ -432,6 +434,7 @@ export function EntryBrowser({ top }: { top?: React.ReactNode } = {}) {
                   const t = tuningOn && log && !many ? tunable(log, r.id) : null;
                   openMenu(e.clientX, e.clientY, [
                     ...addMenu(r),
+                    ...(many || r.folder ? [] : relatedSidebarItems(log, r.id, (ids) => setSelected(new Set(ids)))),
                     { separator: true },
                     { label: many ? "Copy names" : "Copy name", run: () => void navigator.clipboard?.writeText(ids.map((id) => id.replace("\u0000", " ")).join("\n")) },
                     ...(!many && log?.entry(r.id)?.type.startsWith("log:") ? [{ label: "Export original log…", run: () => void exportChildLog(log, r.id) }] : []),

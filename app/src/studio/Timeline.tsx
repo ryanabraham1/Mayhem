@@ -5,6 +5,7 @@ import { formatLogTime } from "./prefs";
 import { useStudio } from "./store";
 import { matchPeriods } from "./core/match.ts";
 import { formatTime, useCanvas } from "./views/canvas";
+import { Pinch } from "./views/pinch";
 import { TimeReadout } from "./TimeReadout";
 import { selectedTime, snapToEdges } from "./timeSelection";
 import { TimelineAlerts } from "./TimelineAlerts";
@@ -29,6 +30,7 @@ export function Timeline() {
   const rangeLocked = useStudio((s) => s.rangeLocked);
   const periods = useMemo(() => (log ? matchPeriods(log) : []), [log]);
   const drag = useRef<{ mode: "seek" | "edge0" | "edge1" | "select"; t0: number; x0: number; r0: [number, number] } | null>(null);
+  const pinch = useRef(new Pinch());
   const { ref } = useCanvas(
     (ctx, w, h, theme) => {
       const s = useStudio.getState();
@@ -112,6 +114,11 @@ export function Timeline() {
     [periods],
   );
   const edges = useMemo(() => [...new Set(periods.flatMap((p) => [p.start, p.end]))], [periods]);
+  /** Where the pointer is across the track, 0 to 1. */
+  const across = (clientX: number) => {
+    const r = ref.current!.getBoundingClientRect();
+    return (clientX - r.left) / Math.max(1, r.width);
+  };
   const rawTimeAt = (clientX: number) => {
     const s = useStudio.getState();
     const r = ref.current!.getBoundingClientRect();
@@ -210,6 +217,12 @@ export function Timeline() {
           onPointerDown={(e) => {
             if (!log || e.button !== 0) return;
             (e.target as Element).setPointerCapture?.(e.pointerId);
+            // A pinch anywhere on the track zooms the graphs' range, as if that range filled the track.
+            const [v0, v1] = s().range;
+            if (pinch.current.down(e, across(e.clientX), v0 + across(e.clientX) * (v1 - v0))) {
+              drag.current = null;
+              return;
+            }
             const t = timeAt(e.clientX);
             const r0: [number, number] = [...s().range];
             if (e.shiftKey) {
@@ -230,6 +243,9 @@ export function Timeline() {
           }}
           onBlur={() => setPeek(null)}
           onPointerMove={(e) => {
+            const pinched = pinch.current.move(e, across(e.clientX));
+            if (pinched) s().setRange(...pinched);
+            if (pinch.current.active) return;
             const d = drag.current;
             const t = timeAt(e.clientX);
             s().setHover(t);
@@ -246,7 +262,12 @@ export function Timeline() {
               else s().setRange(d.r0[0], Math.max(raw, d.r0[0] + 0.1));
             } else if (d.mode === "select") s().setSelection([d.t0, t]);
           }}
+          onPointerCancel={(e) => {
+            pinch.current.up(e);
+            drag.current = null;
+          }}
           onPointerUp={(e) => {
+            if (pinch.current.up(e)) return;
             const d = drag.current;
             drag.current = null;
             if (!d) return;

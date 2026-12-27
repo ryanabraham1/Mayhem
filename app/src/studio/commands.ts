@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { registerCommands, type Command } from "../control/registry";
 import { activeDashboard, PANE_KINDS, paneOrder, parseWorkspace, type Dashboard, type PaneKind } from "./core/layout.ts";
 import { decimate, formatValue, rangeStats, type LogData } from "./core/source.ts";
-import { LOCKED_NOTICE, useStudio } from "./store";
+import { LOCKED_NOTICE, useStudio, type LiveSource } from "./store";
 import { addSignalSmart, openUrl } from "./actions";
 import { moreStudioCommands } from "./moreCommands";
 import { analysisCommands } from "./analysisCommands";
@@ -153,11 +153,11 @@ export function studioCommands(host: StudioHost): Command[] {
       description: "Streams a robot's NetworkTables live into Studio (every view works on it). address: team number (10.TE.AM.2), \"sim\" for a simulator on this computer, or host[:port]. source \"phoenix\" reads the robot's Phoenix Diagnostics server (port 1250) instead: Phoenix 6 devices' signals as Phoenix6/<device>/<signal>. What's received (logging / low bandwidth) and how much is kept: studio.preferences.",
       params: {
         address: { type: "string", description: "Team number, sim, or host[:port] (default: the app's robot address)" },
-        source: { type: "string", enum: ["nt", "phoenix"], description: "nt (NetworkTables, default) or phoenix (Phoenix Diagnostics)" },
+        source: { type: "string", enum: ["nt", "phoenix", "systemcore", "ds"], description: "nt (NetworkTables, default), phoenix (Phoenix Diagnostics), systemcore (SystemCore's diagnostics, port 6810) or ds (the FIRST Driver Station on this computer, port 6767; address is not used)" },
       },
       run: (a) => {
         const address = a.address === undefined || a.address === "" ? (host.robot ?? "sim") : String(a.address);
-        st().connectLive(address, { source: a.source === "phoenix" ? "phoenix" : "nt" });
+        st().connectLive(address, { source: (a.source as LiveSource | undefined) ?? "nt" });
         return studioStatus().live;
       },
     },

@@ -130,13 +130,14 @@ export const rotationOf = (value: unknown, degrees: boolean): number | undefined
   return undefined;
 };
 
-const mechanisms = new WeakMap<LogData, Map<string, boolean>>();
-/** Whether `id` is a Mechanism2d folder (its dims and ligaments), remembered per log. */
+const mechanisms = new WeakMap<LogData, Map<string, { is: boolean; entries: number }>>();
+/** Whether `id` is a Mechanism2d folder (its dims and ligaments), remembered per log until a live one gets new entries. */
 export function isMechanism(log: LogData, id: string) {
   let known = mechanisms.get(log);
   if (!known) mechanisms.set(log, (known = new Map()));
-  if (!known.has(id)) known.set(id, !log.signal(id) && !!mechanismOf(log, id));
-  return known.get(id)!;
+  let k = known.get(id);
+  if (!k || (!k.is && k.entries !== log.entries.length)) known.set(id, (k = { is: !log.signal(id) && !!mechanismOf(log, id), entries: log.entries.length }));
+  return k.is;
 }
 
 /**

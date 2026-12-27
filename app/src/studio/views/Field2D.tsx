@@ -37,6 +37,8 @@ import {
   type FieldType,
 } from "./fieldObjects";
 import { viewTime } from "../timeSelection";
+import { relatedPaneItems } from "../relatedMenu";
+import { revealSignal } from "../signalTree";
 
 export { addFieldSource };
 export const seasonFor = (pane: Pane): Season => SEASONS.find((s) => String(s.year) === String(pane.options?.season)) ?? DEFAULT_SEASON;
@@ -643,7 +645,9 @@ export function FieldSources({ pane, dim = "2d", sourceMenu }: { pane: Pane; dim
             checked: !robotColor && sig.color === c,
             run: () => update((p) => withOptions({ ...p, signals: p.signals.map((x) => (x === find(p) ? { ...x, color: c } : x)) }, { ...find(p), color: c }, { alliance: false })),
           })),
+          ...relatedPaneItems(log, pane, sig),
           { separator: true },
+          { label: "Reveal in Signals", run: () => revealSignal(sig.id) },
           { label: "Remove", danger: true, run: remove },
         ];
         const parent = parentOf.get(sig);

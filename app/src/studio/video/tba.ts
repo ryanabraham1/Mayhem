@@ -4,6 +4,7 @@
  * BSD license (licenses/AdvantageScope-Assets.txt). */
 import type { LogData } from "../core/source.ts";
 import { matchPeriods } from "../core/match.ts";
+import { signalAt } from "../core/dscomm.ts";
 
 export const MatchType = { Practice: 1, Qualification: 2, Elimination: 3 } as const;
 export type MatchType = (typeof MatchType)[keyof typeof MatchType];
@@ -21,7 +22,7 @@ const EVENT_KEYS = ["/DriverStation/EventName", "NT:/AdvantageKit/DriverStation/
 const MATCH_TYPE_KEYS = ["/DriverStation/MatchType", "NT:/AdvantageKit/DriverStation/MatchType", "DS:/Dscomm/Control/Robot/MatchInfo/MatchType", "NT:/DriverStation/MatchType", "NT:/FMSInfo/MatchType", "NT:/Netcomm/Control/MatchInfo/MatchType", "DS:matchInfo/matchType"];
 const MATCH_NUMBER_KEYS = ["/DriverStation/MatchNumber", "NT:/AdvantageKit/DriverStation/MatchNumber", "DS:/Dscomm/Control/Robot/MatchInfo/MatchNumber", "NT:/DriverStation/MatchNumber", "NT:/FMSInfo/MatchNumber", "NT:/Netcomm/Control/MatchInfo/MatchNumber", "DS:matchInfo/matchNumber"];
 
-const findKey = (log: LogData, keys: string[]) => keys.find((k) => log.signal(k));
+const findKey = (log: LogData, keys: string[]) => keys.reduce<string | undefined>((found, k) => found ?? signalAt(log, k), undefined);
 
 /** When the robot was first enabled. */
 export function firstEnable(log: LogData): number | null {

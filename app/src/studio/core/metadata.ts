@@ -13,7 +13,7 @@ export interface MetadataRow {
 const KEYS: { re: RegExp; kind: "generic" | "real" | "replay" }[] = [
   { re: /^(.*?)\/?(?:NT:)?\/(?:AdvantageKit\/)?RealMetadata\/(.+)$/, kind: "real" },
   { re: /^(.*?)\/?(?:NT:)?\/(?:AdvantageKit\/)?ReplayMetadata\/(.+)$/, kind: "replay" },
-  { re: /^(.*?)\/?(?:NT:)?\/Metadata\/(.+)$/, kind: "generic" },
+  { re: /^(.*?)\/?(?:NT:)?\/(?:Telemetry\/)?Metadata\/(.+)$/, kind: "generic" },
   // DogLog and WPILib projects log build constants as plain strings.
   { re: /^(.*?)\/?((?:BuildConstants|Build)\/.+)$/, kind: "generic" },
 ];

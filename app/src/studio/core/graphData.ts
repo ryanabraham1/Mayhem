@@ -1,6 +1,7 @@
 /** What a line graph draws for a field, beyond the raw series: its unit, its derivative or integral
  * (AdvantageScope's math), AdvantageKit-cycle resampling, the axis unit every field on an axis converts to,
  * and WPILib persistent alerts. Everything derived is cached per log and series, so drawing allocates nothing. */
+import { dsAlertRoots, dsAlerts, type DsAlert } from "./dscomm.ts";
 import { splitId, type LogData, type NumberSeries } from "./source.ts";
 import { GROUP_BY_UNIT, affine, conversionAffine, filteredUnit, schemaMembers, unitForMetadata, unitForName, unitForStructPath, unitSymbol, type Conversion, type Filter } from "./units.ts";
 
@@ -192,6 +193,7 @@ export const ALERT_LEVELS: AlertLevel[] = ["error", "warning", "info"];
 
 /** The alerts group a signal names: the group itself (`…/Alerts`) or one of its errors/warnings/infos lists. */
 export function alertGroup(log: LogData, id: string): string | null {
+  if (dsAlerts(log, id).length) return id;
   const key = splitId(id)[0];
   const m = /^(.*)\/(errors|warnings|infos)$/.exec(key);
   const group = m ? m[1] : key;
@@ -204,7 +206,7 @@ export function alertGroup(log: LogData, id: string): string | null {
 
 /** Every alerts group in the log. */
 export function alertGroups(log: LogData): string[] {
-  const out = new Set<string>();
+  const out = new Set<string>(dsAlertRoots(log));
   for (const e of log.entries) {
     const m = /^(.*)\/(errors|warnings|infos)$/.exec(e.key);
     if (m && e.type === "string[]") out.add(m[1]);
@@ -229,7 +231,7 @@ export function alertSpans(log: LogData, group: string): Alert[] {
   if (!cache) alertCache.set(log, (cache = new Map()));
   const hit = cache.get(group);
   if (hit) return hit;
-  const out: Alert[] = [];
+  const out: Alert[] = dsAlerts(log, group).flatMap((a) => dsAlertSpans(log, a));
   for (const level of ALERT_LEVELS) {
     const key = `${group}/${level}s`;
     const e = log.entry(key);
@@ -260,6 +262,39 @@ export function alertSpans(log: LogData, group: string): Alert[] {
     }
   }
   cache.set(group, out);
+  return out;
+}
+
+/** When one Driver Station alert was active, with its text at the time: new text while it is active starts another. */
+function dsAlertSpans(log: LogData, alert: DsAlert): Alert[] {
+  const active = log.numbers(alert.active);
+  if (!active) return [];
+  const texts = log.texts(alert.text);
+  const level = ALERT_LEVELS[alert.level];
+  const out: Alert[] = [];
+  let open: Alert | null = null,
+    said = false;
+  const times = [...new Set([...active.t, ...(texts?.t ?? [])])].sort((a, b) => a - b);
+  let a = -1,
+    k = -1;
+  for (const t of times) {
+    while (a + 1 < active.t.length && active.t[a + 1] <= t) a++;
+    while (texts && k + 1 < texts.t.length && texts.t[k + 1] <= t) k++;
+    const on = a >= 0 && active.v[a] !== 0;
+    const text = texts && k >= 0 ? texts.v[k] : null;
+    if (open && !on) {
+      open.end = t;
+      open = null;
+    } else if (on && (!open || (text !== null && text !== open.text))) {
+      // The text can arrive just after the alert: it replaces the id shown until then.
+      if (open && !said && text !== null) open.text = text;
+      else {
+        if (open) open.end = t;
+        out.push((open = { level, text: text ?? alert.id, start: t, end: Infinity }));
+      }
+      said = text !== null;
+    }
+  }
   return out;
 }
 

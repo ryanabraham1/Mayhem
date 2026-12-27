@@ -20,8 +20,8 @@ export const TIME_RANGE_LABEL: Record<TimeRange, string> = {
 
 const DT = 0.02;
 
-/** The times to sample at for a range: robot cycles (or a 20 ms grid) inside it. */
-export function sampleTimes(log: LogData, range: TimeRange, visible: [number, number], selection: [number, number] | null): Float64Array {
+/** The parts of the log a range covers. */
+export function rangeSpans(log: LogData, range: TimeRange, visible: [number, number], selection: [number, number] | null): [number, number][] {
   let spans: [number, number][];
   switch (range) {
     case "full":
@@ -44,6 +44,12 @@ export function sampleTimes(log: LogData, range: TimeRange, visible: [number, nu
         .filter((p) => range === "enabled" || p.mode === range)
         .map((p) => [p.start, p.end] as [number, number]);
   }
+  return spans;
+}
+
+/** The times to sample at for a range: robot cycles (or a 20 ms grid) inside it. */
+export function sampleTimes(log: LogData, range: TimeRange, visible: [number, number], selection: [number, number] | null): Float64Array {
+  const spans = rangeSpans(log, range, visible, selection);
   const cycles = anyAkitTimestamps(log);
   const out: number[] = [];
   for (const [a, b] of spans) {
@@ -63,7 +69,7 @@ export function sampleAt(s: NumberSeries, times: Float64Array): Float64Array {
   let k = 0;
   const n = s.t.length;
   for (let i = 0; i < times.length; i++) {
-    while (k < n - 1 && s.t[k + 1] < times[i]) k++;
+    while (k < n - 1 && s.t[k + 1] <= times[i]) k++;
     out[i] = n ? s.v[k] : NaN;
   }
   return out;
@@ -98,7 +104,7 @@ export const MEASURE_GROUPS: { title: string; rows: { key: keyof Measures; label
   {
     title: "Summary",
     rows: [
-      { key: "count", label: "Count", hint: "Samples (one per robot cycle)" },
+      { key: "count", label: "Count", hint: "Samples: one per robot cycle, or one per logged value" },
       { key: "min", label: "Min", hint: "Smallest value" },
       { key: "max", label: "Max", hint: "Largest value" },
     ],
@@ -228,6 +234,12 @@ export function measures(sorted: Float64Array): Measures {
 }
 
 export type ErrorMode = "relativeError" | "absoluteError";
+
+/** The times inside a range's spans at which a signal was itself logged, so every logged value counts once however
+ * long it lasted (AdvantageScope's per-sample statistics; the default weighs values by time). */
+export function loggedTimes(series: NumberSeries, spans: [number, number][]): Float64Array {
+  return series.t.filter((t) => spans.some(([a, b]) => t >= a && t <= b));
+}
 
 /** Sorted samples of a signal at `times`, or of its error against `reference` (measured − reference). */
 export function sortedSamples(series: NumberSeries, times: Float64Array, reference?: NumberSeries | null, mode?: ErrorMode): Float64Array {

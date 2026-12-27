@@ -1,12 +1,14 @@
 import { useState } from "react";
 import { Eye, EyeOff, X } from "lucide-react";
-import { formatValue } from "../core/source.ts";
+import { formatValue, type LogData } from "../core/source.ts";
 import { PALETTE, type Axis, type FieldRole, type Pane, type PaneSignal } from "../core/layout.ts";
 import { alertGroup } from "../core/graphData.ts";
 import { useStudio } from "../store";
 import { openMenu, type MenuItem } from "../Menu";
 import { viewTime } from "../timeSelection";
 import { revealSignal } from "../signalTree";
+import { relatedPaneItems } from "../relatedMenu";
+import { isMechanism } from "./fieldObjects";
 
 const CHIP_MIME = "application/x-mayhem-chip";
 
@@ -25,6 +27,14 @@ export const shortName = (id: string) => {
   const base = parts.slice(-2).join("/") || key;
   return path ? `${base}.${path.replace(/\//g, ".")}` : base;
 };
+
+/** What the log says about a signal, for its tooltip: its type, how often it was logged, and its metadata. */
+function about(log: LogData, id: string) {
+  const entry = log.entry(id.split("#")[0]);
+  if (!entry) return "";
+  const type = log.signal(id)?.type ?? entry.type;
+  return `\n${type} · ${entry.count.toLocaleString()} values${entry.metadata && entry.metadata !== "{}" ? `\n${entry.metadata}` : ""}`;
+}
 
 const AXES: Axis[] = ["left", "right", "discrete"];
 const ROLES: FieldRole[] = ["robot", "ghost", "trajectory", "vision", "points", "heatmap"];
@@ -58,7 +68,7 @@ export function SignalChips({
     <div className={`st-chips ${compact ? "is-compact" : ""}`} role="list" aria-label="Signals in this pane">
       {pane.signals.map((sig, index) => {
         // A dashboard kept from another log can name signals this one lacks; a live robot may publish them later.
-        const missing = !!log && !log.signal(sig.id) && !alertGroup(log, sig.id);
+        const missing = !!log && !log.signal(sig.id) && !alertGroup(log, sig.id) && !isMechanism(log, sig.id);
         const shown = display?.(sig, time);
         const value = log && !missing && shown?.text === undefined ? log.valueAt(sig.id, time) : undefined;
         const text = missing ? (live ? "not published yet" : "not in this log") : shown?.text !== undefined ? shown.text : value === undefined ? "–" : formatValue(value, 3);
@@ -68,7 +78,7 @@ export function SignalChips({
             key={`${sig.id}:${sig.role ?? ""}`}
             role="listitem"
             className={`st-chip ${sig.hidden ? "is-hidden" : ""} ${missing ? "is-missing" : ""} ${dropAt === index ? "is-drop-before" : ""} ${dropAt === index + 1 && index === pane.signals.length - 1 ? "is-drop-after" : ""}`}
-            title={`${sig.id.replace("\u0000", " ")}${sig.role ? ` · ${sig.role}` : ""}\n${text}\nDrag to reorder; right-click for options.`}
+            title={`${sig.id.replace("\u0000", " ")}${sig.role ? ` · ${sig.role}` : ""}\n${text}${log && !missing ? about(log, sig.id) : ""}\nDrag to reorder; right-click for options.`}
             draggable
             onDragStart={(e) => {
               e.dataTransfer.setData(CHIP_MIME, `${pane.id}\n${index}`);
@@ -109,6 +119,7 @@ export function SignalChips({
                 { separator: true },
                 { label: "Move left", disabled: index === 0, run: () => move(index, index - 1) },
                 { label: "Move right", disabled: index === pane.signals.length - 1, run: () => move(index, index + 1) },
+                ...relatedPaneItems(log, pane, sig),
                 { separator: true },
                 { label: "Reveal in Signals", run: () => revealSignal(sig.id) },
                 { label: "Remove", run: () => useStudio.getState().removeSignal(pane.id, sig.id) },

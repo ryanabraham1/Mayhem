@@ -2,7 +2,7 @@ import { useDeferredValue, useMemo } from "react";
 import type { Pane, PaneSignal } from "../core/layout.ts";
 import { formatValue, type LogData } from "../core/source.ts";
 import { signalUnit, unitLabel } from "../core/graphData.ts";
-import { MEASURE_GROUPS, TIME_RANGES, TIME_RANGE_LABEL, autoBins, histogram, measures, sampleTimes, sortedSamples, type Measures, type TimeRange } from "../core/statistics.ts";
+import { MEASURE_GROUPS, TIME_RANGES, loggedTimes, rangeSpans, TIME_RANGE_LABEL, autoBins, histogram, measures, sampleTimes, sortedSamples, type Measures, type TimeRange } from "../core/statistics.ts";
 import type { MenuItem } from "../Menu";
 import { useStudio } from "../store";
 import { SignalChips, shortName } from "./SignalChips";
@@ -16,11 +16,11 @@ interface Column {
   m: Measures;
 }
 
-const statPrefix = (sig: PaneSignal) => (sig.stat === "reference" ? "Reference · " : sig.stat === "relativeError" ? "Error · " : sig.stat === "absoluteError" ? "|Error| · " : "");
+const statPrefix = (sig: PaneSignal) => (sig.samples === "logged" ? "Per value · " : "") + (sig.stat === "reference" ? "Reference · " : sig.stat === "relativeError" ? "Error · " : sig.stat === "absoluteError" ? "|Error| · " : "");
 
 /** The analyzed columns: independent fields, and each error field against its reference (as AdvantageScope:
  * a reference itself is not analyzed, only the errors against it). */
-function columnsOf(pane: Pane, log: LogData, times: Float64Array): Column[] {
+function columnsOf(pane: Pane, log: LogData, times: Float64Array, spans: [number, number][]): Column[] {
   const out: Column[] = [];
   for (const sig of pane.signals) {
     if (sig.hidden || sig.stat === "reference") continue;
@@ -28,7 +28,7 @@ function columnsOf(pane: Pane, log: LogData, times: Float64Array): Column[] {
     if (!series) continue;
     const errorMode = sig.stat === "relativeError" || sig.stat === "absoluteError" ? sig.stat : undefined;
     const ref = errorMode && sig.ref ? log.numbers(sig.ref) : null;
-    const sorted = sortedSamples(series, times, ref, ref ? errorMode : undefined);
+    const sorted = sortedSamples(series, sig.samples === "logged" ? loggedTimes(series, spans) : times, ref, ref ? errorMode : undefined);
     const unit = unitLabel(signalUnit(log, sig.id));
     const title = ref && sig.ref ? (errorMode === "absoluteError" ? `|${shortName(sig.id)} − ${shortName(sig.ref)}|` : `${shortName(sig.id)} − ${shortName(sig.ref)}`) : shortName(sig.id);
     out.push({ sig, title, unit, sorted, m: measures(sorted) });
@@ -56,8 +56,8 @@ export function StatsView({ pane }: { pane: Pane }) {
     });
   const dependsOnView = range === "visible" || range === "selection";
   const times = useMemo(() => (log ? sampleTimes(log, range, visible, selection) : new Float64Array()), [log, range, dependsOnView ? visible : null, range === "selection" ? selection : null]);
-  const signalsKey = pane.signals.map((s) => `${s.id}|${s.hidden}|${s.stat}|${s.ref}|${s.color}`).join(";");
-  const columns = useMemo(() => (log ? columnsOf(pane, log, times) : []), [log, times, signalsKey]);
+  const signalsKey = pane.signals.map((s) => `${s.id}|${s.hidden}|${s.stat}|${s.ref}|${s.samples}|${s.color}`).join(";");
+  const columns = useMemo(() => (log ? columnsOf(pane, log, times, rangeSpans(log, range, visible, selection)) : []), [log, times, signalsKey]);
 
   const bins = useMemo(() => {
     let lo = Infinity,
@@ -92,13 +92,13 @@ export function StatsView({ pane }: { pane: Pane }) {
       ctx.strokeStyle = theme.grid;
       ctx.lineWidth = 1;
       if (max)
-        for (const v of niceTicks(0, max, Math.max(2, Math.floor((bottom - top) / 36)))) {
+        for (const v of niceTicks(0, max, Math.max(2, Math.floor((bottom - top) / 36))).filter(Number.isInteger)) {
           const y = Math.round(bottom - (v / max) * (bottom - top)) + 0.5;
           ctx.beginPath();
           ctx.moveTo(left, y);
           ctx.lineTo(right, y);
           ctx.stroke();
-          ctx.fillText(String(Math.round(v)), left - 6, y);
+          ctx.fillText(String(v), left - 6, y);
         }
       ctx.textAlign = "center";
       const span = bins.max - bins.min;
@@ -142,6 +142,12 @@ export function StatsView({ pane }: { pane: Pane }) {
       items.push({ label: `Absolute error vs ${shortName(r.id)}`, checked: sig.stat === "absoluteError" && sig.ref === r.id, run: () => set({ stat: "absoluteError", ref: r.id }) });
     }
     if (!references.some((r) => r.id !== sig.id)) items.push({ label: "Make another field the reference to measure error", disabled: true, run: () => undefined });
+    items.push(
+      { separator: true },
+      { heading: "Count values" },
+      { label: "Weighted by time", radio: true, checked: sig.samples !== "logged", title: "One sample per robot cycle, so a value that lasted longer counts more", run: () => set({ samples: undefined }) },
+      { label: "Once per logged value", radio: true, checked: sig.samples === "logged", title: "Each logged value counts once, however long it lasted (event data like shot speeds)", run: () => set({ samples: "logged" }) },
+    );
     return items;
   };
 
@@ -180,7 +186,7 @@ export function StatsView({ pane }: { pane: Pane }) {
             </button>
           )}
         </span>
-        <span className="st-muted">{times.length.toLocaleString()} samples</span>
+        <span className="st-muted">{pane.signals.every((s) => s.samples === "logged") && pane.signals.length ? "Each logged value counted once" : `${times.length.toLocaleString()} samples`}</span>
       </div>
       <div className="st-stats">
         <div className="st-stats-plot">

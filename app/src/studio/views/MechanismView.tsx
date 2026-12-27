@@ -35,11 +35,18 @@ export function mechanismOf(log: LogData, prefix: string): Mechanism | null {
   };
   const roots: Root[] = [];
   for (const n of names) {
-    if (!n.endsWith("/x") || n.split("/").length !== 2) continue;
-    const path = n.slice(0, -2);
-    if (names.has(`${path}/y`)) roots.push({ path, ligaments: ligamentsUnder(path) });
+    // WPILib 2027 logs a root's place as one `position`; earlier years as `x` and `y`.
+    const [path, field, ...deeper] = n.split("/");
+    if (!deeper.length && (field === "position" || (field === "x" && names.has(`${path}/y`)))) roots.push({ path, ligaments: ligamentsUnder(path) });
   }
   return roots.length ? { prefix, roots } : null;
+}
+
+/** Where a root is at `time`, in the mechanism's units. */
+export function rootPosition(log: LogData, root: string, time: number): [number, number] {
+  const p = log.valueAt(`${root}/position`, time);
+  const [x, y] = Array.isArray(p) ? p : [log.valueAt(`${root}/x`, time), log.valueAt(`${root}/y`, time)];
+  return [Number(x) || 0, Number(y) || 0];
 }
 
 export function MechanismView({ pane }: { pane: Pane }) {
@@ -81,8 +88,7 @@ export function MechanismView({ pane }: { pane: Pane }) {
           for (const c of lig.children) draw(c, ex, ey, angle);
         };
         for (const r of m.roots) {
-          const x = Number(value(`${m.prefix}/${r.path}/x`)) || 0,
-            y = Number(value(`${m.prefix}/${r.path}/y`)) || 0;
+          const [x, y] = rootPosition(log, `${m.prefix}/${r.path}`, viewTime(s));
           for (const lig of r.ligaments) draw(lig, x, y, 0);
           ctx.fillStyle = theme.text;
           ctx.beginPath();

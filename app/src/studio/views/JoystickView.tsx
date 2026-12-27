@@ -4,63 +4,27 @@ import type { LogData } from "../core/source.ts";
 import { useStudio } from "../store";
 import { useCanvas, type Theme } from "./canvas";
 import { drawTip } from "./Field2D";
-import { JOYSTICK_LAYOUTS, guessLayout, useImage, type JoystickLayout, type JoystickPart } from "../fieldAssets";
+import { joystickSource, joystickState, type JoystickSource, type JoystickState, type TouchPoint } from "../core/joysticks.ts";
+import { JOYSTICK_LAYOUTS, guessLayout, sdlPart, useImage, type JoystickLayout, type JoystickPart } from "../fieldAssets";
 import { viewTime } from "../timeSelection";
 
 const PORTS = [0, 1, 2, 3, 4, 5];
 
-/** Where a log keeps driver station joystick `n`: WPILib DataLogManager or AdvantageKit names. */
-export function joystickSources(log: LogData, n: number) {
-  const find = (...names: string[]) => names.find((name) => log.entry(name));
-  return {
-    axes: find(`DS:joystick${n}/axes`, `/DriverStation/Joystick${n}/AxisValues`),
-    buttons: find(`DS:joystick${n}/buttons`, `/DriverStation/Joystick${n}/ButtonValues`),
-    buttonCount: find(`/DriverStation/Joystick${n}/ButtonCount`),
-    povs: find(`DS:joystick${n}/povs`, `/DriverStation/Joystick${n}/POVs`),
-    name: find(`/DriverStation/Joystick${n}/Name`),
-  };
-}
-type Sources = ReturnType<typeof joystickSources>;
-
-export interface JoystickState {
-  /** Button 1 is index 0. */
-  buttons: boolean[];
-  axes: number[];
-  povs: number[];
-}
-
-export function joystickState(log: LogData, src: Sources, time: number): JoystickState {
-  const axesValue = src.axes ? log.valueAt(src.axes, time) : undefined;
-  const axes = Array.isArray(axesValue) ? (axesValue as unknown[]).map(Number) : [];
-  const raw = src.buttons ? log.valueAt(src.buttons, time) : undefined;
-  let buttons: boolean[] = [];
-  if (Array.isArray(raw)) buttons = (raw as unknown[]).map(Boolean);
-  else if (typeof raw === "number" || typeof raw === "bigint") {
-    const bits = BigInt(raw);
-    const count = Number(src.buttonCount ? log.valueAt(src.buttonCount, time) : 12);
-    buttons = Array.from({ length: Number.isFinite(count) ? count : 12 }, (_, i) => ((bits >> BigInt(i)) & 1n) === 1n);
-  }
-  const povValue = src.povs ? log.valueAt(src.povs, time) : undefined;
-  const povs = Array.isArray(povValue) ? (povValue as unknown[]).map(Number) : [];
-  return { buttons, axes, povs };
-}
-
 /** The joysticks a log has data for: any record with an axis or a button in it. */
-function connected(log: LogData): { port: number; src: Sources; layout: JoystickLayout["id"] }[] {
-  const out: { port: number; src: Sources; layout: JoystickLayout["id"] }[] = [];
+function connected(log: LogData): { port: number; src: JoystickSource; layout: JoystickLayout["id"] }[] {
+  const out: { port: number; src: JoystickSource; layout: JoystickLayout["id"] }[] = [];
   for (const port of PORTS) {
-    const src = joystickSources(log, port);
-    const key = src.axes ?? src.buttons;
-    if (!key) continue;
-    const times = log.times(key);
-    let most = { buttons: 0, axes: 0 };
+    const src = joystickSource(log, port);
+    if (!src) continue;
+    const times = log.times(src.times);
+    let most = { buttons: 0, axes: 0, touchpad: false };
     for (let k = 0; k < 9 && times.length; k++) {
       const st = joystickState(log, src, times[Math.min(times.length - 1, Math.floor((k / 8) * (times.length - 1)))]);
-      if (st.axes.length + st.buttons.length > most.axes + most.buttons) most = { buttons: st.buttons.length, axes: st.axes.length };
+      if (st.axes.length + st.buttons.length > most.axes + most.buttons) most = { buttons: st.buttons.length, axes: st.axes.length, touchpad: st.touchpads.length > 0 };
     }
     if (!most.axes && !most.buttons) continue;
     const name = src.name ? log.valueAt(src.name, times[times.length - 1]) : undefined;
-    out.push({ port, src, layout: guessLayout(typeof name === "string" ? name : undefined, most.buttons, most.axes) });
+    out.push({ port, src, layout: guessLayout(typeof name === "string" ? name : undefined, most.buttons, most.axes, src.mapping === "sdl" ? { touchpad: most.touchpad } : undefined) });
   }
   return out;
 }
@@ -105,7 +69,7 @@ export function JoystickView({ pane }: { pane: Pane }) {
   );
 }
 
-function JoystickCard({ pane, port, src, guess, onLayout }: { pane: Pane; port: number; src: Sources; guess: string; onLayout: (layout: string) => void }) {
+function JoystickCard({ pane, port, src, guess, onLayout }: { pane: Pane; port: number; src: JoystickSource; guess: string; onLayout: (layout: string) => void }) {
   const layoutId = String(pane.options?.[`layout${port}`] ?? guess);
   const layout = JOYSTICK_LAYOUTS.find((l) => l.id === layoutId) ?? JOYSTICK_LAYOUTS[0];
   const image = useImage(layout.image);
@@ -162,9 +126,11 @@ function partState(part: JoystickPart, st: JoystickState) {
   if (part.type === "button") {
     if (part.pov) {
       const angle = st.povs[0];
+      // From 2027 the arrows are buttons too.
+      if (part.button !== undefined && st.buttons[part.button]) return { on: true, text: `button ${part.button}: pressed` };
       return { on: angle !== undefined && POV_ARMS[part.pov].includes(angle), text: angle === undefined || angle < 0 ? "D-pad released" : `D-pad ${angle}°` };
     }
-    const on = !!st.buttons[(part.button ?? 0) - 1];
+    const on = !!st.buttons[(part.button ?? 0) - st.firstButton];
     return { on, text: `button ${part.button}: ${on ? "pressed" : "released"}` };
   }
   if (part.type === "axis") {
@@ -173,7 +139,7 @@ function partState(part: JoystickPart, st: JoystickState) {
   }
   const x = st.axes[part.x] ?? 0,
     y = -(st.axes[part.y] ?? 0);
-  const on = !!st.buttons[part.button - 1];
+  const on = !!st.buttons[part.button - st.firstButton];
   return { on, x, y, text: `axes ${part.x}, ${part.y}: ${x.toFixed(2)}, ${(-y).toFixed(2)}${on ? " · pressed" : ""}` };
 }
 
@@ -201,7 +167,8 @@ function drawController(
   }
   const line = Math.max(1.5, Math.min(4, 4 * k * 2));
   let tip: string[] | null = null;
-  for (const part of layout.parts) {
+  for (const each of layout.parts) {
+    const part = st.mapping === "sdl" ? sdlPart(each) : each;
     const ps = partState(part, st);
     ctx.lineWidth = line;
     ctx.strokeStyle = ACTIVE;
@@ -221,6 +188,7 @@ function drawController(
         ctx.fill();
       }
       if (at && Math.abs(at[0] - cx) <= rw && Math.abs(at[1] - cy) <= rh) tip = [part.name, ps.text];
+      if (part.name === "Touchpad") drawFingers(ctx, st.touchpads[0], cx - rw, cy - rh, rw * 2, rh * 2);
     } else if (part.type === "axis") {
       const x = X(part.center[0] - part.size[0] / 2),
         y = Y(part.center[1] - part.size[1] / 2),
@@ -266,10 +234,25 @@ function drawController(
   return tip;
 }
 
+/** A dot where each finger touches a touchpad. */
+function drawFingers(ctx: CanvasRenderingContext2D, fingers: TouchPoint[] | undefined, x: number, y: number, w: number, h: number) {
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = ACTIVE;
+  ctx.strokeStyle = "#222";
+  ctx.lineWidth = 1.5;
+  for (const f of fingers ?? []) {
+    if (!f.down) continue;
+    ctx.beginPath();
+    ctx.arc(x + f.x * w, y + f.y * h, Math.max(4, w * 0.035), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+}
+
 /** Every button, axis and POV the joystick reports, in rows, for controllers without a picture. */
 function drawGeneric(ctx: CanvasRenderingContext2D, w: number, h: number, theme: Theme, st: JoystickState, at: [number, number] | null): string[] | null {
   const cols = 8;
-  const rows = Math.ceil(st.buttons.length / cols) + Math.ceil(st.axes.length / cols) + Math.ceil(st.povs.length / cols);
+  const rows = Math.ceil(st.buttons.length / cols) + Math.ceil(st.axes.length / cols) + Math.ceil(st.povs.length / cols) + st.touchpads.length * 2;
   if (!rows) return null;
   const bw = 40 + cols * 100,
     bh = 40 + rows * 100;
@@ -285,6 +268,8 @@ function drawGeneric(ctx: CanvasRenderingContext2D, w: number, h: number, theme:
   ctx.font = `600 ${Math.max(9, 22 * k)}px ${theme.font}`;
   let row = 0;
   st.buttons.forEach((on, i) => {
+    if (on === undefined) return;
+    const n = i + st.firstButton;
     const cx = X(70 + (i % cols) * 100),
       cy = Y(70 + (row + Math.floor(i / cols)) * 100),
       r = 30 * k;
@@ -296,8 +281,8 @@ function drawGeneric(ctx: CanvasRenderingContext2D, w: number, h: number, theme:
     ctx.lineWidth = 1.5;
     ctx.stroke();
     ctx.fillStyle = on ? "#fff" : theme.muted;
-    ctx.fillText(String(i + 1), cx, cy);
-    hit(cx, cy, r, r, [`Button ${i + 1}`, on ? "pressed" : "released"]);
+    ctx.fillText(String(n), cx, cy);
+    hit(cx, cy, r, r, [`Button ${n}`, on ? "pressed" : "released"]);
   });
   row += Math.ceil(st.buttons.length / cols);
   st.axes.forEach((v, i) => {
@@ -340,6 +325,22 @@ function drawGeneric(ctx: CanvasRenderingContext2D, w: number, h: number, theme:
     ctx.fillStyle = theme.muted;
     ctx.fillText(String(i), cx, cy);
     hit(cx, cy, 40 * k, 40 * k, [`POV ${i}`, angle < 0 ? "released" : `${angle}°`]);
+  });
+  row += Math.ceil(st.povs.length / cols);
+  st.touchpads.forEach((fingers, i) => {
+    const x = X(40),
+      y = Y(30 + (row + i * 2) * 100),
+      pw = 360 * k,
+      ph = 180 * k;
+    ctx.beginPath();
+    ctx.roundRect(x, y, pw, ph, 8 * k);
+    ctx.fillStyle = theme.canvas;
+    ctx.fill();
+    ctx.strokeStyle = theme.border;
+    ctx.stroke();
+    drawFingers(ctx, fingers, x, y, pw, ph);
+    const down = fingers.filter((f) => f.down);
+    hit(x + pw / 2, y + ph / 2, pw / 2, ph / 2, [`Touchpad ${i}`, down.length ? down.map((f) => `${f.x.toFixed(2)}, ${f.y.toFixed(2)}`).join(" · ") : "not touched"]);
   });
   return tip;
 }
