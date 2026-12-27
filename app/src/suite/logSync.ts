@@ -680,6 +680,11 @@ export function useLogSync({
           ? [...config.selected, path]
           : config.selected.filter((p) => p !== path),
       }),
+    /** Choose or drop several logs at once, leaving the rest of the choice alone. */
+    select: (paths: string[], on: boolean) => {
+      const rest = config.selected.filter((p) => !paths.includes(p));
+      update({ selected: on ? [...rest, ...paths] : rest });
+    },
   };
 }
 export type LogSync = ReturnType<typeof useLogSync>;
