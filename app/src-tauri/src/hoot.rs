@@ -582,7 +582,7 @@ mod tests {
         let (all_pro, converted) = convert_and_check(&owlet, &hoot, &out.0);
         assert!(started.elapsed() < Duration::from_millis(1800), "took {:?}", started.elapsed());
         assert_eq!(all_pro, Some(false));
-        assert_eq!(converted.unwrap().merge.kept, 1);
+        assert_eq!(converted.unwrap().merge.kept, 2, "the signal's start record and its value");
     }
 
     #[test]
