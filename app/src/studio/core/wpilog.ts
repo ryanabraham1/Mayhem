@@ -35,20 +35,31 @@ export interface LogIndex {
 
 const DECODER = new TextDecoder();
 
-class Growable {
-  data = new Uint32Array(64);
-  length = 0;
-  push(v: number) {
-    if (this.length === this.data.length) {
-      const next = new Uint32Array(this.data.length * 2);
-      next.set(this.data);
-      this.data = next;
-    }
-    this.data[this.length++] = v;
+/** One entry's record offsets while indexing: grown by doubling, trimmed when the pass ends. */
+interface Building {
+  info: Omit<EntryInfo, "records" | "count">;
+  records: Uint32Array;
+  length: number;
+  /** A `/.schema/struct:` entry, whose payload is kept as schema text. */
+  schema: boolean;
+}
+
+/** Little-endian unsigned integer of 1–8 bytes at `p`. Exact up to 2^53, which covers every id, size and
+ * microsecond timestamp a log holds. */
+function readUint(bytes: Uint8Array, p: number, len: number): number {
+  switch (len) {
+    case 1:
+      return bytes[p];
+    case 2:
+      return bytes[p] | (bytes[p + 1] << 8);
+    case 3:
+      return bytes[p] | (bytes[p + 1] << 8) | (bytes[p + 2] << 16);
+    case 4:
+      return (bytes[p] | (bytes[p + 1] << 8) | (bytes[p + 2] << 16)) + bytes[p + 3] * 0x1000000;
   }
-  done() {
-    return this.data.slice(0, this.length);
-  }
+  let v = 0;
+  for (let i = len - 1; i >= 0; i--) v = v * 256 + bytes[p + i];
+  return v;
 }
 
 export function isWPILog(bytes: Uint8Array) {
@@ -61,24 +72,18 @@ export function readHeader(bytes: Uint8Array, at: number): { id: number; payload
   const idLen = (flags & 3) + 1,
     sizeLen = ((flags >> 2) & 3) + 1,
     timeLen = ((flags >> 4) & 7) + 1;
-  let p = at + 1;
-  let id = 0;
-  for (let i = 0; i < idLen; i++) id += bytes[p++] * 2 ** (8 * i);
-  let size = 0;
-  for (let i = 0; i < sizeLen; i++) size += bytes[p++] * 2 ** (8 * i);
-  let time = 0;
-  for (let i = 0; i < timeLen; i++) time += bytes[p++] * 2 ** (8 * i);
-  return { id, payload: p, size, time: time / 1e6 };
+  const p = at + 1;
+  const id = readUint(bytes, p, idLen);
+  const size = readUint(bytes, p + idLen, sizeLen);
+  const time = readUint(bytes, p + idLen + sizeLen, timeLen);
+  return { id, payload: p + idLen + sizeLen + timeLen, size, time: time / 1e6 };
 }
 
 /** Timestamp only (seconds) of the record header at `at`: the hot path for building time columns. */
 export function readTime(bytes: Uint8Array, at: number): number {
   const flags = bytes[at];
   const p = at + 1 + (flags & 3) + 1 + (((flags >> 2) & 3) + 1);
-  const timeLen = ((flags >> 4) & 7) + 1;
-  let time = 0;
-  for (let i = 0; i < timeLen; i++) time += bytes[p + i] * 2 ** (8 * i);
-  return time / 1e6;
+  return readUint(bytes, p, ((flags >> 4) & 7) + 1) / 1e6;
 }
 
 export function indexWPILog(buffer: ArrayBuffer): LogIndex {
@@ -91,15 +96,10 @@ export function indexWPILog(buffer: ArrayBuffer): LogIndex {
   if (12 + headerLength > bytes.length) throw new Error("The file's header is cut off.");
   const header = DECODER.decode(bytes.subarray(12, 12 + headerLength));
 
-  interface Building {
-    info: Omit<EntryInfo, "records" | "count">;
-    records: Growable;
-  }
   const byKey = new Map<string, Building>();
   const byName = new Map<string, string>(); // name -> type of the first entry with that name
   const active: (Building | undefined)[] = [];
   const schemas: Record<string, string> = {};
-  const schemaEntries = new Set<Building>();
   let start = Infinity,
     end = -Infinity,
     truncated: string | undefined;
@@ -124,13 +124,9 @@ export function indexWPILog(buffer: ArrayBuffer): LogIndex {
       truncated = "The log ends in the middle of a record; everything before it was read.";
       break;
     }
-    let p = at + 1;
-    let id = 0;
-    for (let i = 0; i < idLen; i++) id += bytes[p++] * 2 ** (8 * i);
-    let size = 0;
-    for (let i = 0; i < sizeLen; i++) size += bytes[p++] * 2 ** (8 * i);
-    let time = 0;
-    for (let i = 0; i < timeLen; i++) time += bytes[p++] * 2 ** (8 * i);
+    const id = readUint(bytes, at + 1, idLen);
+    const size = readUint(bytes, at + 1 + idLen, sizeLen);
+    const p = headerEnd;
     const payloadEnd = p + size;
     if (payloadEnd > n) {
       truncated = "The log ends in the middle of a record; everything before it was read.";
@@ -151,9 +147,8 @@ export function indexWPILog(buffer: ArrayBuffer): LogIndex {
           const key = firstType === undefined || firstType === type ? name : `${name}\u0000${type}`;
           let building = byKey.get(key);
           if (!building) {
-            building = { info: { key, name, type, metadata }, records: new Growable() };
+            building = { info: { key, name, type, metadata }, records: new Uint32Array(64), length: 0, schema: type === "structschema" && STRUCT_SCHEMA_RE.test(name) };
             byKey.set(key, building);
-            if (type === "structschema" && STRUCT_SCHEMA_RE.test(name)) schemaEntries.add(building);
           } else if (metadata) building.info.metadata = metadata;
           active[entry] = building;
         } else if (control === 1) {
@@ -170,16 +165,26 @@ export function indexWPILog(buffer: ArrayBuffer): LogIndex {
     }
     const building = active[id];
     if (!building) continue;
-    const seconds = time / 1e6;
-    if (seconds < start) start = seconds;
-    if (seconds > end) end = seconds;
-    building.records.push(recordStart);
-    if (schemaEntries.has(building)) schemas[STRUCT_SCHEMA_RE.exec(building.info.name)![1]] = DECODER.decode(bytes.subarray(p, payloadEnd));
+    // Times stay in microseconds until the pass ends; only data records' times are read.
+    const time = readUint(bytes, p - timeLen, timeLen);
+    if (time < start) start = time;
+    if (time > end) end = time;
+    if (building.length === building.records.length) {
+      const grown = new Uint32Array(building.records.length * 2);
+      grown.set(building.records);
+      building.records = grown;
+    }
+    building.records[building.length++] = recordStart;
+    if (building.schema) schemas[STRUCT_SCHEMA_RE.exec(building.info.name)![1]] = DECODER.decode(bytes.subarray(p, payloadEnd));
   }
   if (start === Infinity) start = end = 0;
+  else {
+    start /= 1e6;
+    end /= 1e6;
+  }
   const entries: EntryInfo[] = [];
   for (const b of byKey.values()) {
-    const records = b.records.done();
+    const records = b.records.slice(0, b.length);
     entries.push({ ...b.info, records, count: records.length });
   }
   entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));

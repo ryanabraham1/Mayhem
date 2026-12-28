@@ -312,6 +312,16 @@ pub fn check_pro_with(owlet: &Path, hoot: &Path) -> Result<bool, String> {
     Ok(!String::from_utf8_lossy(&run.stdout).contains("NOT"))
 }
 
+/// convert_with and check_pro_with at once: the licence check reads the whole log too, so it runs
+/// beside the conversion instead of before it. The check's answer is None if owlet couldn't tell.
+pub fn convert_and_check(owlet: &Path, hoot: &Path, dir: &Path) -> (Option<bool>, Result<Converted, String>) {
+    std::thread::scope(|s| {
+        let check = s.spawn(|| check_pro_with(owlet, hoot).ok());
+        let converted = convert_with(owlet, hoot, dir);
+        (check.join().ok().flatten(), converted)
+    })
+}
+
 /// The Hoot file a request names: written into `temp` when the body is the log's bytes.
 fn input(request: &tauri::ipc::Request<'_>, temp: &TempDir) -> Result<PathBuf, String> {
     match request.body() {
@@ -392,8 +402,8 @@ pub async fn hoot_convert(app: tauri::AppHandle, request: tauri::ipc::Request<'_
     let dir = owlet_dir(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
         let owlet = owlet_for(&dir, read_compliancy(&hoot)?, fetch_index)?;
-        let all_pro = check_pro_with(&owlet, &hoot).ok();
-        let converted = convert_with(&owlet, &hoot, &temp.0)?;
+        let (all_pro, converted) = convert_and_check(&owlet, &hoot, &temp.0);
+        let converted = converted?;
         let _ = fs::remove_file(temp.0.join("log.hoot"));
         let Merge { bytes_out: bytes, bytes_in: source_bytes, skipped_bytes, .. } = converted.merge;
         let id = temp.0.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
@@ -548,6 +558,31 @@ mod tests {
         let dir = out.0.clone();
         drop(out);
         assert!(!dir.exists(), "conversion folders are removed");
+    }
+
+    /// owlet's licence check runs beside the conversion: with a stand-in that takes a second for each,
+    /// both finish in well under the two seconds they'd take one after the other.
+    #[cfg(unix)]
+    #[test]
+    fn checks_the_licence_while_converting() {
+        use crate::log_compact::tests::Writer;
+        use std::os::unix::fs::PermissionsExt;
+        let temp = scratch();
+        let owlet = temp.0.join("owlet-slow");
+        fs::write(&owlet, "#!/bin/sh\nsleep 1\nif [ \"$2\" = --check-pro ]; then echo 'hoot file is NOT Pro-licensed'; exit 0; fi\ncp \"$1.part1\" \"$2\"\n").unwrap();
+        fs::set_permissions(&owlet, fs::Permissions::from_mode(0o755)).unwrap();
+        let hoot = temp.0.join("slow.hoot");
+        fs::write(&hoot, "x").unwrap();
+        let mut part = Writer::new();
+        part.start(1, "Phoenix6/TalonFX-1/Position", "double");
+        part.double(1, 10, 0.5);
+        fs::write(temp.0.join("slow.hoot.part1"), &part.0).unwrap();
+        let out = scratch();
+        let started = Instant::now();
+        let (all_pro, converted) = convert_and_check(&owlet, &hoot, &out.0);
+        assert!(started.elapsed() < Duration::from_millis(1800), "took {:?}", started.elapsed());
+        assert_eq!(all_pro, Some(false));
+        assert_eq!(converted.unwrap().merge.kept, 2, "the signal's start record and its value");
     }
 
     #[test]

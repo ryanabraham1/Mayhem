@@ -154,6 +154,7 @@ const ADD_KINDS: PaneKind[] = ["graph", "field2d", "field3d", "table", "stats", 
 /** `top`: what sits above the list (the live robot section). */
 export function EntryBrowser({ top }: { top?: React.ReactNode } = {}) {
   const log = useStudio((s) => s.log);
+  const loadMs = useStudio((s) => s.loadMs);
   const [query, setQuery] = useState("");
   // Kept outside the sidebar, so hiding and showing it keeps the branches that were open.
   const open = useSignalTree((t) => t.open);
@@ -327,7 +328,7 @@ export function EntryBrowser({ top }: { top?: React.ReactNode } = {}) {
         {log && <span className="st-lib-count">{log.entries.length.toLocaleString()}</span>}
       </div>
       {log && (
-        <p className="st-entries-log" role="status" title={log.name}>
+        <p className="st-entries-log" role="status" title={loadMs === undefined ? log.name : `${log.name}\nOpened in ${loadMs < 1000 ? `${Math.round(loadMs)} ms` : `${(loadMs / 1000).toFixed(1)} s`}`} data-load-ms={loadMs === undefined ? undefined : Math.round(loadMs)}>
           {log.name}
         </p>
       )}
